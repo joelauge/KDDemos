@@ -66,7 +66,7 @@ export const agentSwitches = (a) => ({ public: !(a && a.public === false), paid:
  * keep sending. Not a spec.surfaces id and never a price change; the server sends only what it can AND the bot allows.
  */
 export const sendInfoSwitches = (v) => { const o = v && typeof v === 'object' && !Array.isArray(v) ? v : {}; return { on: o.on !== false, email: o.email !== false, text: o.text !== false }; };
-export const SEND_INFO_HELP = 'Visitors can ask the bot to text or email them an answer and its sources. Each request adds them to Stats & Leads.';
+export const SEND_INFO_HELP = 'Visitors can get an answer by email or text. Each one is a lead in Stats & Leads.';
 export const toolOf = (id) => toolById.get(byId.get(id)?.tool) || null;
 export const toolLabel = (id) => toolById.get(id)?.label || String(id);
 

@@ -121,6 +121,9 @@ try {
   await page.waitForTimeout(900);
   await page.locator('.gl-toolgrid').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(SHOTS, 'setup-tools.png') });
+  check('Set up: the feature drawer stays closed until a feature is picked', await page.locator('#gl-chdetail').isHidden());
+  await page.click('.gl-tool[data-tool="website"] .gl-feat-open[data-ch="text"]');
+  check('Set up: "Set up" opens the drawer for that feature', await page.locator('#gl-chdetail').isVisible() && (await page.getAttribute('.gl-feat-open[data-ch="text"]', 'aria-expanded')) === 'true');
   await page.locator('#gl-chdetail').scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(SHOTS, 'setup-website-line.png') });
@@ -165,10 +168,10 @@ try {
     return { help: q('#gl-si-help')?.textContent, chip: q('.gl-si-state')?.textContent, main: sw('gl-si-on'), email: sw('gl-si-email'), text: sw('gl-si-text'), card: q('#gl-si')?.textContent || '' };
   });
   let si = await siState();
-  check('Send me this: one switch plus Email / Text, plain-language help', si.help === 'Visitors can ask the bot to text or email them an answer and its sources. Each request adds them to Stats & Leads.'
+  check('Send me this: one switch plus Email / Text, plain-language help', si.help === 'Visitors can get an answer by email or text. Each one is a lead in Stats & Leads.'
     && si.main.role === 'switch' && si.email.role === 'switch' && si.text.role === 'switch' && si.email.name === 'Email' && si.text.name === 'Text', JSON.stringify(si));
   check('Send me this: on by default; a medium the server can\'t send is disabled with a reason', si.main.on && si.email.on && !si.email.disabled && !si.text.on && si.text.disabled
-    && /Texting isn't set up on this server yet\./.test(si.text.sub) && si.chip === 'Email only', JSON.stringify(si));
+    && /Texting isn't set up on this server yet\./.test(si.text.sub) && si.chip === 'On', JSON.stringify(si));
   check('Send me this: no vendor names', !/\b(?:Resend|Twilio|SendGrid|Postmark|Mailgun|Meta)\b/.test(si.card), si.card);
   const siBox = await page.locator('#gl-si').boundingBox();
   const siShot = async (name) => { const b = await page.locator('#gl-si').boundingBox(); if (b) await page.screenshot({ path: path.join(SHOTS, name), clip: { x: Math.max(0, b.x - 16), y: Math.max(0, b.y - 16), width: b.width + 32, height: b.height + 32 } }); };

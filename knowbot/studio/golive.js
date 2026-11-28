@@ -335,7 +335,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
     h('div', { class: 'gl-head-main' },
       h('p', { class: 'gl-eyebrow' }, h('span', { html: icon('rocket', 13) }), inline ? 'Set up' : 'Go live'),
       h('h2', { class: 'gl-title', id: titleId }, inline ? `Set up ${botName()}` : `Put ${botName()} everywhere`),
-      h('p', { class: 'gl-sub' }, inline ? 'Four tools, one plan. Switch features on and off, set each one up, and try it right here. ' : 'Four tools, one plan: same files, same citations, same refusal everywhere. ', idPill)),
+      h('p', { class: 'gl-sub' }, inline ? 'Switch features on, then set each one up and try it here. ' : 'Same files, same sources, same answers everywhere. ', idPill)),
     xBtn);
   // the scroller: the tab strip (sticky at its top) and the panels render into it
   const body = h('div', { class: 'gl-body' });
@@ -374,16 +374,18 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
   }
 
   const cur = { tab: null, channel: channel || 'text' };
+  /** The feature drawer (#gl-chdetail) opens when the owner picks a feature, or when the caller names one. */
+  const drawer = { open: !!channel };
   const built = { channels: false, developers: false };
 
   function select(id, ch = null) {
     if (!panels[id]) id = 'channels';
-    if (ch) cur.channel = ch;
+    if (ch) { cur.channel = ch; drawer.open = true; }
     const prev = cur.tab;
     cur.tab = id;
     if (tabs.props.value !== id) tabs.update(tabProps(id));
     if (!built[id]) { built[id] = true; (id === 'channels' ? buildChannels : buildDevelopers)(panels[id]); }
-    else if (id === 'channels' && ch) selectChannel(ch);
+    else if (id === 'channels' && ch) selectChannel(ch, { open: true });
     if (prev && prev !== id) motion.animate(panels[id], [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: motion.DUR[2], easing: 'out' });
     body.scrollTop = 0;
   }
@@ -557,10 +559,14 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
   }
   function buildChannels(panel) {
     panel.innerHTML = '';
-    const intro = h('div', { class: 'gl-intro' },
-      h('p', null, h('b', null, 'Four tools, one plan.'), ' Every feature is included: switching one on or off never changes your price. Pick a feature to set it up and try it right here. Everything answers from the same files and shows its sources.'));
+    // the plan's facts, one click away (they used to be an intro paragraph and a footnote)
+    const how = h('details', { class: 'gl-ag-more gl-how', id: 'gl-how' }, h('summary', null, 'How your plan works'),
+      h('div', { class: 'gl-ag-more-b' },
+        h('p', { class: 'gl-sale-p' }, 'Every feature is included: switching one on or off never changes your price. Everything answers from the same files and shows its sources.'),
+        h('p', { class: 'gl-sale-p gl-plan-note' }, 'Website, KnowBot number and Email are in your one plan with every feature. AI agents are free up to a daily limit, then metered if you turn on paid access. Your KnowBot number\'s own usage is billed separately.')));
     chGrid = h('div', { class: 'gl-toolgrid', role: 'list', 'aria-label': 'Tools' });
-    chDetail = h('section', { class: 'card gl-chdetail', id: 'gl-chdetail', 'aria-live': 'polite' });
+    // the feature drawer: closed until the owner picks a feature (or a link names one), then right under the tools
+    chDetail = h('section', { class: 'card gl-chdetail', id: 'gl-chdetail', 'aria-live': 'polite', hidden: !drawer.open });
     const chans = CH();
     TOOLS.forEach((t, i) => {
       const feats = h('ul', { class: 'gl-feats', 'aria-label': `${t.label} features` });
@@ -570,21 +576,25 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
         const swId = `gl-sw-${sid}-${rid(4)}`;
         const input = h('input', { type: 'checkbox', role: 'switch', class: 'gl-switch-in', id: swId, dataset: { surface: sid } });
         input.addEventListener('change', () => (sid === AGENTS_FEATURE ? setAgents({ public: input.checked }, input) : flipFeature(sid, input.checked, input)));
+        // one row: the switch, one short status chip (only while the feature is on), and "Set up" (opens the drawer)
         feats.append(h('li', { class: 'gl-feat', dataset: { ch: chId, surface: sid } },
           h('label', { class: 'gl-switch', for: swId }, input, h('span', { class: 'gl-switch-ui', 'aria-hidden': 'true' }), h('span', { class: 'gl-feat-name' }, featureLabel(sid))),
-          h('button', { type: 'button', class: 'gl-feat-open', 'aria-pressed': 'false', 'aria-controls': 'gl-chdetail', dataset: { ch: chId }, onclick: () => selectChannel(chId, { user: true }) },
-            h('span', { class: 'gl-feat-status' }, c.status || ''), h('span', { class: 'gl-feat-go' }, 'Set up', h('span', { class: 'gl-sr' }, ` ${featureLabel(sid)}`)))));
+          h('span', { class: 'gl-feat-end' },
+            h('span', { class: 'gl-feat-status' }),
+            h('button', { type: 'button', class: 'gl-feat-open', 'aria-pressed': 'false', 'aria-expanded': 'false', 'aria-controls': 'gl-chdetail', dataset: { ch: chId }, onclick: () => selectChannel(chId, { user: true }) },
+              h('span', { class: 'gl-feat-go' }, 'Set up', h('span', { class: 'gl-sr' }, ` ${featureLabel(sid)}`))))));
       }
-      const card = h('article', { class: 'card gl-tool', dataset: { tool: t.id }, style: { '--gl-hue': `var(--f${TOOL_HUE[t.id]})`, '--i': i }, 'aria-labelledby': `gl-tool-${t.id}-t` },
+      // the tool's one-sentence blurb is its accessible description here, and the drawer's subtitle
+      const card = h('article', { class: 'card gl-tool', dataset: { tool: t.id }, style: { '--gl-hue': `var(--f${TOOL_HUE[t.id]})`, '--i': i }, 'aria-labelledby': `gl-tool-${t.id}-t`, 'aria-describedby': `gl-tool-${t.id}-d` },
         h('div', { class: 'gl-tool-head' },
           h('span', { class: 'gl-chcard-ico', 'aria-hidden': 'true', html: GLYPH[TOOL_GLYPH[t.id]] }),
           h('span', { class: 'gl-tool-text' }, h('b', { id: `gl-tool-${t.id}-t` }, t.label), h('small', null, t.sub)),
           h('span', { class: 'chip gray is-label gl-tool-count' })),
-        h('p', { class: 'gl-tool-blurb' }, t.blurb),
+        h('p', { class: 'gl-tool-blurb gl-sr', id: `gl-tool-${t.id}-d` }, t.blurb),
         feats);
       chGrid.append(h('div', { role: 'listitem', class: 'gl-toolitem' }, card));
     });
-    panel.append(intro, chGrid, sendInfoCard(), saleTrackingCard(), voiceSetupCard(), h('p', { class: 'gl-plan-note' }, 'Website, KnowBot number and Email are in your one plan with every feature. AI agents are free up to a daily limit, then metered if you turn on paid access. Your KnowBot number\'s own usage is billed separately.'), chDetail);
+    panel.append(chGrid, chDetail, sendInfoCard(), saleTrackingCard(), voiceSetupCard(), how);
     motion.stagger($$('.gl-tool', chGrid), [{ opacity: 0, transform: 'translateY(10px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: motion.DUR[3], easing: 'spring', fill: 'backwards' }, 60);
     paintSwitches();
     paintCardStatus();
@@ -638,8 +648,8 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
           siSwitch({ id: 'gl-si-email', label: 'Email', sub: '', onChange: (v) => setSendInfo({ email: v }) }),
           siSwitch({ id: 'gl-si-text', label: 'Text', sub: '', onChange: (v) => setSendInfo({ text: v }) }))),
       // leads can go straight to the owner's CRM: the section lives in Stats & Leads (studio/crm.js; app.js opens it)
-      h('p', { class: 'gl-si-crm' }, 'Want these leads in your CRM or email list? ',
-        h('button', { type: 'button', class: 'st-link-btn', id: 'gl-si-crm', onclick: () => document.dispatchEvent(new CustomEvent('knowbot:open-crm')) }, 'Connect your CRM')));
+      h('p', { class: 'gl-si-crm' },
+        h('button', { type: 'button', class: 'st-link-btn', id: 'gl-si-crm', onclick: () => document.dispatchEvent(new CustomEvent('knowbot:open-crm')) }, 'Send leads to your CRM')));
     paintSendInfo();
     return siCard;
   }
@@ -654,17 +664,20 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       : em ? 'Your bot asks for their email address, then sends the answer with its sources.'
       : tx ? 'Your bot asks for their mobile number, then texts the answer with a link to its sources.'
       : 'No way of sending is on, so your bot says it doesn\'t send messages.';
+    // each switch's sentence is its accessible description; on screen only when it says something the switch doesn't
+    $('#gl-si-on-d', siCard).classList.toggle('gl-sr', s.on && !!(em || tx));
     for (const [el, k, can, why] of [[email, 'email', sv.email, 'Email sending isn\'t set up on this server yet.'], [text, 'text', sv.text, 'Texting isn\'t set up on this server yet.']]) {
       el.checked = s[k] && can;
       el.disabled = !s.on || !can;
       const row = el.closest('.gl-si-row');
       row.classList.toggle('is-unavailable', !can);
       row.classList.toggle('is-dim', !s.on);
+      $(`#${el.id}-d`, siCard).classList.toggle('gl-sr', can);
       $(`#${el.id}-d`, siCard).textContent = !can ? why : k === 'email' ? (s[k] ? 'On: sends the answer, quoted lines and sources.' : 'Off: your bot offers a text instead.') : (s[k] ? 'On: one text with a link to the sources.' : 'Off: your bot offers an email instead.');
     }
     const st = $('.gl-si-state', siCard);
     const n = (em ? 1 : 0) + (tx ? 1 : 0);
-    st.textContent = !s.on || !n ? 'Off' : n === 2 ? 'Email and text' : em ? 'Email only' : 'Text only';
+    st.textContent = !s.on || !n ? 'Off' : 'On';
     st.className = `chip ${s.on && n ? 'green' : 'gray'} is-label gl-si-state`;
     siCard.classList.toggle('is-off', !s.on || !n);
   }
@@ -698,7 +711,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       return { chip: 'Detected on your site', tone: 'green', text: `Detected on your site: ${SALE_VIA_HOW[t.via] || SALE_VIA_HOW.snippet}.${seen}${last}${unread}` };
     }
     if (status === 'waiting') return { chip: 'Waiting for the first order page', tone: 'gray', text: `Waiting for the first order page.${t.siteSeenAt ? ` Your KnowBot line was seen on your site on ${saleDay(t.siteSeenAt)}.` : ''} The first order placed after a click will show here and in Stats & Leads.${unread}` };
-    return { chip: 'Not seen yet', tone: 'gray', text: 'Not seen yet. This starts by itself once your KnowBot website line is on your site and a visitor opens a link from one of your bot’s answers.' };
+    return { chip: 'Not seen yet', tone: 'gray', text: 'Not seen yet. This starts by itself once your website line is on your site and a visitor opens a link from an answer.' };
   }
   function saleTrackingCard() {
     const winId = `gl-sale-win-${rid(4)}`;
@@ -730,24 +743,27 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       h('ul', { class: 'gl-sale-steps' },
         step('Any site:', 'fill in the order id, the order total as a plain number (129.90) and the three-letter currency.'),
         step('WooCommerce:', 'paste the code into your theme’s functions.php, or add it with a code snippets plugin. It fills in the order number, total and currency for you.')));
+    // the surface: one line of help, what the site has reported, and the one setting; how it works is one click away
+    const how = more('gl-sale-how', 'How it works',
+      h('p', { class: 'gl-sale-p' }, 'When a visitor opens a link from an answer and then buys, your website line notices the order page and tells KnowBot which answer led to it.'),
+      h('h4', { class: 'gl-h4' }, 'How an order is noticed'),
+      h('ul', { class: 'gl-sale-steps' },
+        step('Your store’s purchase event.', 'If your site already tells Google Analytics or Google Tag Manager about purchases, your KnowBot line reads the same event: the order number, total and currency.'),
+        step('Your order page.', 'On WooCommerce, the “Order received” page is read directly.'),
+        step('Never a guess.', 'If an order page’s total or currency is not clear, nothing is counted. This card tells you, and the snippet above makes it exact.')),
+      h('p', { class: 'gl-sale-note' }, 'Your website line remembers which answer a visitor clicked, in their browser on your site. KnowBot sets no cookie. Only the order id, total, currency and item names are sent. Never a customer’s name, email or address, and orders that did not start from your bot are not sent at all. Your store’s own analytics also count these visits, from the campaign tags on every link.'));
     saleCard = h('section', { class: 'card gl-si gl-sale', id: 'gl-sale', 'aria-labelledby': 'gl-sale-t' },
       h('div', { class: 'gl-si-head' },
         h('span', { class: 'gl-chcard-ico', 'aria-hidden': 'true', html: icon('trending', 18) }),
         h('div', { class: 'gl-si-text' }, h('h3', { class: 'gl-si-t', id: 'gl-sale-t', tabindex: '-1' }, 'Sale tracking'),
-          h('p', { class: 'gl-si-help' }, h('b', null, 'Already tracking: '), 'your KnowBot website line reports orders on its own on most sites. When a visitor opens a link from an answer and then buys, the same line notices the order page and tells KnowBot which answer led to it. There is nothing else to install.')),
+          h('p', { class: 'gl-si-help' }, h('b', null, 'Already tracking: '), 'your KnowBot website line reports orders on its own on most sites. There is nothing else to install.')),
         state),
       h('div', { class: 'gl-sale-body' },
         live,
-        h('h4', { class: 'gl-h4' }, 'How an order is noticed'),
-        h('ul', { class: 'gl-sale-steps' },
-          step('Your store’s purchase event.', 'If your site already tells Google Analytics or Google Tag Manager about purchases, your KnowBot line reads the same event: the order number, total and currency.'),
-          step('Your order page.', 'On WooCommerce, the “Order received” page is read directly.'),
-          step('Never a guess.', 'If an order page’s total or currency is not clear, nothing is counted. This card tells you, and the snippet below makes it exact.')),
-        shopify, snippet,
-        h('p', { class: 'gl-sale-note' }, 'Your website line remembers which answer a visitor clicked, in their browser on your site. KnowBot sets no cookie. Only the order id, total, currency and item names are sent. Never a customer’s name, email or address, and orders that did not start from your bot are not sent at all. Your store’s own analytics also count these visits, from the campaign tags on every link.'),
         h('div', { class: 'gl-sale-row' },
           h('label', { class: 'gl-sale-winlabel', for: winId }, 'Count an order when it comes within'), win, h('span', { class: 'gl-sale-winlabel' }, 'of a click'),
-          h('button', { type: 'button', class: 'st-link-btn gl-sale-stats', id: 'gl-sale-stats', onclick: () => document.dispatchEvent(new CustomEvent('knowbot:open-sales')) }, 'See clicks and sales'))));
+          h('button', { type: 'button', class: 'st-link-btn gl-sale-stats', id: 'gl-sale-stats', onclick: () => document.dispatchEvent(new CustomEvent('knowbot:open-sales')) }, 'See clicks and sales')),
+        h('div', { class: 'gl-sale-mores' }, shopify, snippet, how)));
     // what the server knows: the window, and what the owner's site has reported so far
     const paint = (r) => {
       const st = saleStatus(r);
@@ -837,18 +853,22 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       h('div', { class: 'gl-si-head' },
         h('span', { class: 'gl-chcard-ico', 'aria-hidden': 'true', html: icon('mic', 18) }),
         h('div', { class: 'gl-si-text' }, h('h3', { class: 'gl-si-t', id: 'gl-vs-t' }, 'Voice'),
-          h('p', { class: 'gl-si-help', id: 'gl-vs-help' }, 'How your bot sounds on calls and in website voice, and what it does when it can\'t help. It always speaks for your business and answers only from your files.')),
-        h('span', { class: 'chip gray is-label gl-si-state gl-vs-state', 'aria-hidden': 'true' })),
+          h('p', { class: 'gl-si-help', id: 'gl-vs-help' }, 'How your bot sounds on calls and in website voice.')),
+        h('span', { class: 'chip gray is-label gl-si-state gl-vs-state', 'aria-hidden': 'true', hidden: true })),
       h('div', { class: 'gl-vs-body' },
         h('div', { class: 'gl-vs-row' },
           sel('gl-vs-voice', 'Voice', VS_VOICES.map(([v, st]) => [v, `${v} · ${st}${v === 'Kore' ? ' (default)' : ''}`]), (v) => setVoiceSetup({ voice: v }, `Your bot now speaks with the ${v} voice.`)),
           sel('gl-vs-lang', 'Answers in', VS_LANGS, (v) => setVoiceSetup({ language: v }, v === 'auto' ? 'Your bot answers in the language the caller speaks.' : `Your bot answers in ${VS_LANGS.find((x) => x[0] === v)?.[1]}.`))),
-        h('p', { class: 'gl-si-sub gl-vs-note', id: 'gl-vs-lang-d' }, 'Match the caller: it replies in the language people speak to it. Answers are translated faithfully from your files; nothing is added.'),
+        // the language note is the language picker's description (screen readers); the picker itself says it all on screen
+        h('p', { class: 'gl-si-sub gl-vs-note gl-sr', id: 'gl-vs-lang-d' }, 'Match the caller: it replies in the language people speak to it. Answers are translated faithfully from your files; nothing is added. It always speaks for your business and answers only from your files.'),
         h('div', { class: 'gl-si-row is-main', dataset: { si: 'gl-vs-msg' } },
           h('label', { class: 'gl-switch', for: 'gl-vs-msg' }, msg, h('span', { class: 'gl-switch-ui', 'aria-hidden': 'true' }), h('span', { class: 'gl-feat-name' }, 'Take a message when it can\'t answer')),
           h('p', { class: 'gl-si-sub', id: 'gl-vs-msg-d' }, '')),
+        // the hand-off form is one click away; its summary says whether it is on
+        h('details', { class: 'gl-ag-more gl-vs-more', id: 'gl-vs-more' },
+          h('summary', null, 'Hand calls to a person', h('span', { class: 'chip gray is-label gl-vs-hstate', id: 'gl-vs-hstate' }, 'Off')),
         h('fieldset', { class: 'gl-vs-handoff', id: 'gl-vs-handoff' },
-          h('legend', { class: 'gl-vs-label' }, 'Hand calls to a person'),
+          h('legend', { class: 'gl-sr' }, 'Hand calls to a person'),
           h('p', { class: 'gl-si-sub gl-vs-note', id: 'gl-vs-num-d' }, 'During these hours, a caller who asks for a person (or whom your bot can\'t help) is offered a transfer to this number. Your bot always asks first. Outside these hours, and on your website, it offers a callback instead.'),
           h('div', { class: 'gl-vs-row' },
             h('div', { class: 'gl-vs-field' }, h('label', { class: 'gl-vs-label', for: 'gl-vs-num' }, 'Transfer number'), num),
@@ -858,8 +878,10 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
             h('div', { class: 'gl-vs-field' }, h('label', { class: 'gl-vs-label', for: 'gl-vs-start' }, 'From'), start),
             h('div', { class: 'gl-vs-field' }, h('label', { class: 'gl-vs-label', for: 'gl-vs-end' }, 'Until'), end)),
           err,
-          h('div', { class: 'gl-vs-actions' }, save, clear))));
+          h('div', { class: 'gl-vs-actions' }, save, clear)))));
+    $('#gl-vs-lang', vsCard).setAttribute('aria-describedby', 'gl-vs-lang-d');
     paintVoiceSetup({ fill: true });
+    if (vsSpec().transfer) $('#gl-vs-more', vsCard).open = true;
     return vsCard;
   }
   function paintVoiceSetup({ fill = false } = {}) {
@@ -869,7 +891,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
     $('#gl-vs-lang', vsCard).value = v.language;
     $('#gl-vs-msg', vsCard).checked = v.takeMessages;
     $('#gl-vs-msg-d', vsCard).textContent = v.takeMessages
-      ? 'On: when it can\'t answer, your bot offers to take a name and an email or number so your team can follow up. Each message is a lead in Stats & Leads. It never promises when you\'ll reply.'
+      ? 'On: it takes a name and an email or number so your team can follow up. Each message is a lead.'
       : 'Off: when it can\'t answer, your bot offers to help with something else.';
     if (fill || v.transfer) {
       const t = v.transfer;
@@ -884,6 +906,9 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
     const st = $('.gl-vs-state', vsCard);
     st.textContent = `${v.voice}${v.transfer ? ' · hand-off on' : ''}`;
     st.className = 'chip green is-label gl-si-state gl-vs-state';
+    const hs = $('#gl-vs-hstate', vsCard);
+    hs.textContent = v.transfer ? 'On' : 'Off';
+    hs.className = `chip ${v.transfer ? 'green' : 'gray'} is-label gl-vs-hstate`;
   }
   /** Every switch shows the saved (or optimistic) spec.surfaces; the last feature on can't be switched off. */
   function paintSwitches() {
@@ -898,7 +923,8 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       card.classList.toggle('is-active', n > 0);
       const cnt = $('.gl-tool-count', card);
       if (cnt) {
-        cnt.textContent = t.features.length === 1 ? (n ? 'On' : 'Off') : `${n} of ${t.features.length} on`;
+        // one vocabulary on every card: On / Off (the switches below say which features)
+        cnt.textContent = n ? 'On' : 'Off';
         cnt.className = `chip ${n ? 'green' : 'gray'} is-label gl-tool-count`;
       }
       for (const f of t.features) {
@@ -911,6 +937,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
         input.title = input.disabled ? 'Your bot needs at least one feature switched on' : '';
       }
     }
+    paintCardStatus();
   }
 
   // fixer r4 (D11): each card's status comes from the server (GET …/devkey → channels[ch]): configured with nothing
@@ -937,6 +964,16 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
     if (info.configured) return { tone: 'warn', label: `Receives · needs ${needs.length === 1 ? '1 setting' : `${needs.length} settings`}`, needs, known: true, info };
     return { tone: 'off', label: needs.length === 1 ? `Needs ${needs[0]}` : needs.length ? `Needs ${needs.length} settings` : c.status, needs, known: true, info };
   }
+  /** The row's chip, one vocabulary everywhere: Live, Ready, Needs setup, At launch, Not available, Out of credit.
+   *  The full phrase (chStatus label) is the chip's tooltip and the drawer's status box. */
+  function shortStatus(c, st) {
+    if (c.id === 'agents' || /^Live/.test(st.label)) return 'Live';
+    if (/credit/i.test(st.label)) return 'Out of credit';
+    if (st.tone === 'go') return 'Ready';
+    if (c.id === 'email') return 'At launch';
+    if (/Coming soon/.test(st.label)) return 'Not available';
+    return 'Needs setup';
+  }
   function paintCardStatus({ animate = false } = {}) {
     if (!chGrid) return;
     const list = CH();
@@ -946,21 +983,42 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       if (!c || !el) continue;
       const st = chStatus(c);
       const was = el.textContent;
-      el.textContent = st.label;
-      el.className = `gl-feat-status is-${st.tone}`;
-      if (animate && was !== st.label && !motion.reduced()) motion.animate(el, [{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'none' }], { duration: motion.DUR[2], easing: 'spring' });
+      // a switched-off feature shows no chip: its switch already says it is off
+      const on = row.classList.contains('is-on');
+      const label = on ? shortStatus(c, st) : '';
+      el.textContent = label;
+      el.title = on ? st.label : '';
+      el.hidden = !on;
+      el.className = `gl-feat-status is-${label === 'Live' || label === 'Ready' ? 'go' : label === 'Needs setup' || label === 'Out of credit' ? 'warn' : 'off'}`;
+      if (animate && was !== label &&!motion.reduced()) motion.animate(el, [{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'none' }], { duration: motion.DUR[2], easing: 'spring' });
     }
   }
 
-  function selectChannel(id, { first = false, user = false } = {}) {
+  function selectChannel(id, { first = false, user = false, open = false } = {}) {
     if (!chGrid) return;
     const prev = cur.channel;
     cur.channel = id;
-    const tool = toolOfCh(id).id;
-    for (const b of $$('.gl-feat-open', chGrid)) b.setAttribute('aria-pressed', String(b.dataset.ch === id));
-    for (const t of $$('.gl-tool', chGrid)) t.classList.toggle('is-sel', t.dataset.tool === tool);
-    if (prev !== id || first || !chDetail.firstChild) renderDetail(id, { animate: !first });
-    if (user) revealDetail();
+    const wasOpen = drawer.open;
+    if (user || open) drawer.open = true;
+    paintDrawer();
+    if (prev !== id || first || !chDetail.firstChild) renderDetail(id, { animate: !first && wasOpen });
+    else if (!wasOpen && drawer.open) motion.animate(chDetail, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: motion.DUR[3], easing: 'out' });
+    if (user || (open && !first)) revealDetail();
+  }
+  /** The drawer's open state on the page: the rows' pressed/expanded state, the selected tool, the drawer itself. */
+  function paintDrawer() {
+    const id = cur.channel, tool = toolOfCh(id).id, open = drawer.open;
+    chDetail.hidden = !open;
+    for (const b of $$('.gl-feat-open', chGrid)) { const me = open && b.dataset.ch === id; b.setAttribute('aria-pressed', String(me)); b.setAttribute('aria-expanded', String(me)); }
+    for (const t of $$('.gl-tool', chGrid)) t.classList.toggle('is-sel', open && t.dataset.tool === tool);
+  }
+  /** Close the drawer; focus goes back to the feature's "Set up". Any live Try it stops. */
+  function closeDrawer() {
+    drawer.open = false;
+    for (const v of voices.splice(0)) v.stop();
+    paintDrawer();
+    const back = $(`.gl-feat-open[data-ch="${cur.channel}"]`, chGrid);
+    if (back) { try { back.focus({ preventScroll: false }); } catch { /* ignore */ } }
   }
   /** fixer r4 (D10): a tap on a card brings its detail into view (below the fold on phones) and, on narrow screens,
    *  moves focus to the detail heading so the tap visibly (and audibly) does something. */
@@ -1048,7 +1106,9 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
   function toolBar(chId) {
     const t = toolOfCh(chId);
     const bar = h('div', { class: 'gl-toolbar' },
-      h('p', { class: 'gl-toolbar-k' }, h('span', { 'aria-hidden': 'true', html: GLYPH[TOOL_GLYPH[t.id]] }), h('b', null, t.label), h('span', null, ` · ${t.sub}`)));
+      h('div', { class: 'gl-toolbar-top' },
+        h('p', { class: 'gl-toolbar-k' }, h('span', { 'aria-hidden': 'true', html: GLYPH[TOOL_GLYPH[t.id]] }), h('b', null, t.label), h('span', { class: 'gl-toolbar-blurb' }, t.blurb)),
+        h('button', { type: 'button', class: 'gl-drawer-x', 'aria-label': `Close ${CH().find((x) => x.id === chId)?.name || t.label} setup`, html: icon('x', 16), onclick: () => closeDrawer() })));
     if (t.features.length > 1) {
       bar.append(h('div', { class: 'gl-ftabs', role: 'group', 'aria-label': `${t.label} features` }, t.features.map((sid) => h('button', {
         type: 'button', class: 'gl-ftab', 'aria-pressed': String(SURFACE_CH[sid] === chId), dataset: { ch: SURFACE_CH[sid] },
@@ -2561,7 +2621,9 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
   // ------------------------------------------------------------ go
   // no channel asked for: the first feature switched on, in tool order (Website first)
   const firstOn = TOOLS.flatMap((t) => t.features).find((x) => normalizeSurfaces(getState().spec?.surfaces || surfaces).includes(x));
-  select(tab === 'developers' ? 'developers' : 'channels', channel || (firstOn ? SURFACE_CH[firstOn] : null));
+  // (its drawer stays closed until the owner picks a feature; a named channel opens it)
+  if (!channel && firstOn) cur.channel = SURFACE_CH[firstOn];
+  select(tab === 'developers' ? 'developers' : 'channels', channel || null);
   // the sheet opens with focus on the selected tab (the strip renders in a frame or two, once React has loaded)
   if (!inline) tabs.ready.then(() => { let n = 0; const go = () => { const t = body.querySelector('[role="tab"][aria-selected="true"]'); if (t) t.focus(); else if (++n < 30 && !closing) requestAnimationFrame(go); }; requestAnimationFrame(go); }).catch(() => {});
   if (inline) return { close: doClose, select };

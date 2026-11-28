@@ -377,6 +377,9 @@ try {
     check('voice-setup', 'the message-taking switch saves off, and says what happens instead', off?.takeMessages === false && /offers to help with something else/.test(await page.textContent('#gl-vs-msg-d')), JSON.stringify(off));
     await page.click('label[for="gl-vs-msg"]');
     await page.waitForTimeout(700);
+    // the hand-off form is behind "Hand calls to a person" (closed, its summary says Off)
+    check('voice-setup', 'the hand-off is one click away and says Off', !(await page.$eval('#gl-vs-more', (d) => d.open)) && (await page.textContent('#gl-vs-hstate')) === 'Off');
+    await page.click('#gl-vs-more > summary');
     await page.fill('#gl-vs-num', '555-01');
     await page.click('#gl-vs-save');
     await page.waitForTimeout(400);
@@ -392,6 +395,7 @@ try {
     const tr = (await saved())?.transfer;
     check('voice-setup', 'the hand-off saves an E.164 number, time zone, days and hours', tr?.number === '+14155550100' && tr.timezone === 'America/New_York' && tr.start === '08:30' && tr.end === '18:00'
       && tr.days.join(',') === 'mon,tue,wed,thu,fri,sat' && (await page.inputValue('#gl-vs-num')) === '+14155550100', JSON.stringify(tr));
+    check('voice-setup', 'the hand-off summary now says On', (await page.textContent('#gl-vs-hstate')) === 'On');
     await page.locator('#gl-vs').screenshot({ path: path.join(SHOTS, 'studio-voice-settings.png') });
     await page.click('#gl-vs-clear');
     await page.waitForTimeout(900);

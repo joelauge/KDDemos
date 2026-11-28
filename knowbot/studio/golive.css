@@ -700,6 +700,38 @@ a.gl-proofchip:focus-visible { outline: 2px solid var(--accent); outline-offset:
 @container (max-width: 820px) { .gl-inline .gl-toolgrid { grid-template-columns: minmax(0, 1fr); } }
 @media (forced-colors: active) { .gl-tool.is-sel { outline: 2px solid Highlight; } }
 
+/* setup-ux: one quiet status chip per row (only while the feature is on), then "Set up" */
+.gl-feat-end { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: none; }
+.gl-feat-status { max-width: none; padding: 1px 8px; border-radius: 999px; font-weight: 600; line-height: 1.6; background: var(--raise); }
+.gl-feat-status[hidden] { display: none; }
+.gl-feat-status.is-go { color: var(--good, #0e7c5f); background: color-mix(in srgb, var(--good, #0e7c5f) 12%, transparent); }
+.gl-feat-status.is-warn { color: var(--warn, #9a4508); background: color-mix(in srgb, var(--warn, #9a4508) 14%, transparent); }
+.gl-feat-status.is-off { color: var(--muted); }
+.gl-toolbar-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
+.gl-toolbar-top .gl-toolbar-k { flex-wrap: wrap; row-gap: 2px; min-width: 0; }
+.gl-toolbar-blurb { flex-basis: 100%; padding-left: 24px; }
+.gl-drawer-x { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; margin: -6px -6px 0 0; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; }
+.gl-drawer-x:hover { background: var(--raise); color: var(--strong); }
+.gl-drawer-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gl-chdetail[hidden] { display: none; }
+.gl-how { margin-top: 0; }
+.gl-how .gl-sale-p + .gl-sale-p { color: var(--muted); }
+.gl-sale-mores { display: grid; min-width: 0; }
+.gl-sale-mores > .gl-ag-more:first-child { margin-top: 0; }
+.gl-sale .gl-sale-live { padding: 0; border: 0; color: var(--muted); }
+.gl-sale .gl-sale-row { padding-top: 0; border-top: 0; }
+.gl-vs-more > summary { flex-wrap: wrap; }
+.gl-vs-more > summary .chip { margin-left: 6px; padding: 1px 8px; font-size: 11px; }
+.gl-vs-more .gl-vs-handoff { margin-top: 6px; }
+/* settings cards (Send me this, Sale tracking, Voice): a tinted icon tile that shows in both themes */
+.gl-si-head .gl-chcard-ico { background: color-mix(in srgb, var(--f2, var(--accent)) 14%, transparent); box-shadow: none; }
+:root[data-theme="dark"] .gl-si-head .gl-chcard-ico { color: var(--f2, var(--accent)); }
+@media (max-width: 899px) {
+  .gl-feat-open { min-height: 44px; }
+  .gl-drawer-x { width: 44px; height: 44px; }
+  .gl-feat-status { font-size: 10.5px; padding: 1px 6px; }
+}
+
 /* ------------------------------------------------------------------ "Send me this" (server/sendinfo.mjs; spec.sendInfo) */
 .gl-si { display: grid; gap: 12px; padding: 14px; min-width: 0; transition: border-color var(--dur-2), background-color var(--dur-2); }
 .gl-si-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 10px; }

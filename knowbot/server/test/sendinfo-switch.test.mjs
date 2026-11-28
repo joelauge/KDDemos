@@ -64,7 +64,7 @@ describe('sendinfo switch: the setting', () => {
     assert.deepEqual(sendInfoAllow({ on: false }), { email: false, text: false });
     assert.deepEqual(sendInfoAllow({ text: false }), { email: true, text: false });
     for (const v of [undefined, { on: false }, { email: false }, { text: false, on: true }]) assert.deepEqual(clientSwitches(v), sendInfoSwitches(v));
-    assert.equal(SEND_INFO_HELP, 'Visitors can ask the bot to text or email them an answer and its sources. Each request adds them to Stats & Leads.');
+    assert.equal(SEND_INFO_HELP, 'Visitors can get an answer by email or text. Each one is a lead in Stats & Leads.');
     assert.throws(() => cleanSendInfo({ on: 'no' }), /on must be true or false/);
     assert.throws(() => cleanSendInfo({ fax: true }), /unknown setting/);
     assert.throws(() => cleanSendInfo([true]), /must be/);
