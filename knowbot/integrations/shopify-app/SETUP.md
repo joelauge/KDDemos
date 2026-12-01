@@ -23,12 +23,18 @@ This folder holds what Shopify needs on its side: the app config (`shopify.app.t
 5. **Deploy the config and extensions** with Shopify CLI, from this folder, on your own machine:
    ```bash
    npm i -g @shopify/cli@latest
-   cd knowbot/integrations/shopify-app
-   (cd extensions/knowbot-pixel && npm install)   # @shopify/web-pixels-extension
-   shopify app config link                        # pick the KnowBot app: writes the real client_id into shopify.app.toml
+   git clone https://github.com/Recourse-Software-Inc/knowbot.git knowbot-app   # a fresh copy, not an old kddemos checkout
+   cd knowbot-app/integrations/shopify-app
+   npm install                                    # the extensions' dependencies (@shopify/web-pixels-extension)
+   sed -i '' 's/REPLACE_WITH_KNOWBOT_SHOPIFY_CLIENT_ID/<client id>/' shopify.app.toml   # macOS sed; the id is public
    shopify app deploy                             # app config (scopes, URLs, webhooks) + the theme embed + the pixel
    git checkout shopify.app.toml                  # keep the real client id out of git
    ```
+   The client id is the app's Client ID in the Dev Dashboard (the same value as `KNOWBOT_SHOPIFY_CLIENT_ID`). Do not use
+   `shopify app config link` on an app that already has a released version: it can rewrite this file from the released
+   config and drop new scopes. When the deploy says "Could not resolve @shopify/web-pixels-extension", run `npm install`
+   in this folder. The theme check's `RemoteAsset` warning is expected (the chat script is served from the KnowBot site).
+   After a deploy that adds scopes, open the app in each store and approve the new permissions.
    The embed's handle is `knowbot-embed` (its file name); if Shopify reports another, set `KNOWBOT_SHOPIFY_EMBED_HANDLE`.
 6. **Development store.** Dev Dashboard > Dev stores > Create. Install the app from the Dev Dashboard ("Test on dev
    store"), open it in the store's admin, and check: the plan page opens, "Build your bot" makes the bot, the Studio
