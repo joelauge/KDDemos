@@ -316,9 +316,19 @@ export async function runAnswer(o) {
     const outLines = String(fin.text).split('\n').filter((l) => l.trim());
     // proof claims: the cited lines only (a courtesy opener/closer is not a claim, and a "Here's what “X” says [1]:"
     // pointer line only names the place), each matched to its quote by marker and quoted text, never by position
-    const claimLines = outLines.map((l) => quotedLineParts(l)).filter((x) => !x.courtesyOnly && /\[\d{1,3}\]/.test(x.body) && !/\[\d{1,3}\]:\s*$/.test(x.body));
-    // an interpreted table answer states the row in its own words (verified), so its cells are not unsupported claims
-    const unsupported = fin0.tabular || mode === 'generate' || routed ? 0 : Math.max(0, (fin0.selected || []).length - claimLines.length);
+    // One claim per cited statement, not per line: prose answers carry several quotes on one line ("“…” [1]. “…” [1].").
+    // A line is cut after each citation marker (and the punctuation that follows it).
+    const splitCited = (x) => {
+      const out = [];
+      let rest = x.body;
+      const re = /\[\d{1,3}\][.,;:!?)\]]*\s*/g;
+      let m, from = 0;
+      while ((m = re.exec(rest))) { out.push(rest.slice(from, m.index + m[0].length).trim()); from = m.index + m[0].length; }
+      const tail = rest.slice(from).trim();
+      if (tail && out.length) out[out.length - 1] = `${out[out.length - 1]} ${tail}`;
+      return (out.length ? out : [rest]).filter(Boolean).map((body) => ({ ...x, body }));
+    };
+    const claimLines = outLines.map((l) => quotedLineParts(l)).filter((x) => !x.courtesyOnly && /\[\d{1,3}\]/.test(x.body) && !/\[\d{1,3}\]:\s*$/.test(x.body)).flatMap(splitCited);
     // the answer's lines as they go out (the Studio paces them, 40 ms per line: presentation, not generation)
     for (const l of outLines) {
       if (aborted()) break;
@@ -354,6 +364,10 @@ export async function runAnswer(o) {
       return { sentence: l.replace(/^\s*-\s+/, '').replace(/\s*\[\d{1,3}\]/g, '').trim(), n: nn ?? q?.n ?? null, quote: q?.text ?? null, file: q?.file ?? null,
         locator: q ? locatorOf(q.hit, q.hit.atomsTotal) : null, verified: !!q && (q.offset != null || q.derived) };
     });
+    // Unsupported = a statement in the answer that matches no quote from the files. Lines the search picked but the answer
+    // had no room for are not claims at all (they used to be counted here, so long pages failed the Proof Run at random).
+    // An interpreted table answer states the row in its own words (verified), so its cells are not unsupported claims.
+    const unsupported = fin0.tabular || mode === 'generate' || routed ? 0 : claims.filter((c) => !c.verified).length;
     const quotedLines = quotes.map((q) => ({ n: q.n, L: q.L, text: q.text, file: q.file, fileId: q.fileId, atomId: q.atomId, offset: q.offset, ...(q.contentHash ? { contentHash: q.contentHash } : {}) }));
     // the Proof Run checks the answer says what was asked (sample questions carry expected substrings)
     const check = answerCheck(question, quotes.map((q) => q.text), A.expected ? await A.expected(question) : null);

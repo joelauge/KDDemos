@@ -2749,7 +2749,9 @@ export function mount(ctx) {
       row.claims = fin.proof?.verified?.claims || 0;
       row.verified = fin.proof?.verified?.verified || 0;
       row.status = fin.status === 'grounded' && (fin.proof?.unsupported || 0) === 0 ? 'pass' : 'fail';
-      row.reason = row.status === 'pass' ? null : fin.refused ? 'refused' : 'unsupported claim';
+      // the real reason, not always "unsupported claim": a refusal, a statement with no matching quote, or no answer
+      const nUns = fin.proof?.unsupported || 0;
+      row.reason = row.status === 'pass' ? null : fin.refused ? 'refused' : nUns > 0 ? (nUns === 1 ? 'unsupported claim' : `${nUns} unsupported claims`) : fin.status === 'grounded' ? 'not checked' : 'no answer';
     } else {
       row.best = fin.why?.best ?? null;
       row.status = fin.refused === true ? 'pass' : 'fail';
