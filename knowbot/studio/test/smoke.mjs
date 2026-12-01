@@ -465,12 +465,18 @@ async function journey(browser, dev, cell) {
   // r7 (D2): the drawer lists the same starters the bot's suggestion row shows (pinned, then "auto")
   const autoN = await page.waitForFunction(() => document.querySelectorAll('#st-spec-auto .st-starter-auto').length + document.querySelectorAll('#st-spec-starters .st-starter').length, null, { timeout: 4000 }).then((h) => h.jsonValue()).catch(() => 0);
   check('10-scope', 'spec drawer lists starter questions (pinned or auto)', autoN > 0, { detail: `${autoN}` });
-  const box = page.locator('.st-src', { hasText: scopeFile }).locator('input[type="checkbox"]');
-  if (await box.count()) {
-    await page.locator('.st-src', { hasText: scopeFile }).locator('label').click();
-  }
+  // files are switched on and off in one place: the spec drawer's "Manage files" opens the files view (studio/files.js)
+  const fileSwitch = async (on) => {
+    const mf = page.locator('.st-spec-files');
+    if (await mf.count()) await mf.click(); else await page.evaluate(() => window.__studio.store.emit('files:open', {}));
+    await page.locator('.fm-row').first().waitFor({ timeout: 10000 }).catch(() => null);
+    const sw = page.locator('.fm-row', { has: page.locator('.fm-name-t', { hasText: scopeFile }) }).locator('input[role="switch"]').first();
+    if (await sw.count() && (await sw.isChecked().catch(() => on)) !== on) await sw.setChecked(on, { timeout: 5000 }).catch(() => null);
+  };
+  const closeFiles = async () => { if (await page.locator('.fm-close').count()) await page.locator('.fm-close').click().catch(() => null); await page.locator('.fm').waitFor({ state: 'detached', timeout: 3000 }).catch(() => null); };
+  await fileSwitch(false);
   const scoped = await waitState(page, (s) => Object.values(s.spec.sources || {}).some((v) => v === false), { timeout: 6000, every: 100 });
-  await page.keyboard.press('Escape');
+  await closeFiles();
   await waitState(page, (s) => !s.ui.specOpen, { timeout: 3000, every: 100 });
   await settled(page, 400);
   check('10-scope', `${scopeFile} switched off`, !!scoped);
@@ -504,13 +510,13 @@ async function journey(browser, dev, cell) {
   let backOn = null;
   for (let attempt = 0; attempt < 3 && !backOn; attempt++) {
     await pane(page, cell, 'setup');
-    if (!(await page.locator('.st-src').first().isVisible().catch(() => false))) await page.click('#st-botchip');
-    await page.waitForSelector('.st-src', { timeout: 3000 }).catch(() => null);
+    if (!(await page.locator('.st-spec-files').first().isVisible().catch(() => false))) await page.click('#st-botchip');
+    await page.waitForSelector('.st-spec-files', { timeout: 3000 }).catch(() => null);
     await settled(page, 400);
-    const lbl = page.locator('.st-src', { hasText: scopeFile }).locator('label');
-    const inp = page.locator('.st-src', { hasText: scopeFile }).locator('input[type="checkbox"]');
-    if (await lbl.count() && !(await inp.isChecked().catch(() => true))) { await lbl.click({ timeout: 5000 }).catch(() => null); await waitState(page, (s) => !Object.values(s.spec.sources || {}).some((v) => v === false), { timeout: 3000, every: 100 }); }
-    await page.keyboard.press('Escape');
+    await fileSwitch(true);
+    await waitState(page, (s) => !Object.values(s.spec.sources || {}).some((v) => v === false), { timeout: 3000, every: 100 });
+    await closeFiles();
+    if (await page.locator('.st-drawer').count()) await page.keyboard.press('Escape');
     backOn = await waitState(page, (s) => !Object.values(s.spec.sources || {}).some((v) => v === false), { timeout: 6000, every: 100 });
   }
   check('10-scope', `${scopeFile} switched back on`, !!backOn, { soft: true });

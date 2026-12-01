@@ -161,6 +161,7 @@ export async function fakeShop({ slow = 0, slowMs = 120 } = {}) {
       Array.from({ length: slow }, (_, i) => `<url><loc>${base}/products/slow-${i + 1}</loc></url>`).join('')}</urlset>`],
   };
   const hits = new Map();
+  const pages = new Map();
   const s = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x');
     hits.set(u.pathname, (hits.get(u.pathname) || 0) + 1);
@@ -176,11 +177,17 @@ export async function fakeShop({ slow = 0, slowMs = 120 } = {}) {
       res.writeHead(200, { 'content-type': 'text/html' });
       return res.end(page('Commuter Lite', '<p>An aluminium city bike.</p>').replace('</head>', '<meta property="og:image" content="/cdn/commuter-lite.jpg"></head>'));
     }
+    // setPage(path, html | null): a page changed (or gone: null) after the import, for the refresh tests
+    if (pages.has(u.pathname)) {
+      const html = pages.get(u.pathname);
+      if (html == null) { res.writeHead(404, { 'content-type': 'text/html' }); return res.end('<h1>Not found</h1>'); }
+      res.writeHead(200, { 'content-type': 'text/html' }); return res.end(html);
+    }
     const r = routes[u.pathname];
     if (!r) { res.writeHead(404, { 'content-type': 'text/html' }); return res.end('<h1>Not found</h1>'); }
     const [status, type, body] = r(u, `http://127.0.0.1:${s.address().port}`);
     res.writeHead(status, { 'content-type': type }); res.end(body);
   });
   await new Promise((r) => s.listen(0, '127.0.0.1', r));
-  return { base: `http://127.0.0.1:${s.address().port}`, hits, setPrice: (p) => { price = p; }, setOgPage: (on) => { ogPage = !!on; }, close: () => { s.closeAllConnections?.(); return new Promise((r) => s.close(r)); } };
+  return { base: `http://127.0.0.1:${s.address().port}`, hits, setPrice: (p) => { price = p; }, setOgPage: (on) => { ogPage = !!on; }, page, setPage: (p, html) => { if (html === undefined) pages.delete(p); else pages.set(p, html); }, close: () => { s.closeAllConnections?.(); return new Promise((r) => s.close(r)); } };
 }

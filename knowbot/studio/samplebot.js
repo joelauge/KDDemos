@@ -3573,26 +3573,12 @@ export function mount(ctx) {
     if (menu && menu.btn === scopeBtn) { closeMenu(true); return; }
     openMenu(scopeBtn, (el) => {
       el.setAttribute('aria-label', 'Files your bot searches');
-      el.append(h('p', { class: 'sb-menu-h', 'aria-hidden': 'true' }, 'Files your bot searches'));
+      // the files are managed in one place (Manage files): here, only how many are on, and the way there
       const spec = getState().spec || {};
-      for (const f of readiness().list) {
-        const on = f.enabled !== false && !(f.id && spec.sources && spec.sources[f.id] === false);
-        const disabled = !f.id || f.phase === 'failed';
-        const it = menuItem(mid(f.name, 30), { role: 'menuitemcheckbox', checked: on, sub: f.phase === 'ready' ? `${(f.atoms || 0).toLocaleString()} atoms` : f.phase === 'failed' ? 'failed' : 'learning…',
-          onSelect: (b) => {
-            const now = b.getAttribute('aria-checked') !== 'true';
-            b.setAttribute('aria-checked', String(now));
-            b.querySelector('.sb-mi-check').innerHTML = now ? icon('check', { size: 13 }) : '';
-            emit('spec:request', { patch: { sources: { ...((getState().spec || {}).sources || {}), [f.id]: now } }, by: 'scope' });
-          } });
-        it.style.setProperty('--hue', hueVar(f.hue));
-        if (disabled) it.disabled = true;
-        // the file's KnowDrive FileGauge beside its item (a sibling, never inside the menuitem: no nested controls;
-        // the item's own text already says ready / learning / failed to a screen reader)
-        const g = h('span', { class: 'sb-mi-gauge', 'aria-hidden': 'true' });
-        menuGauges.push(mountWidget(g, 'FileGauge', gaugeProps(f)));
-        el.append(h('div', { class: 'sb-mi-row', role: 'none' }, it, g));
-      }
+      const list = readiness().list.filter((f) => f.id && f.phase !== 'rejected');
+      const onN = list.filter((f) => f.enabled !== false && !(spec.sources && spec.sources[f.id] === false)).length;
+      el.append(h('p', { class: 'sb-menu-h', 'aria-hidden': 'true' }, list.length ? `${onN} of ${plural(list.length, 'file')} on` : 'No files yet'));
+      el.append(menuItem('Manage files', { icoName: 'layers', sub: 'Turn files on or off, edit, refresh', onSelect: () => { closeMenu(); emit('files:open', { invoker: scopeBtn }); } }));
       const fid = uid('sb-mf');
       el.append(h('p', { class: 'sb-menu-foot', id: fid, 'aria-hidden': 'true' }, 'Off files are never searched. Your bot refuses instead of guessing.'));
       el.setAttribute('aria-describedby', fid);

@@ -327,6 +327,33 @@ export function uploadFile(file, { onProgress, signal } = {}) {
 /** GET /files -> {files, usage}. */
 export async function listFiles() { return request('GET', trialPath('/files')); }
 
+// ------------------------------------------------------------------ Manage files (studio/files.js)
+/** A raw-body request (text or a File), JSON back. Only content-type, authorization and x-filename are sent (Worker CORS). */
+async function rawRequest(method, path, body, { type = 'application/octet-stream', filename = null, signal } = {}) {
+  const headers = { ...authHeaders(), 'content-type': type, ...(filename ? { 'x-filename': encodeURIComponent(filename) } : {}) };
+  let res;
+  try { res = await fetch(BASE + path, { method, headers, body, signal, credentials: 'omit' }); }
+  catch (err) { throw netError(err, signal); }
+  if (!res.ok) throw await toError(res, { trialCall: true });
+  const text = await res.text();
+  try { return text ? JSON.parse(text) : null; } catch { throw new ApiError('Bad JSON from the studio', { status: res.status, code: 'bad_json' }); }
+}
+const fileRoute = (id, sub) => trialPath(`/files/${encodeURIComponent(id)}/${sub}`);
+/** GET /files/:id/content -> {id, name, text, bytes, limit, editable, sample, edited, origin, url} (Markdown files only). */
+export async function fileContent(id) { return request('GET', fileRoute(id, 'content')); }
+/** PUT /files/:id/content (the edited Markdown) -> {file, usage, sources}: the file is replaced in place. */
+export async function saveFileContent(id, text) { return rawRequest('PUT', fileRoute(id, 'content'), text, { type: 'text/markdown; charset=utf-8' }); }
+/** POST /files/:id/version (a new copy of an uploaded file) -> {file, usage, sources}. */
+export async function uploadVersion(id, file) { return rawRequest('POST', fileRoute(id, 'version'), file, { type: file.type || 'application/octet-stream', filename: file.name || 'file' }); }
+/** POST /files/:id/refresh {overwriteEdits} -> {status: updated|unchanged|gone|failed, file, message?, sources}. */
+export async function refreshFile(id, { overwriteEdits = false } = {}) { return request('POST', fileRoute(id, 'refresh'), { body: { overwriteEdits } }); }
+/** POST /files/refresh {host, overwriteEdits} -> {job}: every page of one website import, in the background. */
+export async function refreshAll({ host = null, overwriteEdits = false } = {}) { return request('POST', trialPath('/files/refresh'), { body: { host, overwriteEdits } }); }
+/** GET /files/refresh -> {job, hosts}. */
+export async function refreshStatus() { return request('GET', trialPath('/files/refresh')); }
+/** DELETE /files/refresh: stops a running refresh (pages already refreshed stay). */
+export async function cancelRefresh() { return request('DELETE', trialPath('/files/refresh')); }
+
 /**
  * One page of the trial's website files of one page kind, for the Sources group's search and paging:
  * GET /files?origin=store&page=<kind>&q=&offset=&limit= -> {files, total, offset}.
@@ -565,6 +592,8 @@ export function openEvents({ onEvent, onStatus } = {}) {
         else if (type === 'storegroup') emit('store:group', data);
         else if (type === 'asked') emit('insights:asked', data);
         else if (type === 'kd') emit('kd:event', data);
+        else if (type === 'refresh') emit('files:refresh', data);
+        else if (type === 'replaced') emit('files:replaced', data);
         else if (type === 'billing') emit('billing:event', data);
         else if (type === 'hello') {
           if (Array.isArray(data.files)) emit('store:rows', { rows: data.files.filter((r) => r && r.origin === 'store'), reset: true });

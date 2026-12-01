@@ -34,7 +34,7 @@ import { createEvidenceSelector, createResolver, combineDigests, isRefusal, isAn
 import { fileStage, safeRelPath, slugify, MAX_UPLOAD_BYTES } from './instances.mjs';
 import { completeWith, PROVIDERS, queryVariantsOf } from './providers.mjs';
 import { createImageFinder, indexFromJson, indexToJson, indexAdd, within } from './products.mjs';
-import { importStore, normalizeStoreUrl, registrableDomain, KINDS as STORE_KINDS, ERROR_COPY as STORE_ERROR_COPY, LIMITS as STORE_LIMITS, createStoreFetcher, readPageHtml, renderMarkdown, slugOf, titleOfHtml } from './storeimport.mjs';
+import { importStore, normalizeStoreUrl, registrableDomain, KINDS as STORE_KINDS, ERROR_COPY as STORE_ERROR_COPY, LIMITS as STORE_LIMITS, createStoreFetcher, createPageRefresher, readPageHtml, renderMarkdown, slugOf, titleOfHtml } from './storeimport.mjs';
 import { createBuilderEngine, createAnthropicComplete, withSourceLine } from './builder/engine.mjs';
 import { createLocalKb } from './builder/local-kb.mjs';
 import { createBuilderKb } from './builder/kb.mjs';
@@ -1804,6 +1804,8 @@ export function createStudio(o = {}) {
       topics: [...new Set(tags.filter((x) => x.startsWith('topic:')).map((x) => x.slice(6)).filter(Boolean))].slice(0, 8),
       ...(storePage ? { page: storePage, path: rel, url: man?.url || T.flags.storePdfUrls?.[r.id] || T.flags.storeJob?.written?.[rel] || null } : {}), enabled: T.spec.sources?.[r.id] !== false, error, summary: T.summaries.get(r.id) || null,
       stageAt: { ...stamps }, createdAt: isoOf(r.created_at), updatedAt: isoOf(r.updated_at || r.created_at),
+      // Manage files: the owner edited this Markdown file / it was refreshed from its page or replaced by a new version
+      ...(tags.includes('kb:edited') ? { edited: true } : {}), ...(tags.includes('kb:refreshed') ? { refreshed: true } : {}),
     };
     // knowDrive vectorizes a file's atoms as one queued batch and reports the count only when it finishes, so a flat
     // "vectors 0/282" for minutes is normal progress, not a stall (owner). Vectorizing gets a much longer allowance.
@@ -1888,6 +1890,227 @@ export function createStudio(o = {}) {
     T.questionsCache = null;
     T.lastActivityAt = now();
     return rowToFile(T, row);
+  }
+
+  // ------------------------------------------------------------------------- Manage files: new versions, edits, refresh
+  // A source keeps its place when it changes: the same store path (KnowDrive replaces the file at a path with a new
+  // version), the same tags and the same on/off state (spec.sources moves to the new file id). The old copy is deleted
+  // when KnowDrive gave the new version its own id, so the old text never answers beside the new one. A launched bot
+  // linked to a KnowDrive account writes only to the customer's store, through their sign-in (never KnowBot's store).
+  //   GET  /trials/:id/files/:fid/content          a Markdown file's text {text, editable, edited, url, …} (samples: read only)
+  //   PUT  /trials/:id/files/:fid/content          raw text body: the owner's edit replaces the file (marked kb:edited)
+  //   POST /trials/:id/files/:fid/version          raw file body + x-filename: a new version of an uploaded file
+  //   POST /trials/:id/files/:fid/refresh          {overwriteEdits?} read an imported page again → updated | unchanged | gone | failed
+  //   POST /trials/:id/files/refresh               {host?, overwriteEdits?} every page of an import, as a background job
+  //   GET  /trials/:id/files/refresh               the job (or the last one); DELETE cancels it
+  // Progress and outcomes ride the events stream: `replaced` {oldId, file} and `refresh` {id, state, done, total, counts}.
+  const EDIT_TAG = 'kb:edited', REFRESH_TAG = 'kb:refreshed';
+  const MD_EXTS = new Set(['md', 'markdown']);
+  const mdEditBytes = Math.max(64, Math.min(FILE_BYTES, Number(o.mdEditBytes ?? FILE_BYTES)));
+  const KD_RECONNECT_COPY = 'Reconnect KnowDrive to change this bot’s files.';
+  const isReconnect = (e) => (e instanceof KdError && e.code === 'reconnect') || e?.code === 'kd_reconnect';
+  /** The customer's store for a launched, linked bot (a write never falls back to KnowBot's store); null otherwise. */
+  function writeViaOf(T) {
+    if (!T.kdLink?.home) return null;
+    const via = kdClientOf(T);
+    if (!via || T.kdLink.status === 'reconnect') fail(409, 'kd_reconnect', KD_RECONNECT_COPY);
+    return via;
+  }
+  const isSampleRow = (r) => { const tags = r.tags || []; return tags.includes('kind:trial-sample') || tags.some((t) => t.startsWith('sample:') || t.startsWith('sample-set:')); };
+  /**
+   * This bot's own file, read from its store: carries the bot's tag, sits under the bot's root (never a spec or state
+   * file: those start with "_"), and is not a sample (unless allowSample, for a read-only view). → { row, rel, sample }
+   */
+  async function ownedRow(T, fid, via, { allowSample = false } = {}) {
+    if (!/^[\w.:@-]{1,160}$/.test(String(fid || ''))) fail(404, 'not_found', 'No such file.');
+    let row;
+    try { row = await kdJson(`/api/v1/files/${encodeURIComponent(fid)}`, { timeout: 15000, via }, 'reading the file'); }
+    catch (e) { if (e.status === 404) fail(404, 'not_found', 'No such file.'); if (isReconnect(e)) fail(409, 'kd_reconnect', KD_RECONNECT_COPY); throw e; }
+    const tags = row.tags || [];
+    const sample = isSampleRow(row);
+    const sharedSample = !!T.flags.sharedSet && tags.includes(`sample-set:${T.flags.sharedSet}`) && tags.includes('kind:trial-sample');
+    if (sample && !allowSample) fail(403, 'sample', 'Sample files can’t be changed. Add your own file instead.');
+    if (sharedSample) return { row, rel: String(row.filename || '').split('/').pop(), sample: true };
+    const root = homeRootOf(T);
+    const name = String(row.filename || '');
+    const own = via ? tags.includes(kdTagOf(T)) : (tags.includes(`trial:${T.id}`) || !!(T.converted && T.convertedBucket && tags.includes(`bucket:${T.convertedBucket}`)));
+    const rel = name.startsWith(root) ? name.slice(root.length) : '';
+    if (!own || !isTrialFileRow(row) || !rel || rel.startsWith('_') || rel.split('/').some((s) => !s || s === '.' || s === '..')) fail(404, 'not_found', 'No such file.');
+    return { row, rel, sample };
+  }
+  // every copy KnowBot writes ends in an invisible, copy-specific tail (uniqueCopy): never part of the owner's text
+  const TAIL_LEN = 98;
+  const TAIL_RE = /^\n[ \t]{96}\n$/;
+  const stripTail = (buf) => (buf.length >= TAIL_LEN && TAIL_RE.test(buf.subarray(buf.length - TAIL_LEN).toString('latin1')) ? buf.subarray(0, buf.length - TAIL_LEN) : buf);
+  async function readContent(T, row, via) {
+    let res;
+    try { res = await kdFetch(`/api/v1/files/${encodeURIComponent(row.id)}/content`, { timeout: 60000, via }); }
+    catch (e) { if (isReconnect(e)) fail(409, 'kd_reconnect', KD_RECONNECT_COPY); fail(502, 'upstream', `knowDrive read failed: ${e.name === 'TimeoutError' ? 'timed out' : e.message}`); }
+    if (res.status === 404) fail(404, 'not_found', 'No such file.');
+    if (!res.ok) fail(502, 'upstream', `knowDrive read: HTTP ${res.status}`);
+    return stripTail(Buffer.from(await res.arrayBuffer()));
+  }
+  /** The per-file state that is keyed by file id follows the file to its new version. */
+  function moveFileState(T, oldId, newId) {
+    if (oldId === newId) return;
+    if (T.spec.sources && oldId in T.spec.sources) {
+      const sources = { ...T.spec.sources, [newId]: T.spec.sources[oldId] };
+      delete sources[oldId];
+      T.spec = { ...T.spec, sources };
+      saveSpecSoon(T);
+    }
+    const key = T.keys.get(oldId); if (key) T.keys.set(newId, key);
+    const man = T.storeManifest?.get(oldId); if (man) { T.storeManifest.set(newId, man); T.storeManifest.delete(oldId); }
+    if (T.flags.storePdfUrls?.[oldId]) { T.flags.storePdfUrls = { ...T.flags.storePdfUrls, [newId]: T.flags.storePdfUrls[oldId] }; delete T.flags.storePdfUrls[oldId]; saveSpecSoon(T); }
+    for (const m of [T.keys, T.summaries, T.atomCache, T.stageAt, T.lastStage, T.atomPreview, T.lastEmitted]) m?.delete?.(oldId);
+    T.atomsSent.delete(oldId); T.summarySent.delete(oldId);
+  }
+  /**
+   * Write a new version of one of this bot's files at its own path: same tags (minus the old edited / refreshed marks,
+   * plus `addTags`), same on/off state. → the new file (as GET /files lists it)
+   */
+  async function replaceRow(T, { row, rel }, bytes, { via, mime, addTags = [] }) {
+    const files = await filesOf(T);
+    const used = usageOf(T, files).bytes - (Number(row.bytes) || 0);
+    if (used + bytes.length > QUOTA_BYTES) fail(413, 'quota', `This would bring your bot to ${fmtMB(used + bytes.length)} MB. You have ${fmtMB(Math.max(0, QUOTA_BYTES - used))} MB left.`);
+    let tags = [...new Set([...(row.tags || []).filter((t) => t !== EDIT_TAG && t !== REFRESH_TAG), ...addTags])];
+    // a trial file carries the trial's current expiry, as a new upload would
+    if (!via && tags.includes('kind:trial')) tags = [...tags.filter((t) => !t.startsWith('expires:')), `expires:${yyyymmdd(T.expiresAt)}`];
+    const stamped = uniqueCopy(bytes, `${T.id}:version:${row.filename}:${now()}:${randB32(6)}`);
+    let f;
+    try { f = await ingest({ storePath: row.filename, tags, mime, bytes: stamped, via }); }
+    catch (e) { if (isReconnect(e)) { if (e instanceof KdError) kdNeedsReconnect(T, e); fail(409, 'kd_reconnect', KD_RECONNECT_COPY); } throw e; }
+    const id = f.id || f.file_id;
+    if (!id) fail(502, 'upstream', 'knowDrive did not return a file id');
+    moveFileState(T, row.id, id);
+    const next = { id, filename: row.filename, bytes: stamped.length, mime_type: mime, status: f.status || 'in_progress', phase: f.phase || 'pending',
+      atom_count: f.atom_count ?? 0, atoms_vectorized: f.atoms_vectorized ?? 0, chunk_count: f.chunk_count ?? 0, tags: tags.map((t) => t.toLowerCase()), created_at: f.created_at || Math.floor(now() / 1000) };
+    T.stageAt.set(id, { uploaded: now() });
+    T.rows = [...(T.rows || []).filter((r) => r.id !== row.id && r.id !== id), next]; T.rowsAt = now();
+    T.questionsCache = null; T.lastActivityAt = now();
+    const file = rowToFile(T, next);
+    pushEvent(T, 'replaced', { oldId: row.id, file });
+    // KnowDrive gave the new version its own id: the old copy goes now, so it can never answer beside the new one
+    if (id !== row.id) { try { await deleteRow(row.id, via); } catch (e) { log(`[studio] replace ${T.id}: old copy ${row.id} not deleted: ${e.message}`); } }
+    T.rows = (T.rows || []).filter((r) => r.id !== row.id);
+    kickPoller(T);
+    log(`[studio] ${T.id}: new version of ${rel}`);
+    return file;
+  }
+  const normMd = (s) => String(s).replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const sha256 = (b) => createHash('sha256').update(b).digest('hex');
+  /** One imported page, read again → { status: 'updated' | 'unchanged' | 'gone' | 'failed', file?, message? } */
+  async function refreshOne(T, R, refresher, via) {
+    const f0 = rowToFile(T, R.row);
+    const kind = f0.page || (R.row.tags || []).find((t) => t.startsWith('page:'))?.slice(5) || 'page';
+    if (!f0.url) return { status: 'failed', code: 'no_url', message: 'We don’t know which page this file came from.' };
+    const got = await refresher.read({ url: f0.url, kind });
+    if (got.status !== 'ok') return { status: got.status, ...(got.message ? { code: got.code, message: got.message } : {}), file: f0 };
+    return { got, kind, f0 };
+  }
+  async function applyRefresh(T, R, item, refresher, via) {
+    const fresh = item.got.doc ? refresher.render(item.got.doc) : item.got.bytes;
+    const old = await readContent(T, R.row, via);
+    const same = item.got.doc ? normMd(old.toString('utf8')) === normMd(fresh.toString('utf8')) : sha256(old) === sha256(fresh);
+    if (same) return { status: 'unchanged', file: item.f0 };
+    const file = await replaceRow(T, R, fresh, { via, mime: item.got.mime, addTags: [REFRESH_TAG] });
+    return { status: 'updated', file };
+  }
+  const refresherFor = (T, base, signal) => createPageRefresher({ base, signal, net: o.storeNet || {}, budgetMs: storeBudgetMs });
+  const busyFiles = (T) => T.storeJob?.state === 'running' || T.refreshJob?.state === 'running';
+
+  // ---- "Refresh all from <site>": a background job, resumable after a restart (flags.refreshJob, saved as it goes)
+  const REFRESH_COUNTS = () => ({ updated: 0, unchanged: 0, failed: 0, gone: 0, skipped: 0 });
+  const refreshPublic = (j) => (j ? { id: j.id, host: j.host, state: j.state, total: j.total || 0, done: j.done || 0, counts: { ...REFRESH_COUNTS(), ...(j.counts || {}) },
+    startedAt: j.startedAt ? new Date(j.startedAt).toISOString() : null, finishedAt: j.finishedAt ? new Date(j.finishedAt).toISOString() : null,
+    ...(j.error ? { error: j.error } : {}), ...(j.gone?.length ? { gone: j.gone.slice(0, 50) } : {}), ...(j.failedList?.length ? { failedFiles: j.failedList.slice(0, 50) } : {}) } : null);
+  function refreshHosts(T) {
+    const hosts = new Map();
+    for (const r of T.rows || []) {
+      const tags = r.tags || [];
+      if (!tags.includes('src:store') || isSampleRow(r)) continue;
+      const h = tags.find((t) => t.startsWith('site:'))?.slice(5);
+      if (h) hosts.set(h, (hosts.get(h) || 0) + 1);
+    }
+    return [...hosts].map(([host, files]) => ({ host, files }));
+  }
+  async function startRefreshAll(T, { host = null, overwriteEdits = false, resume = false } = {}) {
+    const via = writeViaOf(T);
+    await refreshRows(T, { maxAgeMs: 0 });
+    const hosts = refreshHosts(T);
+    const pick = host ? hosts.find((x) => x.host === String(host).toLowerCase()) : hosts[0];
+    if (!pick) fail(404, 'not_found', 'This bot has no pages imported from a website.');
+    const pj = resume ? T.flags.refreshJob : { id: randB32(8), host: pick.host, state: 'running', startedAt: now(), overwriteEdits: !!overwriteEdits, results: {}, counts: REFRESH_COUNTS(), total: 0, done: 0, gone: [], failedList: [] };
+    if (!resume) T.flags.refreshJob = pj;
+    pj.state = 'running'; pj.resumes = (pj.resumes || 0) + (resume ? 1 : 0);
+    const job = { id: pj.id, state: 'running', ac: new AbortController() };
+    T.refreshJob = job;
+    const emitNow = () => pushEvent(T, 'refresh', refreshPublic(pj));
+    let lastEmit = 0;
+    const progress = () => { const t = now(); if (t - lastEmit >= 400) { lastEmit = t; emitNow(); } saveJobSoon(T); };
+    emitNow();
+    await flushSpec(T);
+    (async () => {
+      const hostTag = `site:${pj.host}`;
+      const rows = (T.rows || []).filter((r) => (r.tags || []).includes('src:store') && (r.tags || []).includes(hostTag) && !isSampleRow(r));
+      const root = homeRootOf(T);
+      const items = rows.map((row) => ({ row, rel: String(row.filename || '').slice(root.length) })).filter((x) => x.rel && !x.rel.startsWith('_'));
+      pj.total = items.length;
+      const base = (() => { try { return rows.map((r) => rowToFile(T, r).url).find(Boolean) || null; } catch { return null; } })();
+      const refresher = refresherFor(T, base, job.ac.signal);
+      const record = (R, out) => {
+        const st = out.status;
+        if (Object.keys(pj.results).length < 20000) pj.results[R.rel] = st;
+        pj.counts[st] = (pj.counts[st] || 0) + 1; pj.done++;
+        if (st === 'gone' && pj.gone.length < 200) pj.gone.push({ name: out.file?.name || R.rel, url: out.file?.url || null, id: out.file?.id || R.row.id });
+        if (st === 'failed' && pj.failedList.length < 200) pj.failedList.push({ name: out.file?.name || R.rel, message: out.message || 'Couldn’t read it just now.' });
+        progress();
+      };
+      const todo = items.filter((R) => !(R.rel in pj.results));
+      for (let i = 0; i < todo.length && !job.ac.signal.aborted; i += 50) {
+        const chunk = todo.slice(i, i + 50);
+        // read the chunk (the fetcher paces and caps requests per site), then compare and write; edited pages are kept
+        const read = await Promise.all(chunk.map(async (R) => {
+          if ((R.row.tags || []).includes(EDIT_TAG) && !pj.overwriteEdits) return { R, out: { status: 'skipped', file: rowToFile(T, R.row) } };
+          try { return { R, item: await refreshOne(T, R, refresher, via) }; }
+          catch (e) { if (job.ac.signal.aborted || e?.code === 'aborted') return { R, aborted: true }; return { R, out: { status: 'failed', message: 'Couldn’t read it just now.' } }; }
+        }));
+        for (const x of read) {
+          if (x.aborted || job.ac.signal.aborted) break;
+          if (x.out) { record(x.R, x.out); continue; }
+          if (!x.item.got) { record(x.R, x.item); continue; }
+          try { record(x.R, await applyRefresh(T, x.R, x.item, refresher, via)); }
+          catch (e) {
+            if (e?.code === 'kd_reconnect') throw e;
+            if (e?.code === 'quota') { pj.error = 'quota'; throw e; }
+            log(`[studio] refresh ${T.id} ${x.R.rel}: ${e?.message}`);
+            record(x.R, { status: 'failed', message: 'Couldn’t save the new version just now.' });
+          }
+        }
+      }
+      if (job.shutdown) return;
+      if (job.ac.signal.aborted) { pj.state = 'cancelled'; job.state = 'cancelled'; }
+      else { pj.state = 'done'; job.state = 'done'; }
+    })().catch((e) => {
+      if (job.shutdown) return;   // a restart: the doc still says running, the next touch resumes it
+      pj.state = 'error'; job.state = 'error';
+      pj.error = e?.code === 'kd_reconnect' ? 'kd_reconnect' : e?.code === 'quota' ? 'quota' : 'upstream';
+      log(`[studio] refresh ${T.id}: ${e?.message}`);
+    }).finally(() => {
+      if (job.shutdown) return;
+      pj.finishedAt = now();
+      emitNow();
+      flushSpec(T);
+      kickPoller(T);
+    });
+    return refreshPublic(pj);
+  }
+  /** A refresh the server was restarted in the middle of goes on when the bot is opened (its done pages are skipped). */
+  async function resumeRefreshJob(T) {
+    const pj = T.flags.refreshJob;
+    if (!pj || pj.state !== 'running' || T.refreshJob?.state === 'running' || T.deleted || closed) return;
+    if ((pj.resumes || 0) >= 5 || now() - Number(pj.startedAt || 0) > DAY) { Object.assign(pj, { state: 'error', error: 'interrupted', finishedAt: now() }); saveSpecSoon(T); return; }
+    try { await startRefreshAll(T, { resume: true }); } catch (e) { log(`[studio] refresh resume ${T.id}: ${e?.message}`); }
   }
 
   // ------------------------------------------------------------------------- events (SSE, 4.5)
@@ -2819,6 +3042,9 @@ export function createStudio(o = {}) {
       if (since > job.seq) since = 0; // an id from before a restart the client cannot have seen here: replay it all
       return streamJob(req, res, job, since);
     }
+    // A launched bot keeps its files in the customer's own store; the import writes into KnowBot's shared store, so it is
+    // refused there until it can write through the owner's sign-in. Refreshing pages already imported works (Manage files).
+    if (m === 'POST' && T.kdLink?.home) fail(409, 'import_live', 'This bot is live. To update its pages, use Refresh in Manage files.');
     if (m === 'DELETE') {
       const job = T.storeJob;
       // Stop during Find: a running plan (planOnly) is cancelled too; its stream ends with error aborted + done {cancelled}
@@ -3503,7 +3729,7 @@ export function createStudio(o = {}) {
     return list.slice(0, 4);
   }
   const EMIT_TYPES = new Set(['golive:open']); // fixer r7: client store events a chip may emit (studio/app.js onChip)
-  const ACTION_TYPES = new Set(['request_upload', 'attach_samples', 'ask_samplebot', 'run_proof', 'show_launch', 'set_scope', 'open_spec', 'email_capture', 'remove_samples', 'import_store', 'open_setup']);
+  const ACTION_TYPES = new Set(['request_upload', 'attach_samples', 'ask_samplebot', 'run_proof', 'show_launch', 'set_scope', 'open_spec', 'email_capture', 'remove_samples', 'import_store', 'open_setup', 'manage_files']);
   // the placeholder ("SampleBot") is never said to the visitor or sent to checkout: an unnamed bot is "Your bot"
   const botName = (T) => (T.spec.name && T.spec.name !== 'SampleBot' ? T.spec.name : 'Your bot');
   /** Enabled files still learning (not Ready, not Failed): a Proof Run waits for them. */
@@ -3859,6 +4085,8 @@ export function createStudio(o = {}) {
       if (q && chips.length < 3) { seen.add(q); chips.push(C(`inv-${chips.length}`, `Ask: "${clip(q, 34)}"`, { kind: chips.length ? 'default' : 'primary', action: { type: 'ask_samplebot', question: q, label: null } })); }
     }
     if (chips.length < 2) chips.push(C('add-files', 'Add more files', { action: { type: 'request_upload' } }));
+    // the files are managed in one place: on/off, edits, new versions and refreshing website pages
+    chips.push(C('manage-files', 'Manage files', { action: { type: 'manage_files' } }));
     const head = `${name} knows ${plural(files.length, 'file')}${ready.length ? `, ${atomsN(atoms)} it can quote` : ''}${ready.length < files.length ? ` (${ready.length} ready so far)` : ''}:`;
     return { reply: `${head}\n${rows.join('\n')}${more}${chips.some((c) => c.action?.type === 'ask_samplebot') ? '\nTap a question to try one.' : ''}`, chips };
   }
@@ -5664,6 +5892,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     if (!sub) {
       if (m === 'GET') {
         await resumeStoreJob(T); // an import a restart interrupted goes on as soon as its bot is opened
+        resumeRefreshJob(T).catch(() => {});
         // back from checkout before the webhook: the payment is looked up and the bot launched. The page does not wait
         // for a launch that takes longer than a moment: it answers now and the Studio's own check sees the rest.
         await Promise.race([billing.confirmSoon(T), sleep(1500)]);
@@ -5705,8 +5934,24 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       allow('GET', 'PATCH', 'DELETE');
     }
 
+    // Manage files: "Refresh all from <site>" (a background job; progress on the events stream as `refresh`)
+    if (sub === 'files' && fid === 'refresh' && !sub2) {
+      allow('GET', 'POST', 'DELETE');
+      if (m === 'GET') return sendJson(res, 200, { job: refreshPublic(T.flags.refreshJob), hosts: refreshHosts(T) });
+      if (m === 'DELETE') {
+        if (T.refreshJob?.state !== 'running') fail(409, 'bad_request', 'No refresh is running for this bot.');
+        T.refreshJob.ac.abort();
+        return sendJson(res, 202, { cancelled: true });
+      }
+      limitOrThrow(`refreshall ${T.id}`, limits.refreshAllHour ?? 6, 3600000, 'website refreshes for this bot');
+      const body = await readBody(req).catch(() => ({}));
+      if (busyFiles(T)) fail(409, 'busy', 'A website import or refresh is already running for this bot. Try again when it finishes.');
+      const host = body && typeof body.host === 'string' && body.host ? body.host.slice(0, 120) : null;
+      return sendJson(res, 202, { job: await startRefreshAll(T, { host, overwriteEdits: body?.overwriteEdits === true }) });
+    }
+
     if (sub === 'files' && !fid) {
-      if (m === 'GET') { const files = await filesOf(T, { maxAgeMs: 0 }); return sendJson(res, 200, { files, usage: usageOf(T, files) }); }
+      if (m === 'GET') { const files = await filesOf(T, { maxAgeMs: 0 }); return sendJson(res, 200, { files, usage: usageOf(T, files), refreshJob: refreshPublic(T.flags.refreshJob), hosts: refreshHosts(T), editLimit: mdEditBytes }); }
       allow('GET', 'POST');
       const who = ip(req);
       limitOrThrow(`upload ${T.id}`, limits.upload, 3600000, 'uploads for this bot');
@@ -5742,6 +5987,89 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       } finally { release(); }
     }
 
+    // Manage files: a Markdown file's text, the owner's edit, a new version of an upload, a page read again
+    if (sub === 'files' && fid && ['content', 'version', 'refresh'].includes(sub2)) {
+      if (sub2 === 'content' && m === 'GET') {
+        limitTrialAndIp(T, req, 'lookups', limits.lookups, limits.lookupsIp, 'lookups');
+        const via = viaOf(T);
+        if (T.kdLink?.home && !via) fail(409, 'kd_reconnect', KD_RECONNECT_COPY);
+        const R = await ownedRow(T, fid, via, { allowSample: true });
+        if (!MD_EXTS.has(extOf(R.row.filename))) fail(415, 'type', 'Only Markdown (.md) files can be opened here.');
+        const text = (await readContent(T, R.row, via)).toString('utf8');
+        const f = R.sample ? null : rowToFile(T, R.row);
+        return sendJson(res, 200, { id: R.row.id, name: f?.name || R.rel, text, bytes: Buffer.byteLength(text), limit: mdEditBytes, editable: !R.sample, sample: R.sample,
+          edited: (R.row.tags || []).includes(EDIT_TAG), origin: f?.origin || null, url: f?.url || null });
+      }
+      if (sub2 === 'content') {
+        allow('GET', 'PUT');
+        limitOrThrow(`upload ${T.id}`, limits.upload, 3600000, 'uploads for this bot');
+        limitOrThrow(`uploadip ${ip(req)}`, limits.uploadIp, 3600000, 'uploads from this address');
+        const len = Number(req.headers['content-length']);
+        if (len > mdEditBytes) { req.resume(); fail(413, 'file_too_large', `This file is ${fmtMB(len)} MB. Markdown files must be under ${fmtMB(mdEditBytes)} MB.`, { limit: mdEditBytes }); }
+        const via = writeViaOf(T);
+        let R;
+        try { R = await ownedRow(T, fid, via); } catch (e) { req.resume(); throw e; }
+        if (!MD_EXTS.has(extOf(R.row.filename))) { req.resume(); fail(415, 'type', 'Only Markdown (.md) files can be edited here.'); }
+        if (busyFiles(T) && (R.row.tags || []).includes('src:store')) { req.resume(); fail(409, 'busy', 'A website import or refresh is running. Try again when it finishes.'); }
+        const raw = await readUpload(req, mdEditBytes);
+        const text = raw.toString('utf8');
+        if (Buffer.compare(Buffer.from(text, 'utf8'), raw) !== 0 || /\u0000/.test(text)) fail(415, 'type', 'This text isn’t plain Markdown.');
+        const clean = text.replace(/\r\n?/g, '\n');
+        if (!clean.trim()) fail(400, 'empty', 'The file can’t be empty. Remove it instead.');
+        const file = await replaceRow(T, R, Buffer.from(clean.endsWith('\n') ? clean : `${clean}\n`, 'utf8'), { via, mime: 'text/markdown', addTags: [EDIT_TAG] });
+        const all = await filesOf(T);
+        return sendJson(res, 200, { file, usage: usageOf(T, all), sources: T.spec.sources || {} });
+      }
+      if (sub2 === 'version') {
+        allow('POST');
+        const who = ip(req);
+        limitOrThrow(`upload ${T.id}`, limits.upload, 3600000, 'uploads for this bot');
+        limitOrThrow(`uploadip ${who}`, limits.uploadIp, 3600000, 'uploads from this address');
+        const len = Number(req.headers['content-length']);
+        if (!(len > 0)) { req.resume(); fail(400, 'empty', 'This file is empty.'); }
+        if (len > FILE_BYTES) { req.resume(); fail(413, 'file_too_large', `This file is ${fmtMB(len)} MB. Files must be under 95 MB each.`, { limit: FILE_BYTES }); }
+        let name;
+        try { name = decodeURIComponent(String(req.headers['x-filename'] || '')); } catch { name = String(req.headers['x-filename'] || ''); }
+        name = name.replace(/[\0-\x1f]/g, '').trim();
+        const via = writeViaOf(T);
+        let R;
+        try { R = await ownedRow(T, fid, via); } catch (e) { req.resume(); throw e; }
+        if ((R.row.tags || []).includes('src:store')) { req.resume(); fail(409, 'imported', 'This page came from your website. Refresh it from its page instead.'); }
+        const ext = extOf(R.row.filename);
+        if (name && extOf(name) !== ext) { req.resume(); fail(415, 'type', `Choose a .${ext} file: the new version replaces ${R.rel.split('/').pop()} in place.`); }
+        const dayR = windowLimit(`upbytes ${who}`, limits.uploadBytesDay, DAY, len);
+        if (dayR.limited) { req.resume(); fail(429, 'rate_limited', 'Daily upload limit reached for this address.', { retryAfter: dayR.retryAfter }, { 'retry-after': String(dayR.retryAfter) }); }
+        if (inflightBytes + len > limits.inflight) { req.resume(); fail(429, 'busy', 'Studio is busy, retrying shortly.', { retryAfter: 3 }, { 'retry-after': '3' }); }
+        inflightBytes += len; T.inflight += len;
+        let held = true;
+        const release = () => { if (held) { held = false; inflightBytes -= len; T.inflight -= len; } };
+        try {
+          const bytes = await readUpload(req, FILE_BYTES);
+          if (!bytes.length) fail(400, 'empty', 'This file is empty.');
+          if (!sniffOk(ext, bytes)) fail(415, 'type', `This doesn't look like a real .${ext} file.`);
+          release();
+          const file = await replaceRow(T, R, bytes, { via, mime: MIME_OF[ext] || R.row.mime_type || 'application/octet-stream', addTags: [REFRESH_TAG] });
+          const all = await filesOf(T);
+          return sendJson(res, 200, { file, usage: usageOf(T, all), sources: T.spec.sources || {} });
+        } finally { release(); }
+      }
+      // refresh one imported page from its address
+      allow('POST');
+      limitTrialAndIp(T, req, 'refresh', limits.refreshMin ?? 30, limits.refreshIpMin ?? 120, 'refreshes at once');
+      const body = await readBody(req).catch(() => ({}));
+      const via = writeViaOf(T);
+      const R = await ownedRow(T, fid, via);
+      if (!(R.row.tags || []).includes('src:store')) fail(409, 'not_imported', 'This file was uploaded, so there is no page to read again. Upload a new version instead.');
+      if (busyFiles(T)) fail(409, 'busy', 'A website import or refresh is already running. Try again when it finishes.');
+      if ((R.row.tags || []).includes(EDIT_TAG) && body?.overwriteEdits !== true) fail(409, 'edited', 'You edited this page. Refreshing it from its page replaces your edits.');
+      const f0 = rowToFile(T, R.row);
+      const refresher = refresherFor(T, f0.url, null);
+      const item = await refreshOne(T, R, refresher, via);
+      const out = item.got ? await applyRefresh(T, R, item, refresher, via) : item;
+      const all = await filesOf(T);
+      return sendJson(res, 200, { status: out.status, file: out.file || rowToFile(T, R.row), ...(out.message ? { message: out.message } : {}), usage: usageOf(T, all), sources: T.spec.sources || {} });
+    }
+
     if (sub === 'files' && fid) {
       if (!/^[\w.:@-]{1,160}$/.test(fid)) fail(404, 'not_found', 'No such file.');
       // membership: the row must carry this trial's tag
@@ -5755,7 +6083,9 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
           T.spec = { ...T.spec, sources: { ...T.spec.sources, [fid]: false } }; T.questionsCache = null; saveSpecSoon(T); kickPoller(T);
           return sendJson(res, 204, null);
         }
-        await deleteRow(fid);
+        // a launched bot's file lives in the customer's store: delete it there, through their sign-in (never a stray call
+        // against KnowBot's shared store, which would miss the file)
+        await deleteRow(fid, writeViaOf(T) || fileVia);
         T.rows = (T.rows || []).filter((r) => r.id !== fid);
         const sources = { ...T.spec.sources }; delete sources[fid];
         T.spec = { ...T.spec, sources };
@@ -5862,7 +6192,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       return sendJson(res, 200, siteView(req, T));
     }
     if (sub === 'store') { allow('POST', 'GET', 'DELETE'); return storeImport(req, res, T, url); }
-    if (sub === 'events') { allow('GET'); await resumeStoreJob(T); return openEvents(req, res, T, url); }
+    if (sub === 'events') { allow('GET'); await resumeStoreJob(T); resumeRefreshJob(T).catch(() => {}); return openEvents(req, res, T, url); }
     if (sub === 'channels' && fid && sub2 === 'test') {
       allow('POST');
       limitTrialAndIp(T, req, 'chtest', 20, 60, 'test webhooks');
@@ -6150,7 +6480,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     closed = true;
     clearInterval(sweepTimer); clearTimeout(firstSweep); clearInterval(winSweep);
     // a running website import is interrupted, not cancelled: its doc still says running, so the next server resumes it
-    for (const T of trials.values()) { clearTimeout(T.poller); T.poller = null; clearTimeout(T.productsTimer); if (T.specDirty) clearTimeout(T.specTimer); clearTimeout(T.jobSaveTimer); if (T.storeJob?.state === 'running') { T.storeJob.shutdown = true; T.storeJob.ac.abort(); } }
+    for (const T of trials.values()) { clearTimeout(T.poller); T.poller = null; clearTimeout(T.productsTimer); if (T.specDirty) clearTimeout(T.specTimer); clearTimeout(T.jobSaveTimer); if (T.storeJob?.state === 'running') { T.storeJob.shutdown = true; T.storeJob.ac.abort(); } if (T.refreshJob?.state === 'running') { T.refreshJob.shutdown = true; T.refreshJob.ac.abort(); } }
     clearTimeout(resumeTimer);
     crm?.close();
     for (const c of allClients) { try { c.drop?.(); c.res.end(); } catch {} }

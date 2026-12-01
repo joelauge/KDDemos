@@ -1994,6 +1994,7 @@ function dispatchAction(a, { fromClick = false } = {}) {
       if (a.fileId) updateSpec({ sources: { ...getState().spec.sources, [a.fileId]: a.enabled !== false } }, { by: 'setup' });
       break;
     case 'open_spec': openSpec(); break;
+    case 'manage_files': emit('files:open', {}); break;
     case 'email_capture': offerEmail(); break;
     case 'remove_samples': whenReady(() => emit('samples:remove', { set: getState().spec.sampleSet || 'lumen-bikes' })); break;
     default: if (type) console.warn('[studio] unknown Builder action', a);
@@ -2208,6 +2209,17 @@ async function updateSpec(patch, { by = 'user', source = 'chat', quiet = false }
 }
 
 on('spec:request', (d) => { if (d && d.patch) updateSpec(d.patch, { by: d.by || 'user', source: d.by === 'scope' ? 'scope' : 'module', quiet: !!d.quiet }); });
+// Manage files: a file got a new version, and the server moved its on/off switch to the new file id (no PATCH needed)
+on('spec:local', (d) => { if (d && d.sources && typeof d.sources === 'object') setState({ spec: { ...getState().spec, sources: { ...d.sources } } }, 'spec:local'); });
+// Manage files (studio/files.js, styles in files.css): the Sources section in a larger view; loaded on first open
+let filesMod = null;
+function openFilesView(d = {}) {
+  whenReady(async () => {
+    try { filesMod ||= await import('./files.js'); await filesMod.openFiles(ctx, { invoker: d.invoker || document.activeElement, edit: d.edit || null }); }
+    catch (err) { console.error('[studio] files view failed to open', err); toast({ kind: 'error', text: "Couldn't open your files just now. Try again." }); }
+  });
+}
+on('files:open', (d) => { if (isMobile()) setTab('bot'); openFilesView(d || {}); });
 
 function fmtValue(field, v) {
   if (v == null || v === '' || (Array.isArray(v) && !v.length)) return '—';
@@ -2963,24 +2975,18 @@ function syncSpecForm(specOverride) {
   const st = $('#st-spec-starters', specEl);
   if (st && !st.contains(document.activeElement)) { st.innerHTML = ''; (spec.starters || []).forEach((q) => addStarterRow(q)); }
   paintAutoStarters(spec);
+  // Sources: how many files are on, and the way to the one place they are managed (Manage files)
   const src = $('#st-spec-sources', specEl);
-  const files0 = s.fileOrder.map((id) => s.files[id]).filter((f) => f && f.id);
-  const sig = files0.map((f) => `${f.id}:${f.atoms || 0}`).join('|');
-  if (src && src.dataset.sig === sig) {
-    // same files: update the toggles in place so focus (and the keyboard user) stays put
-    for (const cb of $$('input[data-file-id]', src)) cb.checked = spec.sources?.[cb.dataset.fileId] !== false;
-  } else if (src) {
-    src.dataset.sig = sig;
-    src.innerHTML = '';
-    const files = files0;
-    if (!files.length) src.append(h('p', { class: 'st-field-hint' }, 'No files yet. Add files on the right, or use the sample files.'));
-    for (const f of files) {
-      const id = `st-src-${f.localId || f.id}`;
-      const on = spec.sources?.[f.id] !== false;
-      src.append(h('div', { class: 'st-src' },
-        h('input', { type: 'checkbox', id, class: 'st-check', checked: on ? true : null, dataset: { fileId: f.id } }),
-        h('label', { for: id, style: { '--hue': `var(--f${(f.hue ?? 0) % 8})` } }, h('span', { class: 'st-src-ico', html: fileIcon(f.kind, 16) }),
-          h('span', { class: 'st-src-name' }, f.name), h('span', { class: 'st-src-meta st-mono' }, `${motion.fmtNum(f.atoms || 0)} atoms`), f.sample ? h('span', { class: 'st-tag' }, 'Sample') : null)));
+  if (src) {
+    const files = s.fileOrder.map((id) => s.files[id]).filter((f) => f && f.id && f.phase !== 'rejected');
+    const onN = files.filter((f) => spec.sources?.[f.id] !== false && f.enabled !== false).length;
+    const line = files.length ? `${onN} of ${files.length} file${files.length === 1 ? '' : 's'} used in answers` : 'No files yet. Add files on the right, or use the sample files.';
+    const sig = `${files.length}|${onN}`;
+    if (src.dataset.sig !== sig) {
+      src.dataset.sig = sig;
+      const btn = files.length ? h('button', { type: 'button', class: 'btn btn-ghost st-btn st-btn-ghost st-btn-sm st-spec-files', onclick: () => { const inv = $('.in-btn-manage') || btn; closeSpec(); emit('files:open', { invoker: inv }); } },
+        h('span', { html: icon('layers', 14) }), 'Manage files') : null;
+      src.replaceChildren(h('p', { class: 'st-field-hint st-spec-files-l' }, line), ...(btn ? [btn] : []));
     }
   }
 }
@@ -2990,7 +2996,6 @@ function onSpecInput(e) {
   if (!t || !t.name && !t.dataset.starter && !t.dataset.fileId) return;
   const spec = getState().spec;
   if (t.dataset.starter) { queueSpec({ starters: readStarters() }); return; }
-  if (t.dataset.fileId) { queueSpec({ sources: { ...spec.sources, ...(specPending.sources || {}), [t.dataset.fileId]: t.checked } }, 0); return; }
   switch (t.name) {
     case 'name': if (t.value.trim()) queueSpec({ name: t.value.trim().slice(0, 40) }); break;
     case 'org': queueSpec({ org: t.value.trim() }); break;

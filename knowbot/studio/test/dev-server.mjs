@@ -90,12 +90,19 @@ export async function startFakeStore({ host = '127.0.0.1' } = {}) {
     '/pages/faq': () => [200, 'text/html', page('FAQ', '<details><summary>Do you ship to Canada?</summary><p>Yes, we ship to Canada for a flat $25 fee.</p></details><details><summary>Can I test ride a bike?</summary><p>Test rides last 30 minutes and need a photo ID.</p></details>')],
     '/sitemap.xml': (u, base) => [200, 'application/xml', `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${base}/pages/faq</loc></url></urlset>`],
   };
+  const overrides = new Map();
   let delayMs = 0;   // setDelay(ms): every answer waits (the smoke stops an import during a slow discovery)
   const srv = http.createServer(async (req, res) => {
     if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
     const u = new URL(req.url, 'http://x');
     const img = /^\/cdn\/shop\/files\/([a-z0-9-]+)\.svg$/.exec(u.pathname);
     if (img && HUES[img[1]]) { res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=3600' }); return res.end(bikeSvg(img[1])); }
+    // setPage(path, {title, body} | null): the page changed (or is gone) after an import (the files smoke refreshes it)
+    if (overrides.has(u.pathname)) {
+      const o = overrides.get(u.pathname);
+      if (!o) { res.writeHead(404, { 'content-type': 'text/html' }); return res.end('<h1>Not found</h1>'); }
+      res.writeHead(200, { 'content-type': 'text/html' }); return res.end(page(o.title, o.body));
+    }
     const r = routes[u.pathname];
     if (!r) { res.writeHead(404, { 'content-type': 'text/html' }); return res.end('<h1>Not found</h1>'); }
     const [status, type, body] = r(u, `http://${host}:${srv.address().port}`);
@@ -104,7 +111,7 @@ export async function startFakeStore({ host = '127.0.0.1' } = {}) {
   srv.on('clientError', (e, sock) => { try { sock.destroy(); } catch {} });
   await new Promise((r) => srv.listen(0, host, r));
   const port = srv.address().port;
-  return { url: `http://${host}:${port}`, port, setDelay: (ms) => { delayMs = Math.max(0, Number(ms) || 0); }, close: () => { srv.closeAllConnections?.(); return new Promise((r) => srv.close(() => r())); } };
+  return { url: `http://${host}:${port}`, port, setDelay: (ms) => { delayMs = Math.max(0, Number(ms) || 0); }, setPage: (p, o) => { if (o === undefined) overrides.delete(p); else overrides.set(p, o); }, close: () => { srv.closeAllConnections?.(); return new Promise((r) => srv.close(() => r())); } };
 }
 
 function assertLoopback(u, what = 'KNOWDRIVE_BASE_URL') {

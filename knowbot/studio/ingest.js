@@ -385,8 +385,11 @@ export function mount(ctx) {
   const replayPill = h('span', { class: 'in-replay', hidden: true }, h('span', { html: icon('play', { size: 11 }) }), h('span', { class: 'in-replay-t' }));
   const removeSamplesBtn = h('button', { type: 'button', class: 'btn btn-ghost in-btn in-btn-ghost in-rm-samples', hidden: true, onclick: () => removeSamples() }, 'Remove sample files');
   const addBtn = h('button', { type: 'button', class: 'btn btn-ghost in-btn in-btn-add', onclick: () => pick() }, h('span', { class: 'in-btn-ico', html: icon('plus', { size: 15 }) }), h('span', null, 'Add files'));
+  // Manage files (files.js): the same sources in a larger view, with on/off, edits, new versions and refresh
+  const manageBtn = h('button', { type: 'button', class: 'btn btn-ghost in-btn in-btn-manage', 'aria-haspopup': 'dialog', onclick: () => emit('files:open', { invoker: manageBtn }) },
+    h('span', { class: 'in-btn-ico', html: icon('layers', { size: 15 }) }), h('span', null, 'Manage files'));
   const collapseBtn = h('button', { type: 'button', class: 'in-iconbtn in-collapse', 'aria-expanded': 'true', 'aria-controls': panelId, title: 'Collapse sources', 'aria-label': 'Collapse sources', onclick: () => setCollapsed(!collapsedByUser.value) }, h('span', { html: icon('chevronDown', { size: 16 }) }));
-  head.append(h('div', { class: 'in-head-l' }, headTitle, headMeta, replayPill), h('div', { class: 'in-head-r' }, removeSamplesBtn, addBtn, collapseBtn));
+  head.append(h('div', { class: 'in-head-l' }, headTitle, headMeta, replayPill), h('div', { class: 'in-head-r' }, removeSamplesBtn, manageBtn, addBtn, collapseBtn));
 
   // capacity bar
   const capLabelId = uid('in-cap');
@@ -424,7 +427,10 @@ export function mount(ctx) {
   // Drag (or arrow-key) the bottom edge to give the file list more or less of the pane; double-click resets.
   const SIZE_KEY = 'kb-studio-sources-h';
   const sizer = h('div', { class: 'in-sizer', role: 'separator', tabindex: '0', 'aria-orientation': 'horizontal', 'aria-label': 'Resize sources', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0', title: 'Drag to resize · double-click to reset' }, h('span', { class: 'in-sizer-grip', 'aria-hidden': 'true' }));
-  panel.append(head, tracker, body, sizer, empty, chip, chipDesc);
+  // the collapsed chip keeps the way to the larger view (Manage files) beside it
+  const chipManage = h('button', { type: 'button', class: 'btn btn-ghost in-btn in-btn-manage in-chip-manage', hidden: true, 'aria-haspopup': 'dialog', onclick: () => emit('files:open', { invoker: chipManage }) },
+    h('span', { class: 'in-btn-ico', html: icon('layers', { size: 15 }) }), h('span', null, 'Manage files'));
+  panel.append(head, tracker, body, sizer, empty, chip, chipManage, chipDesc);
   intakeSlot.innerHTML = '';
   intakeSlot.append(panel);
 
@@ -2732,6 +2738,8 @@ export function mount(ctx) {
     const c = fileCounts(files);
     const atoms = c.read;
     publishCounts(c);
+    setHidden(manageBtn, !files.some((f) => f.id));
+    setHidden(chipManage, panel.dataset.collapsed !== 'yes' || !files.some((f) => f.id));
     renderTracker(files);
     // rebuilt from the files' real phases every time (also right after a reload restores them)
     const metaSig = `${c.total}|${c.read}|${c.learning}|${c.ready}|${c.failed}|${allReadyUntil > Date.now() ? 1 : 0}`;
@@ -2805,6 +2813,7 @@ export function mount(ctx) {
     setDs(intakeSlot, 'pcollapsed', c ? 'yes' : '');
     renderLegend(liveFiles());
     chip.hidden = !c;
+    chipManage.hidden = !c || !liveFiles().some((f) => f.id);
     collapseBtn.setAttribute('aria-expanded', String(!c));
     if (c) {
       if (!reduced()) anim(chip, [{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'spring' });
@@ -4159,6 +4168,7 @@ export function mount(ctx) {
   function onEvent(type, data) {
     if (destroyed) return;
     lastEventAt = Date.now();
+    if (type === 'file' && data && data.id && replacedIds.has(data.id)) return;   // a late row of a version that was replaced
     if (type === 'file' && data && data.id) {
       // a terminal row (ready / failed) is applied at once: cards, announcements and the first-ready mark never wait
       // (one per frame: four files landing Ready in one SSE burst would otherwise be one long frame of cards)
@@ -4189,6 +4199,7 @@ export function mount(ctx) {
         break;
       }
       case 'file': applyRow(data, { source: 'event' }); break;
+      case 'replaced': applyReplaced(data); break;
       case 'atoms': {
         if (!data || !data.fileId || !Array.isArray(data.items)) break;
         const items = data.items.filter((x) => x && x.text).map((x) => ({ seq: Number(x.seq) || 0, atomId: x.atomId || null, text: String(x.text) }));
@@ -4207,6 +4218,30 @@ export function mount(ctx) {
       case 'eta': etaInfo = data || null; renderTracker(liveFiles()); break;
       default: break;
     }
+  }
+  // Manage files (files.js): a file got a new version at its own place (edit, refresh, new upload). The row keeps its
+  // place, hue and on/off state; its stages start over quietly (no cards, no shatter) under the new file id.
+  const replacedIds = new Set();
+  function applyReplaced(d) {
+    const row = d && d.file;
+    if (!row || !row.id || !d.oldId) return;
+    replacedIds.add(d.oldId);
+    const lid = byId.get(d.oldId);
+    const dup = byId.get(row.id);
+    if (!lid || !getState().files[lid]) { if (!dup) applyRow(row, { source: 'hello' }); return; }
+    // the new version's own row arrived first: keep the old row's place, drop the extra one
+    if (dup && dup !== lid) { removeRowEl(dup); dropFileState(dup); rowMeta.delete(dup); }
+    byId.delete(d.oldId); byId.set(row.id, lid);
+    previews.delete(d.oldId); reading.delete(lid); readAsked.delete(lid);
+    restored.add(lid); readyEmitted.add(lid); summarized.add(lid); failedEmitted.delete(lid); shattered.add(lid);
+    const phase = SERVER_STAGES.has(row.stage) ? row.stage : 'uploaded';
+    writeFile(lid, { id: row.id, name: row.name || getState().files[lid].name, bytes: Number(row.bytes) || 0, mime: row.mime || getState().files[lid].mime, phase,
+      chunks: Number(row.chunks) || 0, atoms: Number(row.atoms) || 0, vectorized: Number(row.vectorized) || 0, stageAt: row.stageAt || {}, error: null, summary: null,
+      stalledFor: 0, enabled: row.enabled !== false, key: row.key || null }, 'ingest:replaced');
+    lastStageSaid.set(lid, `${lid}:${phase}`);
+    { const cur = getState().files[lid]; if (cur) saveHue(row.id, cur.hue); }
+    renderRow(lid); afterChange(lid);
+    emit('file:replaced', { localId: lid, oldId: d.oldId, id: row.id });
   }
   function openStream() {
     if (events) { try { events.close(); } catch { /* ignore */ } }
@@ -4271,6 +4306,12 @@ export function mount(ctx) {
     catch { emit('toast', { kind: 'error', text: "Couldn't remove the sample files on the server. They'll be cleaned up when the trial ends." }); }
   }
   sub('samples:attach', (d) => attachSamples((d && d.set) || 'lumen-bikes'));
+  // Manage files asks for a removal: the same confirm and delete as the row's own Remove (d.done(true) once handled)
+  sub('files:remove', (d) => {
+    const lid = d && d.id ? byId.get(d.id) : null;
+    if (!lid) { if (d && typeof d.done === 'function') d.done(false); return; }
+    doAction(lid, 'remove').then(() => { if (d && typeof d.done === 'function') d.done(!getState().files[lid]); });
+  });
   sub('samples:remove', () => removeSamples());
 
   // ---------------------------------------------------------------- other module events

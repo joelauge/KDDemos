@@ -18,9 +18,9 @@ export const CHANNELS = ['sms', 'telephone', 'whatsapp', 'email', 'text', 'voice
 // answer surfaces (spec.surfaces; studio/surfaces.js): the features of the plan's three tools, all included in the one plan
 export const SURFACES = ['webchat', 'sms', 'whatsapp', 'email', 'phone', 'webvoice', 'site'];
 /** The client actions (studio/app.js dispatchAction) a tool may return. Anything else is dropped. */
-export const CLIENT_ACTIONS = new Set(['request_upload', 'attach_samples', 'ask_samplebot', 'run_proof', 'show_launch', 'set_scope', 'open_spec', 'email_capture', 'remove_samples', 'import_store']);
+export const CLIENT_ACTIONS = new Set(['request_upload', 'attach_samples', 'ask_samplebot', 'run_proof', 'show_launch', 'set_scope', 'open_spec', 'email_capture', 'remove_samples', 'import_store', 'manage_files']);
 /** Actions the model may never cause directly: they are offered as buttons only (a human click runs them). */
-export const OFFER_ONLY_ACTIONS = new Set(['show_launch', 'remove_samples']);
+export const OFFER_ONLY_ACTIONS = new Set(['show_launch', 'remove_samples', 'manage_files']);
 export const DEFAULT_QUOTA_BYTES = 100 * 1024 * 1024;
 
 const clip = (s, n) => { s = String(s ?? ''); return s.length <= n ? s : `${s.slice(0, Math.max(0, n - 1)).replace(/\s+\S*$/, '')}…`; };

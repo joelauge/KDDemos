@@ -239,7 +239,7 @@
 }
 .in-btn > span { display: inline-flex; }
 .in-btn:active { transform: translateY(1px); }
-.in-btn-add { height: 28px; padding: 0 10px 0 8px; font-size: 12.5px; }
+.in-btn-add, .in-btn-manage { height: 28px; padding: 0 10px 0 8px; font-size: 12.5px; }
 .in-iconbtn {
   display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; border: 0; background: transparent;
   color: var(--muted); cursor: pointer; transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), transform var(--dur-2) var(--ease-out);
@@ -416,6 +416,9 @@
   cursor: pointer; text-align: left; overflow: hidden; transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
 }
 .in-chip[hidden] { display: none; }
+.in-chip-manage { position: absolute; top: 13px; right: calc(var(--st-gutter) + 5px); height: 28px; z-index: 1; }
+.in-chip-manage[hidden] { display: none; }
+.in-chip-manage:not([hidden]) ~ .in-chip, .in-panel[data-collapsed="yes"] .in-chip { padding-right: 140px; }
 .in-chip:hover { border-color: var(--line-2); box-shadow: var(--st-shadow-2); }
 .in-chip-t { font: 700 13px/1 var(--display); flex: none; }
 .in-chip-m { flex: 0 1 auto; min-width: 0; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
@@ -552,8 +555,8 @@
 
 @container in-panel (max-width: 560px) {
   .in-size { display: none; }
-  .in-btn-add > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .in-btn-add { width: 30px; padding: 0; }
+  .in-btn-add > span:last-child, .in-btn-manage > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .in-btn-add, .in-btn-manage { width: 30px; padding: 0; }
   .in-sum { margin-left: 0; }
 }
 /* a narrow Sources chip (3-column desktop, small panes): the summary stays on ONE line and the files fold to their
@@ -648,10 +651,10 @@
   .st-bot:not([data-asked="1"]) > #in-intake-slot[data-pstate="files"]:not([data-pcollapsed="yes"]) { flex: none !important; height: clamp(196px, 30vh, 300px) !important; max-height: none !important; }
   .st-bot:not([data-asked="1"]) > #in-intake-slot[data-pstate="files"]:not([data-pcollapsed="yes"]) .in-body { max-height: none; }
   .in-btn { min-height: 44px; }
-  .in-btn-add { width: 44px; height: 44px; }
+  .in-btn-add, .in-btn-manage { width: 44px; height: 44px; }
   /* integrator: the Sources header fits the compact strip the pane leaves it after answers (44 px targets + 4 px) */
   .in-head { padding: 2px 0; }
-  .in-head-r .in-btn-add, .in-head-r .in-iconbtn { border-color: transparent; background: transparent; }
+  .in-head-r .in-btn-add, .in-head-r .in-btn-manage, .in-head-r .in-iconbtn { border-color: transparent; background: transparent; }
   .in-iconbtn { width: 44px; height: 44px; }
   /* a full 44 x 44 hit area (the box itself stays 17 px); the negative margin keeps the row's rhythm */
   .in-inc { width: 44px; height: 44px; margin: 0 -6px; }

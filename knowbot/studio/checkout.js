@@ -316,6 +316,8 @@ export function mount(ctx) {
   const kdStep = () => (kdStepP ||= import('./kdaccount.js').then((m) => m.createKdStep(ctx, { h, $$ })));
   const kdNeeded = () => !!cfg().kd?.required && !converted();
   setTimeout(() => { if (cfg().kd?.available && getState().trial?.id) kdStep().then((k) => k.check()).catch(() => {}); }, 2500);
+  // Manage files (files.js): a launched bot's sign-in needs reconnecting before its files can change: the same reconnect step
+  sub('kd:reconnect', (d) => { kdStep().then((k) => k.open({ invoker: d?.invoker || null, reconnect: true })).catch(() => {}); });
   let stage = null;   // LaunchStage {layer, panel, inst, opener, cleanup[]}
   let focusNextCard = false;       // set by a user-initiated launch:open: the next summary takes focus (D9)
   let pickFocus = null;            // fixer r7 (D9): what had focus when that launch was picked

@@ -1689,3 +1689,57 @@ export async function importStore(input, o = {}) {
     throw se;
   }
 }
+
+// ------------------------------------------------------------------------------------------------ refresh (Manage files)
+/**
+ * Read imported pages again, one at a time, with the importer's own fetcher (same address checks, robots.txt, pacing,
+ * size limits) and the same page readers, so a refreshed page is built exactly like the import built it. Used by
+ * trials.mjs for "Refresh" (one page) and "Refresh all from <site>" (every page of one import).
+ *
+ *   const r = createPageRefresher({ base, net?, signal?, budgetMs? })
+ *   await r.read({ url, kind })  → { status: 'ok', doc, bytes, mime, ext, url }   the page as built now
+ *                                | { status: 'gone' }                              404 / 410: the page no longer exists
+ *                                | { status: 'failed', code, message }             anything else (robots, timeout, …)
+ *   r.render(doc)                → Buffer   the page's Markdown, with the blocks repeated across the pages read so far
+ *                                           removed (the importer's template filter), once four or more were read
+ *
+ * PDFs come back as their bytes; every other kind as a page document. A product page is read as a product (its
+ * Product JSON-LD), else as a plain page of kind product.
+ */
+export function createPageRefresher({ base, net = {}, signal, budgetMs = LIMITS.budgetMs } = {}) {
+  const f = createStoreFetcher({ budgetMs, ...net, signal });
+  const hosts = new Set();
+  const allow = (u) => { try { const h = new URL(u).hostname; if (!hosts.has(h)) { hosts.add(h); f.allowSite(h); } } catch { /* bad url: refused by the fetcher */ } };
+  if (base) allow(base);
+  const filters = new Map();
+  const groupOf = (doc) => (doc.kind === 'product' ? 'product' : 'page');
+  const filterOf = (g) => { if (!filters.has(g)) filters.set(g, createRepeatFilter()); return filters.get(g); };
+  async function read({ url, kind }) {
+    allow(url);
+    let r;
+    try { r = await f.get(url, { accept: kind === 'pdf' ? 'application/pdf' : 'text/html,application/xhtml+xml', ...(kind === 'pdf' ? { maxBytes: f.config.maxPdfBytes } : {}) }); }
+    catch (e) {
+      if (e?.code === 'not_found') return { status: 'gone' };
+      if (e?.code === 'aborted') throw e;
+      return { status: 'failed', code: e?.code || 'upstream', message: e?.message || 'The page could not be read.' };
+    }
+    if (kind === 'pdf') {
+      if (!isPdfBytes(r.body)) return { status: 'failed', code: 'type', message: 'The address no longer returns a PDF.' };
+      return { status: 'ok', bytes: r.body, mime: 'application/pdf', ext: 'pdf', url };
+    }
+    if (!isHtml(r)) return { status: 'failed', code: 'type', message: 'The address no longer returns a web page.' };
+    const html = r.text();
+    let doc = null;
+    if (kind === 'product') { doc = readProductHtml(html, url, null, { requireLd: true }); if (doc) doc.url = url; }
+    if (!doc) doc = readPageHtml(html, url, { kind });
+    doc.kind = kind;   // the file keeps its place (site/<host>/<kind>/…), whatever the page now looks like
+    if (doc.sections.reduce((n, x) => n + String(x.text || '').replace(/\s+/g, ' ').trim().length, 0) < 12) return { status: 'failed', code: 'no_content', message: 'The page has no readable text now.' };
+    filterOf(groupOf(doc)).observe(doc);
+    return { status: 'ok', doc, mime: 'text/markdown', ext: 'md', url };
+  }
+  function render(doc) {
+    const fl = filterOf(groupOf(doc));
+    return Buffer.from(renderMarkdown(fl.pages >= 4 ? fl.apply(doc) : doc), 'utf8');
+  }
+  return { read, render, stats: f.stats };
+}
