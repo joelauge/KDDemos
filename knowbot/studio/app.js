@@ -249,6 +249,48 @@ function toggleDetails() {
   announce(on ? 'Showing details: atoms, stages and file gauges.' : 'Hiding details.');
 }
 
+/** The knowledge map and the Sources list (#in-map-slot, #in-intake-slot) show in every "See it as" mode; the owner
+ * can hide both (html[data-sources="off"], studio.css) so the preview gets the whole pane. Remembered per browser
+ * ('kb-studio-sources'; index.html sets the attribute before paint). Manage files stays one tap away while hidden. */
+const SOURCES_KEY = 'kb-studio-sources';
+const SOURCES_KEYS = 'Alt+Shift+F';
+function sourcesShown() { return document.documentElement.getAttribute('data-sources') !== 'off'; }
+function setSourcesShown(on, { say = true } = {}) {
+  on = !!on;
+  if (on === sourcesShown()) { syncSourcesToggle(); return; }
+  const hadFocus = !on && !!document.activeElement?.closest?.('#in-map-slot, #in-intake-slot');
+  document.documentElement.setAttribute('data-sources', on ? 'on' : 'off');
+  try { localStorage.setItem(SOURCES_KEY, on ? 'on' : 'off'); } catch { /* private mode: this visit only */ }
+  syncSourcesToggle();
+  if (hadFocus) $('#st-files-tgl')?.focus({ preventScroll: true });
+  emit('sources:toggle', { on });
+  if (say) announce(on ? 'Showing your files: the knowledge map and Sources.' : 'Files hidden. The preview has the whole pane. Show them again with the Files button.');
+}
+function toggleSources() { setSourcesShown(!sourcesShown()); }
+/** Where focus goes back when Manage files closes after it was opened from the palette: a visible Manage files button. */
+function filesInvoker() {
+  return $$('.in-btn-manage').find((b) => b.offsetParent) || [$('#st-files-manage'), $('#st-files-tgl')].find((b) => b && b.offsetParent) || null;
+}
+function syncSourcesToggle() {
+  const on = sourcesShown();
+  const s = getState();
+  const files = (s.fileOrder || []).length;
+  const reading = (s.fileOrder || []).filter((id) => { const p = s.files?.[id]?.phase; return p && !['ready', 'failed', 'rejected'].includes(p); }).length;
+  const wrap = $('#st-files-ctl');
+  if (!wrap) return;
+  // the switch shows once the bot has a file (there is something to hide), and always while hidden (a way back)
+  setHidden(wrap, !(files > 0 || !on));
+  const b = $('#st-files-tgl', wrap);
+  setAttr(b, 'aria-expanded', String(on));
+  const t = `${on ? 'Hide' : 'Show'} the knowledge map and Sources (${SOURCES_KEYS})${!on && reading ? ` · ${reading} file${reading === 1 ? '' : 's'} still being read` : ''}`;
+  if (b.title !== t) b.title = t;
+  dset(b, 'reading', !on && reading ? 'yes' : '');
+  setText($('.st-files-sr', b), !on && reading ? `, ${reading} still being read` : '');
+  setHidden($('#st-files-manage', wrap), on || !files);
+}
+on('change:files', () => syncSourcesToggle());
+on('change:fileOrder', () => syncSourcesToggle());
+
 function toggleTheme() {
   const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
   applyTheme(next, { save: true });
@@ -1778,10 +1820,32 @@ function initShapes() {
     onChange: (shape) => {
       if (!slots.bot) return;
       if (shape === 'webchat') delete slots.bot.dataset.shape; else slots.bot.dataset.shape = shape;
+      placeShapeFrame();
       if (shape !== 'webchat' && setupOpen()) closeSetup();
     },
   });
+  // the frame follows the chat's area: anything above it (header, banner, map, Sources) or the guide below it moving
+  try {
+    const ro = new ResizeObserver(() => placeShapeFrame());
+    for (const el of [slots.bot, slots.botHeader, slots.map, slots.intake, slots.thread]) if (el) ro.observe(el);
+    const watchFtue = () => { for (const c of slots.bot.children) if (c.classList.contains('st-ftue') && !c.__shRO) { c.__shRO = true; ro.observe(c); } placeShapeFrame(); };
+    new MutationObserver(watchFtue).observe(slots.bot, { childList: true });
+    watchFtue();
+  } catch { /* no ResizeObserver: placed on each mode change */ }
 }
+/** Another shape than web chat is drawn over the chat's area (studio.css): from the thread's top to the bottom of the
+ * pane, or to the first-time guide's card when it shows in the pane (it stays above the composer's place). */
+function placeShapeFrame() {
+  const bot = slots.bot, thread = slots.thread;
+  if (!bot || !bot.dataset.shape) return;
+  let top = thread && thread.offsetParent === bot ? thread.offsetTop : 0;
+  if (!top) for (const el of [slots.botHeader, slots.banner, slots.map, slots.intake]) if (el && el.offsetParent === bot) top = Math.max(top, el.offsetTop + el.offsetHeight);
+  const ftue = [...bot.children].find((c) => c.classList.contains('st-ftue') && !c.hidden && c.offsetParent === bot);
+  const bottom = ftue ? Math.max(0, bot.clientHeight - ftue.offsetTop + 8) : 0;
+  bot.style.setProperty('--st-shape-top', `${Math.round(top)}px`);
+  bot.style.setProperty('--st-shape-bottom', `${Math.round(bottom)}px`);
+}
+on('sources:toggle', () => placeShapeFrame());
 on('spec:changed', (d) => { if (d?.patch && 'surfaces' in d.patch) shapes?.refresh(); });
 function channelsChip() { return { id: 'channels', label: 'Set up channels', local: true, run: () => openGoLive('channels') }; }
 function withChannelsChip(chips) {
@@ -2295,6 +2359,7 @@ function restoreVersion(ver) {
 
 // ------------------------------------------------------------------ bot header (#st-bot-header)
 
+let bheadRO = null;
 function renderBotHeader() {
   const el = slots.botHeader;
   el.innerHTML = '';
@@ -2317,11 +2382,27 @@ function renderBotHeader() {
     h('span', { class: 'st-prun-n st-mono' }),
     h('span', { class: 'st-prun-q' })));
   if (slots.banner) { bannerHost.append(slots.banner); new MutationObserver(() => { if (getState().ui.drawer || narrowHead()) syncBannerTitle(); }).observe(slots.banner, { childList: true, subtree: true, characterData: true }); }
+  // Files: show / hide the knowledge map and Sources in every mode; while hidden, Manage files sits beside it
+  const filesCtl = h('div', { class: 'st-files-ctl', id: 'st-files-ctl', hidden: true },
+    h('button', { type: 'button', id: 'st-files-tgl', class: 'st-files-tgl', 'aria-expanded': String(sourcesShown()), 'aria-controls': 'in-map-slot in-intake-slot',
+      'aria-keyshortcuts': SOURCES_KEYS, onclick: () => toggleSources() },
+    h('span', { class: 'st-files-ico', 'aria-hidden': 'true', html: icon('folder', 14) }), h('span', { class: 'st-files-l' }, 'Files'), h('span', { class: 'st-sr st-files-sr' }),
+    h('span', { class: 'st-files-dot', 'aria-hidden': 'true' })),
+    h('button', { type: 'button', id: 'st-files-manage', class: 'st-files-manage', hidden: true, 'aria-label': 'Manage files', title: 'Manage files',
+      onclick: (e) => emit('files:open', { invoker: e.currentTarget }) }, h('span', { 'aria-hidden': 'true', html: icon('layers', 14) })));
+  const right = h('div', { class: 'st-bothead-right' }, ver, filesCtl, seg);
   el.append(h('div', { class: 'st-bothead', id: 'st-bothead' },
     h('span', { class: 'st-avatar st-avatar-lg', 'aria-hidden': 'true' }),
     h('div', { class: 'st-bothead-id' }, h('h2', { class: 'st-bothead-name' }), status),
     bannerHost,
-    h('div', { class: 'st-bothead-right' }, ver, seg)));
+    right));
+  // wide simple view: the "See it as" row shares this header row and stops where these controls start
+  try {
+    bheadRO?.disconnect();
+    bheadRO = new ResizeObserver(() => { const w = Math.ceil(right.getBoundingClientRect().width); if (w > 0) slots.bot?.style.setProperty('--st-bothead-rw', `${w}px`); });
+    bheadRO.observe(right);
+  } catch { /* no ResizeObserver: the CSS fallback width */ }
+  syncSourcesToggle();
   updateIdentity();
   updateView();
   updateBotStatus();
@@ -2660,6 +2741,7 @@ function openMoreMenu(anchor) {
     item('motion', motion.reduced() ? 'Full motion' : 'Reduce motion', toggleMotion),
     item('command', 'Command palette', () => openPalette()),
     item('table', detailsOn() ? 'Hide details' : 'Show details', toggleDetails),
+    item('folder', sourcesShown() ? 'Hide files (map and Sources)' : 'Show files (map and Sources)', toggleSources, { 'aria-keyshortcuts': SOURCES_KEYS }),
     mods.checkout?.billing?.canManage ? item('card', 'Manage billing', () => mods.checkout.manageBilling()) : null,
     // Start over deletes the open bot and its files, so a live bot never offers it; "New bot" is in the list above
     t.converted ? null : item('refresh', 'Start over', () => confirmStartOver()),
@@ -2984,7 +3066,7 @@ function syncSpecForm(specOverride) {
     const sig = `${files.length}|${onN}`;
     if (src.dataset.sig !== sig) {
       src.dataset.sig = sig;
-      const btn = files.length ? h('button', { type: 'button', class: 'btn btn-ghost st-btn st-btn-ghost st-btn-sm st-spec-files', onclick: () => { const inv = $('.in-btn-manage') || btn; closeSpec(); emit('files:open', { invoker: inv }); } },
+      const btn = files.length ? h('button', { type: 'button', class: 'btn btn-ghost st-btn st-btn-ghost st-btn-sm st-spec-files', onclick: () => { const inv = filesInvoker() || btn; closeSpec(); emit('files:open', { invoker: inv }); } },
         h('span', { html: icon('layers', 14) }), 'Manage files') : null;
       src.replaceChildren(h('p', { class: 'st-field-hint st-spec-files-l' }, line), ...(btn ? [btn] : []));
     }
@@ -3120,6 +3202,8 @@ function paletteCommands() {
     { id: 'api', label: 'Developer API · OpenAI-compatible', ico: 'code', run: () => openGoLive('developers') },
     { id: 'leads', label: 'Stats & Leads · questions by day, question history, leads, clicks, CSV', ico: 'users', run: () => openLeads() },
     { id: 'crm', label: 'Connect your CRM · HubSpot, Salesforce, Pipedrive, Zoho, Mailchimp, Constant Contact, Zapier, webhook', ico: 'link', run: () => openLeads({ section: 'crm' }) },
+    { id: 'sources', label: `${sourcesShown() ? 'Hide' : 'Show'} files: the knowledge map and Sources (${SOURCES_KEYS})`, ico: 'folder', run: () => toggleSources() },
+    { id: 'manage-files', label: 'Manage files', ico: 'layers', run: () => emit('files:open', { invoker: filesInvoker() }) },
     { id: 'details', label: detailsOn() ? 'Hide details (atoms, stages, gauges)' : 'Show details (atoms, stages, gauges)', ico: 'table', run: () => toggleDetails() },
     ...botRows().filter((b) => !b.current).map((b) => ({ id: `bot:${b.id}`, label: `Open ${b.label} (${b.converted ? 'Live' : 'Not launched'})`, ico: 'bot', run: () => switchBot(b.id) })),
     { id: 'newbot', label: 'New bot (this one stays in Your bots)', ico: 'plus', run: () => newBot() },
@@ -5737,6 +5821,8 @@ function onKey(e) {
     return;
   }
   // r4 (D9): after a keyboard ask, J jumps straight to the answer's first citation (announced when the answer lands)
+  // Alt+Shift+F: show / hide the files (knowledge map and Sources); e.code, since Option+Shift+F types a character on a Mac
+  if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyF') { e.preventDefault(); toggleSources(); return; }
   if ((e.key === 'j' || e.key === 'J') && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && jumpArmed) { e.preventDefault(); jumpToAnswer(); return; }
   if (e.key === 'Escape') {
     if (menuEl) { closeMenu(true); return; }

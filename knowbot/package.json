@@ -21,6 +21,7 @@
     "ftue:smoke": "node studio/test/ftue-smoke.mjs",
     "kd:smoke": "node studio/test/kd-smoke.mjs",
     "files:smoke": "node studio/test/files-smoke.mjs",
+    "panel:smoke": "node studio/test/panel-smoke.mjs",
     "root:smoke": "node studio/test/root-smoke.mjs",
     "bots:smoke": "node studio/test/bots-smoke.mjs",
     "expiry:smoke": "node studio/test/expiry-smoke.mjs",

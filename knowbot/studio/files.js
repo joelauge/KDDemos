@@ -580,7 +580,11 @@ function createView(ctx, { invoker = null } = {}) {
     document.documentElement.removeAttribute('data-files-open');
     V = null;
     announce('Files view collapsed.');
-    try { (opener && opener.isConnected ? opener : document.querySelector('.in-btn-manage'))?.focus({ preventScroll: true }); } catch { /* ignore */ }
+    // back to the opener, or to a Manage files button that is on screen (the Sources one, or the one beside Files when
+    // the files are hidden)
+    const back = opener && opener.isConnected && opener.offsetParent ? opener
+      : [...document.querySelectorAll('.in-btn-manage, #st-files-manage, #st-files-tgl')].find((b) => b.offsetParent);
+    try { back?.focus({ preventScroll: true }); } catch { /* ignore */ }
   }
   function focusFirst() { (loaded && files.length ? q : root.querySelector('.fm-title')).focus({ preventScroll: true }); }
 

@@ -1427,11 +1427,57 @@ a.st-sgp-a { color: var(--accent); text-decoration: underline; text-underline-of
 .st-bot[data-pane="setup"] > #sb-suggest-slot, .st-bot[data-pane="setup"] > #sb-composer-slot { display: none !important; }
 .st-seg-btn.st-seg-setup[aria-pressed="true"] { color: var(--accent); }
 
-/* "See it as" (shapes.js): another shape than web chat replaces the chat (thread, suggestions, composer) and the map */
+/* "See it as" (shapes.js): another shape than web chat takes the chat's place (thread, suggestions, composer). The
+   knowledge map and Sources (#in-map-slot, #in-intake-slot) stay exactly where they are, at the same size, in every
+   shape: the same DOM, never re-created, so the map, the list's scroll and the resizer's height carry across modes.
+   To keep their size exact, the chat column keeps its layout but is invisible (and out of the accessibility tree and
+   the tab order); the shape's frame is drawn over the chat's area: from the thread's top (--st-shape-top, app.js
+   placeShapeFrame) to the bottom of the pane, and scrolls inside itself. Hiding the files (below) moves its top up. */
 .st-bot > #sb-shape-bar { flex: none; min-width: 0; }
 .st-bot > #sb-shape-frame { flex: 1 1 auto; min-height: 0; }
-.st-bot[data-shape] > #in-map-slot, .st-bot[data-shape] > #in-intake-slot, .st-bot[data-shape] > #sb-thread-slot,
-.st-bot[data-shape] > #sb-suggest-slot, .st-bot[data-shape] > #sb-composer-slot { display: none !important; }
+.st-bot[data-shape] > :is(#sb-thread-slot, #sb-suggest-slot, #sb-composer-slot) { visibility: hidden !important; pointer-events: none !important; }
+.st-bot[data-shape] > #sb-shape-frame { position: absolute; left: 0; right: 0; top: var(--st-shape-top, 0px); bottom: var(--st-shape-bottom, 0px); z-index: 2; }
+
+/* Files (app.js toggleSources): the owner can hide the knowledge map and Sources entirely, in every mode; the preview
+   (chat thread or the shape's frame) then gets the whole pane. Remembered per browser (html[data-sources], set before
+   paint by index.html). */
+:root[data-sources="off"] .st-bot > :is(#in-map-slot, #in-intake-slot) { display: none !important; }
+.st-files-ctl { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.st-files-ctl[hidden] { display: none; }
+.st-bot[data-pane="setup"] .st-files-ctl { display: none; }
+.st-files-tgl, .st-files-manage { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--muted); font: 500 12.5px/1 var(--font); cursor: pointer; white-space: nowrap;
+  transition: background-color var(--dur-2), color var(--dur-2), border-color var(--dur-2); }
+.st-files-manage { width: 30px; padding: 0; }
+.st-files-manage[hidden] { display: none; }
+.st-files-tgl:hover, .st-files-manage:hover { color: var(--strong); border-color: var(--line-2); }
+.st-files-tgl:focus-visible, .st-files-manage:focus-visible { outline: var(--st-focus); outline-offset: 2px; }
+.st-files-tgl[aria-expanded="true"] { color: var(--strong); background: var(--raise); }
+.st-files-ico { display: inline-flex; }
+/* hidden while a file is still being read: a quiet dot on the switch (its name says how many) */
+.st-files-dot { display: none; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--panel); }
+.st-files-tgl[data-reading="yes"] .st-files-dot { display: block; }
+:root[data-motion="reduce"] :is(.st-files-tgl, .st-files-manage) { transition: none; }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) :is(.st-files-tgl, .st-files-manage) { transition: none; } }
+@media (max-width: 899px) {
+  /* phones: 44 px targets; the word goes, the icon stays (its name is still "Files") */
+  .st-files-tgl, .st-files-manage { height: 44px; min-width: 44px; padding: 0; border-radius: 11px; }
+  .st-files-tgl .st-files-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .st-files-dot { top: 4px; right: 4px; }
+  /* the compact "See it as" dropdown on the left of the header row stops where Files / Bot / Proof / Set up start */
+  .st-bot > #sb-shape-bar { right: calc(var(--st-bothead-rw, 210px) + var(--st-gutter, 12px) + 6px); }
+  .st-bot > #sb-shape-bar .sh-bar { min-width: 0; max-width: 100%; }
+  .st-bot > #sb-shape-bar .sh-compact { max-width: min(38vw, 100%); min-width: 0; }
+  /* the dropdown sits where the avatar and name would be (the name is in the app header): with details on they no
+     longer push Files / Bot / Proof / Set up off the right edge */
+  .st-bothead > :is(.st-avatar, .st-bothead-id) { display: none; }
+}
+@media (max-width: 480px) {
+  /* narrow phones: Proof and Set up keep their words, not their icons, so the dropdown keeps room for its label */
+  .st-bothead .st-seg-btn > span:has(> svg) { display: none; }
+  .st-bothead .st-seg-btn { padding: 0 9px; }
+  .st-bothead-right { gap: 6px; }
+}
 .st-bot[data-pane="setup"] > #sb-shape-bar, .st-bot[data-pane="setup"] > #sb-shape-frame { display: none !important; }
 
 /* ------------------------------------------------------------------ Builder pane: resize edge, hide, rail (builderpane.js; desktop only) */
@@ -1543,7 +1589,7 @@ a.st-sgp-a { color: var(--accent); text-decoration: underline; text-underline-of
 /* one band: the channel picker sits in the preview header, left of Bot / Proof / Set up (wide screens) */
 @media (min-width: 1100px) {
   :root:not([data-details="on"]) .st-bot { position: relative; }
-  :root:not([data-details="on"]) .st-bot > div:has(> .sh-bar) { position: absolute; top: 0; left: 0; right: 320px; height: 56px; z-index: 4; display: flex; align-items: center; padding: 0 0 0 var(--st-gutter); border: 0; background: transparent; pointer-events: none; overflow: hidden; }
+  :root:not([data-details="on"]) .st-bot > div:has(> .sh-bar) { position: absolute; top: 0; left: 0; right: calc(var(--st-bothead-rw, 296px) + var(--st-gutter, 16px) + 8px); height: 56px; z-index: 4; display: flex; align-items: center; padding: 0 0 0 var(--st-gutter); border: 0; background: transparent; pointer-events: none; overflow: hidden; }
   :root:not([data-details="on"]) .st-bot > div:has(> .sh-bar) > .sh-bar { pointer-events: auto; padding: 0; margin: 0; border: 0; background: transparent; min-height: 0; }
 }
 :root:not([data-details="on"]) .sh-bar :is(.sh-sel, .sh-views) { border-color: transparent; background: transparent; box-shadow: none; }
