@@ -362,7 +362,10 @@ describe('launch with a KnowDrive account (HTTP flow)', () => {
     const cvj = await cv.json();
     assert.deepEqual([cvj.converted, cvj.files, cvj.kd.account, cvj.kd.store], [true, 3, acct.id, acct.store]);
     assert.equal(S.kd.calls.filter((x) => x.url === '/api/v1/files/batch_tags').length, tagCalls, 'no shared-store re-tag');
-    const left = [...S.kd.files.values()].filter((f) => f.store === 'vs_fake_trials' && f.tags.includes(`trial:${t.trialId}`) && !f.tags.includes('kind:trial-spec'));
+    // the bot goes live first; KnowBot's shared copies are removed just after, in the background (wait for it, bounded)
+    const sharedLeft = () => [...S.kd.files.values()].filter((f) => f.store === 'vs_fake_trials' && f.tags.includes(`trial:${t.trialId}`) && !f.tags.includes('kind:trial-spec'));
+    for (let i = 0; i < 200 && sharedLeft().length; i++) await sleep(25);
+    const left = sharedLeft();
     assert.deepEqual(left.map((f) => f.filename), [], 'the customer store is the only home');
     st = await c.json(t, '');
     assert.equal(st.converted, true);
