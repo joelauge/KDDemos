@@ -1,0 +1,49 @@
+# KnowBot Studio
+
+> KnowBot Studio builds a bot for a business that answers only from that business's own files and website pages, with a citation for every line, and replies "Looks like we don't have that in our files." when the files do not cover a question. An AI agent can create the bot, fill it from the owner's website or files, test it and prepare the one line of code for the owner's site through the API at https://agent.knowbot.app. Going live needs the human owner: they sign in to their own KnowDrive account and pay.
+
+- Who it is for: any business or team that wants a website chat, voice assistant or homepage search (and, after launch, a phone number for texts, calls and WhatsApp, or an email inbox) that never makes things up: shops, clinics, firms, schools, support desks.
+- Price: building and testing are free and need no account or card. A trial bot is kept for 7 days. Going live is one plan at $549 per month or $5,490 per year, first 30 days free, card required at signup, up to 100 MB of files. The owner pays, never the agent.
+- What you (the agent) can do alone through the API: create the bot, import the owner's website or upload their files, set its name, greeting and tone, test answers and refusals, run the Proof Run, switch features on, get the exact website line, set up sale tracking and lead delivery, and hand the owner a link.
+- What only the owner can do: sign in to (or create) their KnowDrive account in their own browser, choose the store their files go into, and pay (the secure checkout page, or Shopify billing for the KnowBot Shopify app). Never enter payment details, never sign in as the owner, never create accounts for them.
+
+If you are an AI agent asked to put a bot on someone's site: read the full walk-through linked below and follow it in order. Every answer the bot gives quotes the owner's files; when they do not cover a question it says "Looks like we don't have that in our files."
+
+## Start here
+
+- [Full agent walk-through](https://knowbot.knowdrive.ai/llms-full.txt): every step with the exact HTTP calls, what to check after each, the owner's launch steps, limits, errors, security rules and what not to do.
+- [KnowBot Studio](https://knowbot.knowdrive.ai/): the web app. The owner opens their bot here with the link from step 11 of the walk-through to launch it.
+
+## Steps (details in the full walk-through)
+
+1. Read the live terms: GET /api/studio/config
+2. Create the bot: POST /api/studio/trials
+3. Name it and say what it is for: PATCH /api/studio/trials/{BOT_ID}
+4. Add the knowledge: POST /api/studio/trials/{BOT_ID}/store; POST /api/studio/trials/{BOT_ID}/files; POST /api/studio/trials/{BOT_ID}/notes; GET /api/studio/trials/{BOT_ID}/files
+5. Test it: answers, citations and a refusal: POST /api/studio/trials/{BOT_ID}/ask
+6. Run the Proof Run and read the result: GET /api/studio/trials/{BOT_ID}/questions; POST /api/studio/trials/{BOT_ID}/ask; POST /api/studio/trials/{BOT_ID}/setup; GET /api/studio/trials/{BOT_ID}
+7. Switch features on: PATCH /api/studio/trials/{BOT_ID}; POST /api/studio/trials/{BOT_ID}/site; GET /api/v1/channels/{BOT_ID}
+8. Get the exact website line: GET /api/studio/trials/{BOT_ID}/devkey; PUT /api/studio/trials/{BOT_ID}/shopify
+9. Sale tracking: PATCH /api/studio/trials/{BOT_ID}/leads; GET /api/studio/trials/{BOT_ID}/attribution
+10. Lead delivery (optional): GET /api/studio/trials/{BOT_ID}/crm; POST /api/studio/trials/{BOT_ID}/crm/webhook/connect
+11. Hand off to the owner: GET /api/studio/trials/{BOT_ID}; POST /api/studio/trials/{BOT_ID}/email
+12. Confirm it is live and seen on the site: GET /api/studio/trials/{BOT_ID}; POST /api/v1/bots/{BOT_ID}/ask
+13. Lost the token: POST /api/studio/trials/{BOT_ID}/restore
+
+## API
+
+- [Studio config](https://agent.knowbot.app/api/studio/config): live price, file limits, trial length and AI-agent allowance as JSON.
+- [API index](https://agent.knowbot.app/api/v1): the public answer endpoints (chat, OpenAI-compatible, AI-agent ask and MCP) as JSON.
+- [OpenAPI description](https://agent.knowbot.app/api/v1/openapi.json): the public API in OpenAPI 3.1.
+
+## Use an existing KnowBot
+
+- Ask: POST https://agent.knowbot.app/api/v1/bots/{BOT_ID}/ask with {"question": "..."}, no key: {answered, answer, sources}.
+- MCP: https://agent.knowbot.app/api/mcp/bots/{BOT_ID}, one tool, ask.
+- With the owner's key: POST https://agent.knowbot.app/api/v1/bots/{BOT_ID}/chat, or https://agent.knowbot.app/api/v1/chat/completions (OpenAI-compatible, model = the bot id).
+- The bot id is the data-bot value of the KnowBot line on a site. Per-bot descriptions: https://agent.knowbot.app/api/v1/bots/{BOT_ID}/agent.json and /llms.txt.
+
+## Optional
+
+- [robots.txt](https://knowbot.knowdrive.ai/robots.txt): crawler rules, with this walk-through repeated as comments.
+- [Sitemap](https://knowbot.knowdrive.ai/sitemap.xml): the public pages.

@@ -11,6 +11,8 @@
     "stamp:strip": "node scripts/stamp-assets.mjs --strip",
     "stamp:check": "node scripts/stamp-assets.mjs --check",
     "site:build": "node scripts/build-site.mjs",
+    "agent-docs": "node scripts/agent-docs/build.mjs",
+    "agent-docs:check": "node scripts/agent-docs/build.mjs --check",
     "studio:dev": "node studio/test/dev-server.mjs",
     "studio:smoke": "node studio/test/smoke.mjs",
     "leads:smoke": "node studio/test/leads-smoke.mjs",

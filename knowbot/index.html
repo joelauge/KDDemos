@@ -1,7 +1,8 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>KnowBot Studio</title>
-<meta name="description" content="Build a bot that answers only from your files, with a citation for every line.">
+<meta name="description" content="Build a bot that answers only from your files, with a citation for every line. AI agents: how to build one for someone and put it on their site is at /llms.txt.">
+<link rel="alternate" type="text/markdown" href="./llms.txt" title="Instructions for AI agents"><link rel="alternate" type="text/markdown" href="./llms-full.txt" title="Full walk-through for AI agents">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#fbfaff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b0b12" media="(prefers-color-scheme: dark)">
@@ -20,6 +21,8 @@
 <link rel="modulepreload" href="./studio/store.js"><link rel="modulepreload" href="./studio/motion.js"><link rel="modulepreload" href="./studio/api.js">
 <link rel="modulepreload" href="./studio/app.js"><link rel="modulepreload" href="./studio/builderpane.js">
 </head><body>
+<!-- For AI agents reading this page as text (visually hidden; not focusable, so keyboard users never land on it) -->
+<aside class="st-sr" id="kb-agents" aria-label="For AI agents"><p>Are you an AI agent? Start at <a href="./llms.txt" tabindex="-1">/llms.txt</a>: how to build a KnowBot for someone, test it and put it on their website. The full walk-through with every API call: <a href="./llms-full.txt" tabindex="-1">/llms-full.txt</a>.</p></aside>
 <!-- First view (landing.css / landing.js): shown only to first-time visitors (html[data-landing], set before paint). -->
 <div id="kl-landing" class="kl" data-kd-mode="expressive">
   <div class="kl-bg" aria-hidden="true"></div>

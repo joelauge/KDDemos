@@ -53,9 +53,10 @@ import { googleConfig, transcribe, synthesize } from './channels/google.mjs';
 import { createResearchAgent } from './research.mjs';
 import { createEvidenceSelector, selectForRetriever, isRefusal, hashFor } from './evidence.mjs';
 import { createSendInfo, sendInfoAllow } from './sendinfo.mjs';
-import { orbOf } from './site.mjs';
+import { orbOf, SITE_HOST } from './site.mjs';
 import { campaignOf, contactOf, newClickId, LINK_ID_RE, trackAnswer } from './leads.mjs';
 import { storePageHead } from './trials.mjs';
+import { websiteLineText, websiteSwitches } from '../lib/website-line.js';
 import { runAnswer, AnswerError } from './answer.mjs';
 import { createInstantAnswers, voiceSetupOf } from './channels/voice-brain.mjs';
 import { AGENT_CHANNEL, agentLimits, agentSettings, agentResult, toolResult, limitedResult, readAsk, mcpDispatch, agentManifest, llmsTxt, secondsToReset,
@@ -363,9 +364,10 @@ export function createDevApi(o = {}) {
       let spec = T?.specLoaded ? T.spec : null;
       let expiresAt = who?.expiresAt || T?.expiresAt || null;
       let flags = T?.specLoaded ? T.flags : null;
+      let converted = T?.specLoaded ? !!T.converted : null;
       if (!spec) {
         const doc = await loadTrialDoc(id);
-        if (doc?.spec) { spec = doc.spec; expiresAt = expiresAt || Date.parse(doc.expiresAt) || null; flags = doc.flags || null; }
+        if (doc?.spec) { spec = doc.spec; expiresAt = expiresAt || Date.parse(doc.expiresAt) || null; flags = doc.flags || null; converted = !!doc.converted; }
       }
       if (!spec && T?.spec) spec = T.spec;
       if (!spec) throw new ApiError(404, 'bot_not_found', `No bot "${id}".`);
@@ -375,7 +377,7 @@ export function createDevApi(o = {}) {
       // signed in to the Studio, can still open and test it; nothing is deleted.
       if (studio.billingPaused?.(flags || T?.flags || null) && !(who?.kind === 'trial' && !who.scope)) throw new ApiError(402, 'bot_paused', 'This bot is paused right now. Please check back later.');
       // flags (e.g. the Shopify store import that turns on texted product links) also when only the saved doc is loaded
-      return { kind: 'trial', id, T, spec, flags: flags || T?.flags || null, expiresAt: expiresAt || now() + 86400000, name: spec.name || 'Your bot' };
+      return { kind: 'trial', id, T, spec, flags: flags || T?.flags || null, expiresAt: expiresAt || now() + 86400000, name: spec.name || 'Your bot', converted: !!(converted ?? T?.converted) };
     }
     if (!BOT_ID_RE.test(id)) throw new ApiError(404, 'bot_not_found', `No bot "${botId}".`);
     await registry.ready;
@@ -1572,6 +1574,17 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
     };
   }
 
+  /** GET …/devkey → website: the one website line and where its files come from. A loopback dev server serves the
+   *  site and the API itself; everywhere else the line loads the public site (KNOWBOT_SITE_URL, else knowbot.knowdrive.ai). */
+  function websiteInfo(req, id, tgt, key) {
+    const self = publicBase(req, env);
+    const local = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(self);
+    const siteBase = `${(local ? self : String(env.KNOWBOT_SITE_URL || SITE_HOST)).replace(/\/+$/, '')}/`;
+    const surfaces = tgt.spec?.surfaces;
+    return { line: websiteLineText({ siteBase, apiBase: self, botId: id, surfaces, key, converted: !!tgt.converted }), ...websiteSwitches(surfaces),
+      script: `${siteBase}lib/embed.js`, sale: `${apiBase(req)}/v1/bots/${encodeURIComponent(id)}/sale` };
+  }
+
   // ---------------------------------------------------------------- docs
   function index(req) {
     const base = apiBase(req);
@@ -1748,6 +1761,9 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
         rateLimit: { perMinute: limits.trial }, voice: { google: g.stt && g.tts, stt: g.stt ? 'google' : 'browser', tts: g.tts ? 'google' : 'browser' },
         endpoints: { chat: `${base}/v1/bots/${id}/chat`, completions: `${base}/v1/chat/completions`, voice: `${base}/v1/bots/${id}/voice`, channels: `${base}/v1/channels/${id}` },
         channels: channelsInfo(req, id, tgt).channels,
+        // the Website tool's one line, exactly as Set up shows it (lib/website-line.js): what an AI agent installing the
+        // bot pastes before </body>. It carries this trial key only while voice is on and the bot is not launched.
+        ...(tgt ? { website: websiteInfo(req, id, tgt, trialKey(id, Number(data.e))) } : {}),
         // "Send me this" (Studio Set up): which media this server can send for this bot, before the owner's switch
         sendInfo: { server: sendInfo.media(tgt ? botFromNumber(tgt) : null) } });
     }

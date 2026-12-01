@@ -24,7 +24,7 @@
 // engine and phone prompt as a real call.
 
 import { mountWidget } from './kdw.js';
-import { apiForScriptHost } from '../lib/site-config.js';
+import { websiteLineText, apiAttrFor } from '../lib/website-line.js';
 import { mountNumbers, numberCache } from './numbers.js';
 import { siteSettings } from './sitebrand.js';
 import { shopifyPixel, wooHook, anySiteLine, SALE_VIA_HOW } from './salesnippets.js';
@@ -234,22 +234,9 @@ let current = null;   // the open go-live dialog (one at a time)
 const exampleCache = { trial: null, promise: null };   // one prefilled Try it exchange per trial
 const devCache = { info: null, at: 0, promise: null };
 
-/** The Website tool's one embed line (lib/embed.js), as Set up shows it. A trial bot with voice on carries its trial
- *  key (the server's own key, never invented: 'YOUR_KNOWBOT_KEY' when the key can't be read). */
-/** ` data-api="…"` for a snippet, or '' when the hosted embed script already knows its API (lib/site-config.js), so
- *  the website line never names the server (only self-hosted and dev servers need it). */
-export function apiAttrFor(siteBase, apiBase) {
-  let hosted = null;
-  try { hosted = apiForScriptHost(new URL(siteBase).hostname); } catch { hosted = null; }
-  return hosted && hosted === String(apiBase || '').replace(/\/+$/, '').replace(/\/api$/, '') ? '' : ` data-api="${apiBase}"`;
-}
-export function websiteLineText({ siteBase, apiBase, botId, surfaces, key = null, converted = false }) {
-  const on = new Set(normalizeSurfaces(surfaces));
-  const yes = (x) => (on.has(x) ? 'on' : 'off');
-  const voiceKey = on.has('webvoice') && !converted ? `\n        data-key="${key || 'YOUR_KNOWBOT_KEY'}"` : '';
-  const apiAttr = apiAttrFor(siteBase, apiBase);
-  return `<script type="module" src="${siteBase}lib/embed.js"${apiAttr} data-bot="${botId}"\n        data-chat="${yes('webchat')}" data-voice="${yes('webvoice')}" data-homepage="${yes('site')}"${voiceKey}></script>`;
-}
+/** The Website tool's one embed line (lib/embed.js), as Set up shows it: built by lib/website-line.js, the same module
+ *  the API uses for GET …/devkey → website.line (what AI agents install). */
+export { websiteLineText, apiAttrFor };
 
 /** websiteLine(ctx) -> {copy, display}: the same line for the first-time guide (ftue.js); display masks the key. */
 export async function websiteLine(ctx) {

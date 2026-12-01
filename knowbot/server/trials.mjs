@@ -4389,7 +4389,9 @@ export function createStudio(o = {}) {
     const [a, aOf] = pair(s.answered ?? s.inScope);
     const [r, rOf] = pair(s.refused ?? s.outOfScope);
     const passed = (a ?? 0) + (r ?? 0);
-    const total = (aOf ?? num(s.answeredTotal) ?? num(s.inScopeTotal) ?? a ?? 0) + (rOf ?? num(s.probes) ?? num(s.refusedTotal) ?? r ?? 0);
+    // the Studio's (and an AI agent's) score is {answered, total, refused, probes}: `total` is the proof questions asked, so
+    // a run with a failed answer is recorded as failed, not as a shorter run
+    const total = (aOf ?? num(s.answeredTotal) ?? num(s.inScopeTotal) ?? num(s.total) ?? a ?? 0) + (rOf ?? num(s.probes) ?? num(s.refusedTotal) ?? r ?? 0);
     return { passed, total: Math.max(total, passed) };
   }
   /**
@@ -5950,6 +5952,9 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
         const files = await filesOf(T, { maxAgeMs: 0 });
         return sendJson(res, 200, { trialId: T.id, expiresAt: new Date(T.expiresAt).toISOString(), spec: publicSpec(T), files, usage: usageOf(T, files), converted: T.converted,
           convertedFiles: T.converted ? (T.convertedFiles ?? files.length) : null, email: T.email, kd: kdPublic(T), billing: billing.pub(T), installed: installedOf(T),
+          // where the bot was last seen answering on a website (launched or not; within a week), and the last Proof Run
+          // the Studio (or an AI agent) reported: what an agent reads to confirm the bot is installed and tested
+          seen: seenOf(T), proof: T.proofDone ? { at: new Date(T.proofDone.at).toISOString(), passed: T.proofDone.passed, total: T.proofDone.total, mini: !!T.proofDone.mini, partial: !!T.proofDone.partial } : null,
           restoreKey: signRestore(T.id, T.expiresAt), shareLink: shareLinkOf(req, T, selfOriginOf(req)), ...(T.converted ? { token: signToken(T.id, T.expiresAt) } : {}) });
       }
       if (m === 'PATCH') {
