@@ -129,7 +129,7 @@ export async function openFiles(ctx = {}, opts = {}) {
   if (opts.edit) V.edit(opts.edit);
   return V;
 }
-export function closeFiles() { if (V) V.close(); }
+export function closeFiles({ force = false } = {}) { if (V) V.close({ force }); }
 export const filesOpen = () => !!V;
 
 function createView(ctx, { invoker = null } = {}) {
@@ -572,8 +572,11 @@ function createView(ctx, { invoker = null } = {}) {
   const tick = setInterval(() => { if (!E && !root.contains(document.activeElement)) render(); }, 30000);
   offs.push(() => clearInterval(tick));
 
-  function close() {
-    if (E) { E.close(); return; }
+  // force: the bot changed or the landing came back (the view belongs to the bot that was open): no prompt, unsaved
+  // edits to that bot's file are dropped
+  function close({ force = false } = {}) {
+    if (E && !force) { E.close(); return; }
+    if (E) E.close(true);
     for (const off of offs.splice(0)) { try { off(); } catch { /* ignore */ } }
     clearTimeout(reloadTimer); clearTimeout(qTimer);
     root.remove();

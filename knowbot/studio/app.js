@@ -2277,13 +2277,21 @@ on('spec:request', (d) => { if (d && d.patch) updateSpec(d.patch, { by: d.by || 
 on('spec:local', (d) => { if (d && d.sources && typeof d.sources === 'object') setState({ spec: { ...getState().spec, sources: { ...d.sources } } }, 'spec:local'); });
 // Manage files (studio/files.js, styles in files.css): the Sources section in a larger view; loaded on first open
 let filesMod = null;
+/** The files view belongs to the bot that is open: it closes when the bot changes or the landing comes back. */
+function closeFilesView() { try { filesMod?.closeFiles({ force: true }); } catch { /* ignore */ } }
 function openFilesView(d = {}) {
+  if (document.documentElement.hasAttribute('data-landing')) return;   // never over the landing
   whenReady(async () => {
+    if (document.documentElement.hasAttribute('data-landing')) return;
     try { filesMod ||= await import('./files.js'); await filesMod.openFiles(ctx, { invoker: d.invoker || document.activeElement, edit: d.edit || null }); }
     catch (err) { console.error('[studio] files view failed to open', err); toast({ kind: 'error', text: "Couldn't open your files just now. Try again." }); }
   });
 }
 on('files:open', (d) => { if (isMobile()) setTab('bot'); openFilesView(d || {}); });
+// a different bot (restored link, expired, deleted) or the landing coming back: the view of the old bot goes
+let filesBotId = null;
+on('change:trial', () => { const id = getState().trial.id; if (filesBotId && id !== filesBotId) closeFilesView(); filesBotId = id; });
+new MutationObserver(() => { if (document.documentElement.hasAttribute('data-landing')) closeFilesView(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-landing'] });
 
 function fmtValue(field, v) {
   if (v == null || v === '' || (Array.isArray(v) && !v.length)) return '—';
@@ -2824,6 +2832,7 @@ function botsSection() {
 function switchBot(id) {
   const target = bots.readBots().find((e) => e.id === id);
   if (!target || id === getState().trial.id) return;
+  closeFilesView();
   rememberBot();
   flushLog();
   if (!store.openOtherTrial(target)) { toast({ kind: 'error', text: "This browser isn't saving data, so another bot can't be opened here." }); return; }
@@ -5366,6 +5375,7 @@ on('confirm:ask', (d) => { if (d && typeof d.done === 'function') confirmAction(
  * conversation go too.
  */
 async function startNewBot({ keep = false } = {}) {
+  closeFilesView();
   const oldKey = logKey();
   if (keep) { rememberBot(); flushLog(); }
   else { clearTimeout(saveTimer); saveTimer = 0; forgetBot(getState().trial.id); }

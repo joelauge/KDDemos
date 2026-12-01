@@ -135,3 +135,6 @@
   .fm-ed-ta, .fm-ed-prev { height: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .fm-sw-ui, .fm-sw-ui::after, .fm-job-bar > span { transition: none; } }
+
+/* never over the landing (app.js also closes the view when the landing comes back) */
+html[data-landing] .fm { display: none !important; }
