@@ -24,6 +24,8 @@ export function createKdStep(ctx, { h, $$ }) {
   let notice = null;
 
   const botName = () => { const n = getState().spec?.name; return n && n !== 'SampleBot' ? n : 'your bot'; };
+  // billed through Shopify (checkout.js billing.via): nothing to pay after this step, the bot goes live
+  const viaShopify = () => ctx.mods?.checkout?.billing?.via === 'shopify';
   const BotName = () => { const n = botName(); return n === 'your bot' ? 'Your bot' : n; };
   const plural = (n, w) => `${Number(n).toLocaleString()} ${n === 1 ? w : `${w}s`}`;
   const errText = (err, fallback) => `${err?.message && err.status && err.status < 500 ? err.message : fallback}${err?.detail?.ref || err?.ref ? ` (ref ${err.detail?.ref || err.ref})` : ''}`;
@@ -44,7 +46,7 @@ export function createKdStep(ctx, { h, $$ }) {
       h('li', { dataset: { step: 'account' } }, h('span', { class: 'kda-dot', 'aria-hidden': 'true' }), h('span', null, 'KnowDrive account')),
       h('li', { dataset: { step: 'store' } }, h('span', { class: 'kda-dot', 'aria-hidden': 'true' }), h('span', null, 'Choose your store')),
       h('li', { dataset: { step: 'files' } }, h('span', { class: 'kda-dot', 'aria-hidden': 'true' }), h('span', null, 'Move your files')),
-      h('li', { dataset: { step: 'checkout' } }, h('span', { class: 'kda-dot', 'aria-hidden': 'true' }), h('span', null, 'Checkout')));
+      h('li', { dataset: { step: 'checkout' } }, h('span', { class: 'kda-dot', 'aria-hidden': 'true' }), h('span', null, viaShopify() ? 'Go live' : 'Checkout')));
     const body = h('div', { class: 'kda-body', 'aria-live': 'polite' });
     const err = h('div', { class: 'co-err kda-err', role: 'alert', hidden: true });
     const x = h('button', { type: 'button', class: 'co-x', 'aria-label': 'Close', html: icon('x', 18) });
@@ -384,7 +386,7 @@ export function createKdStep(ctx, { h, $$ }) {
       const mv = s.move || {};
       b.append(who(), storeLine(), h('p', { class: 'kda-done' }, h('span', { class: 'kda-ok', html: icon('check', 15) }), s.live ? `${BotName()} answers from your KnowDrive account.` : `${plural(mv.ready || mv.total || 0, 'file')} ${(mv.ready || mv.total) === 1 ? 'is' : 'are'} in your KnowDrive account.`));
       if (s.live) b.append(cta('Done', () => close('close'), { id: 'kda-done' }));
-      else b.append(cta('Continue to checkout', () => { const fn = M.onContinue; close('continue'); fn?.({ email: last?.email || null }); }, { id: 'kda-continue', ico: 'arrowRight' }));
+      else b.append(cta(viaShopify() ? 'Continue to go live' : 'Continue to checkout', () => { const fn = M.onContinue; close('continue'); fn?.({ email: last?.email || null }); }, { id: 'kda-continue', ico: 'arrowRight' }));
     } else if (state === 'reconnect') {
       setSteps('account');
       b.append(h('p', { class: 'kda-note' }, `${BotName()} can't read its files because the KnowDrive sign-in stopped working.${s.ref ? ` (ref ${s.ref})` : ''}`),

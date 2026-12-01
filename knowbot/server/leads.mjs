@@ -648,6 +648,54 @@ export function createLeads({ dataDir = null, env = {}, now = () => Date.now(), 
     const r = await attribution(botIds, o);
     return `${[csvRow(CLICK_COLUMNS), ...r.clicks.map((c) => csvRow([c.at, c.bot, c.channel, c.kind, c.title, c.price ?? '', c.currency || '', c.url, c.question, c.answer || '', c.cid, c.order || '', c.orderTotal ?? '', c.orderCurrency || '']))].join('\r\n')}\r\n`;
   }
+  // ---- privacy requests (Shopify compliance webhooks, server/shopify.mjs): one customer's records, or a whole bot's
+  /** An event matcher for one customer: their e-mail (exact, case-insensitive) or phone (E.164, or the same last 10 digits). */
+  function contactMatcher({ email = null, phone = null } = {}) {
+    const em = email ? contactOf(email) : null, ph = phone ? contactOf(phone) : null;
+    const last10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+    if (em?.type !== 'email' && ph?.type !== 'phone') return null;
+    return (e) => [e.value, e.phone, e.email].filter(Boolean).map(String).some((v) => (em?.type === 'email' && v.toLowerCase() === em.value)
+      || (ph?.type === 'phone' && (v === ph.value || (last10(v).length === 10 && last10(v) === last10(ph.value)))));
+  }
+  /** Rewrites one bot's events (local file and durable copy) keeping only those `keep` accepts. → how many were removed. */
+  async function rewrite(botId, keep) {
+    const key = campaignOf(botId);
+    const st = stateOf(key);
+    await st.ready;
+    await st.chain;
+    const before = st.events.length;
+    st.events = st.events.filter(keep);
+    const removed = before - st.events.length;
+    if (!removed) return 0;
+    st.att = null;
+    const f = fileOf(key);
+    if (f) { st.chain = st.chain.then(() => fsp.mkdir(path.dirname(f), { recursive: true })).then(() => fsp.writeFile(f, jsonl(st.events))).catch((e) => log(`[leads] could not rewrite ${key}: ${e.message}`)); await track(st.chain); }
+    await persist(key);
+    return removed;
+  }
+  /** One customer's records for this bot (leads, checkout links texted to them): copies, newest last. */
+  async function findContact(botId, contact) {
+    const m = contactMatcher(contact);
+    if (!m) return [];
+    return (await eventsOf(botId)).filter((e) => (e.kind === 'lead' || e.kind === 'checkout') && m(e)).map((e) => ({ ...e }));
+  }
+  /** Deletes one customer's records for this bot. → how many were deleted. */
+  async function redactContact(botId, contact) {
+    const m = contactMatcher(contact);
+    if (!m) return 0;
+    const n = await rewrite(botId, (e) => !((e.kind === 'lead' || e.kind === 'checkout') && m(e)));
+    if (n) log(`[leads] bot ${campaignOf(botId)}: ${n} records of one customer deleted on request`);
+    return n;
+  }
+  /** Deletes everything this bot recorded (leads, links, clicks, sales). → how many events were deleted. */
+  async function purge(botId) {
+    const key = campaignOf(botId);
+    const n = await rewrite(key, () => false);
+    for (const [id, l] of links) if (l.bot === key) links.delete(id);
+    if (n) log(`[leads] bot ${key}: all ${n} records deleted`);
+    return n;
+  }
+
   /** CSV of the attributed sales (SALE_COLUMNS), newest first. */
   async function salesCsv(botIds, o = {}) {
     const r = await attribution(botIds, o);
@@ -655,6 +703,7 @@ export function createLeads({ dataDir = null, env = {}, now = () => Date.now(), 
   }
 
   return { lead, checkout, link, click, agent, agentDay, linkRecord, linksOf, report, csv, shown, chatClick, sale, salePing, attribution, attributionRows, clicksCsv, salesCsv, retentionDays: keepDays, persist,
+    findContact, redactContact, purge,
     /** fn(event, extra) for every new lead (after it is recorded). → a function that removes the listener. */
     on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     /** { read(bot) → jsonl|null, write(bot, jsonl) }: where a bot's events are kept across restarts (set once, at start-up). */

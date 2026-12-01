@@ -33,6 +33,11 @@
 //   canceled, unpaid   the bot keeps answering for a grace period (KNOWBOT_BILLING_GRACE_DAYS, default 3 days), then it
 //                      stops answering publicly; the owner sees "Subscription ended" with Reactivate. Files are never
 //                      deleted: they stay in the customer's own KnowDrive account.
+//
+// Billed through Shopify (server/shopify.mjs): a bot linked to a Shopify store whose KnowBot app has an active plan
+// (Shopify App Pricing) has T.flags.billing = { via: 'shopify', shop, planUrl, planName, status, … } with the same
+// statuses. It counts as paid: it launches without our checkout (once its KnowDrive step is done), "Manage billing"
+// opens Shopify's plan page, and when the plan ends it answers for the same grace period, then pauses.
 import { createStripe, stripeKeyOf, stripeSignatureValid } from './numbers.mjs';
 
 export const PLAN_PRODUCT_ID = 'knowbot_plan';
@@ -69,8 +74,11 @@ export function billingPublic(b, nowMs = Date.now()) {
   else if (ENDED.has(b.status)) notice = { kind: 'grace', until: iso(b.graceUntil), action: 'reactivate' };
   else if (b.status === 'past_due') notice = { kind: 'past_due', action: 'manage' };
   else if (b.cancelAt) notice = { kind: 'ending', until: iso(b.cancelAt), action: 'manage' };
+  const shopify = b.via === 'shopify';
+  if (shopify && notice && notice.action === 'reactivate') notice.action = 'manage'; // a new plan is chosen on Shopify's plan page
   return { status: b.status === 'incomplete_expired' || b.status === 'paused' ? 'canceled' : b.status, interval: b.interval || null, trialEnd: iso(b.trialEnd), periodEnd: iso(b.periodEnd),
-    cancelAt: iso(b.cancelAt), graceUntil: ENDED.has(b.status) ? iso(b.graceUntil) : null, paused, answering: !paused, canManage: !!b.customerId, notice };
+    cancelAt: iso(b.cancelAt), graceUntil: ENDED.has(b.status) ? iso(b.graceUntil) : null, paused, answering: !paused, canManage: shopify ? !!b.planUrl : !!b.customerId, notice,
+    ...(shopify ? { via: 'shopify', planName: b.planName || null, shop: b.shop || null } : {}) };
 }
 
 const idOf = (x) => (typeof x === 'string' ? x : x?.id || null);
@@ -88,7 +96,7 @@ const money = (n) => `$${Number(n).toLocaleString('en-US')}`;
  * @param {(T: object, state: object|null) => void} [o.onChange]  pushes the billing state to the open Studio
  * @param {(status, code, message, extra?) => never} o.fail
  */
-export function createBilling({ env = {}, log = () => {}, now = () => Date.now(), prices, loadTrial, saveTrial, launch, botName = () => 'Your bot', onChange = () => {}, fail } = {}) {
+export function createBilling({ env = {}, log = () => {}, now = () => Date.now(), prices, loadTrial, saveTrial, launch, botName = () => 'Your bot', onChange = () => {}, fail, canLaunch = () => true } = {}) {
   const stripe = createStripe(env);
   const mode = () => checkoutModeOf(env);
   const graceMs = graceMsOf(env);
@@ -99,7 +107,8 @@ export function createBilling({ env = {}, log = () => {}, now = () => Date.now()
   const pub = (T) => {
     const p = billingPublic(T?.flags?.billing, now());
     const b = T?.flags?.billing;
-    if (p && !T.converted && !ENDED.has(b.status)) { p.awaitingLaunch = true; p.launchError = b.launchError || null; }
+    // (billed through Shopify: only once it can launch, i.e. its KnowDrive step is done; before that it is simply paid)
+    if (p && !T.converted && !ENDED.has(b.status) && (b.via !== 'shopify' || canLaunch(T))) { p.awaitingLaunch = true; p.launchError = b.launchError || null; }
     return p;
   };
   const paused = (flags) => billingPaused(flags?.billing, now());
@@ -156,6 +165,7 @@ export function createBilling({ env = {}, log = () => {}, now = () => Date.now()
   async function startCheckout(T, { interval = 'month', email = '', kdAccount = null, successUrl, cancelUrl } = {}) {
     if (mode() !== 'hosted') fail(503, 'checkout_unavailable', "Checkout isn't available yet. Your bot is saved; please try again soon.");
     const b = T.flags.billing;
+    if (b?.via === 'shopify' && b.status && !ENDED.has(b.status)) fail(409, 'billed_by_shopify', 'This bot is billed through your Shopify plan. Open Manage billing to change it.');
     if (b?.subscriptionId && b.status && !ENDED.has(b.status)) fail(409, 'already_subscribed', 'This bot already has a subscription. Open Manage billing to change it.');
     const name = botName(T);
     const firstTime = !b?.trialUsed;
@@ -333,6 +343,7 @@ export function createBilling({ env = {}, log = () => {}, now = () => Date.now()
    * webhook), then re-reads the subscription (a return from Manage billing). → { converted, billing, paid }
    */
   async function confirm(T, sessionId = null) {
+    if (T.flags.billing?.via === 'shopify') return confirmShopify(T);
     if (mode() !== 'hosted') return { converted: !!T.converted, billing: pub(T), paid: false };
     const b = T.flags.billing || {};
     const ids = [...new Set([...(sessionId && SESSION_RE.test(String(sessionId)) ? [String(sessionId)] : []), ...(b.pending || []).map((x) => x.id).reverse()])];
@@ -373,8 +384,57 @@ export function createBilling({ env = {}, log = () => {}, now = () => Date.now()
       return pub(T);
     });
   }
+  // ---------------------------------------------------------------- billed through Shopify
+  /**
+   * The Shopify plan of the shop this bot is linked to (server/shopify.mjs planStateOf) onto the bot's billing record.
+   * An active plan makes the bot paid (status trialing | active); a plan that ended starts the usual grace period. A bot
+   * already paying through our own checkout keeps that subscription (never billed twice). → true when it changed.
+   */
+  function applyShopify(T, plan, { shop = null, planUrl = null } = {}) {
+    const cur = T.flags.billing || null;
+    if (cur && cur.via !== 'shopify' && cur.status && !ENDED.has(cur.status)) { log(`[billing] ${T.id}: has its own subscription; the Shopify plan is not applied`); return false; }
+    const before = JSON.stringify(cur);
+    const t = now();
+    const at = (v) => { const x = Date.parse(v); return Number.isFinite(x) ? x : null; };
+    if (plan?.active) {
+      const periodEnd = at(plan.periodEnd);
+      T.flags.billing = { via: 'shopify', shop: shop || cur?.shop || null, planUrl: planUrl || cur?.planUrl || null, planName: plan.name || null, status: plan.status === 'trialing' ? 'trialing' : 'active',
+        interval: plan.interval || null, trialEnd: at(plan.trialEndsAt), periodEnd, cancelAt: plan.cancelAtEnd ? periodEnd : null, endedAt: null, graceUntil: null, pastDueSince: null,
+        since: cur?.via === 'shopify' && cur.since ? cur.since : new Date(t).toISOString(), trialUsed: true, updatedAt: new Date(t).toISOString() };
+    } else if (cur?.via === 'shopify' && !ENDED.has(cur.status)) {
+      Object.assign(cur, { status: 'canceled', endedAt: t, graceUntil: t + graceMs, cancelAt: null, updatedAt: new Date(t).toISOString() });
+    } else return false;
+    const did = before !== JSON.stringify(T.flags.billing);
+    if (did) { log(`[billing] ${T.id}: Shopify plan ${T.flags.billing.status}${T.flags.billing.graceUntil ? ` (answers until ${iso(T.flags.billing.graceUntil)})` : ''}`); changed(T); }
+    return did;
+  }
+  /** The Shopify app was uninstalled: the plan ended with it, and the bot stops answering now (no grace). */
+  function endShopify(T) {
+    const b = T.flags.billing;
+    if (b?.via !== 'shopify') return false;
+    const t = now();
+    Object.assign(b, { status: 'canceled', endedAt: b.endedAt || t, graceUntil: Math.min(Number(b.graceUntil) || t, t), cancelAt: null, updatedAt: new Date(t).toISOString() });
+    changed(T);
+    return true;
+  }
+  /** A Shopify-billed bot that is paid for launches as soon as it can (its KnowDrive step done). */
+  async function confirmShopify(T) {
+    const b = T.flags.billing;
+    if (!T.converted && b?.status && !ENDED.has(b.status) && canLaunch(T)) {
+      await withLock(T.id, async () => {
+        if (T.converted) return;
+        try { await launch(T, { customerId: null }); delete b.launchError; }
+        catch (e) { b.launchError = String(e.code || e.message || e).slice(0, 80); log(`[billing] ${T.id}: Shopify plan active but the launch did not finish: ${e.message}`); }
+        await saveTrial(T);
+        changed(T);
+      });
+    }
+    return { converted: !!T.converted, billing: pub(T), paid: !!(b?.status && !ENDED.has(b.status)) };
+  }
+
   /** "Manage billing": the customer portal for this bot's customer (cancel, update the card, invoices). → { url } */
   async function portal(T, returnUrl) {
+    if (T.flags.billing?.via === 'shopify') { if (!T.flags.billing.planUrl) fail(409, 'no_billing', 'This bot has no subscription yet.'); return { url: T.flags.billing.planUrl }; }
     if (mode() !== 'hosted') fail(503, 'checkout_unavailable', "Billing isn't available yet.");
     const customer = T.flags.billing?.customerId;
     if (!customer) fail(409, 'no_billing', 'This bot has no subscription yet.');
@@ -385,5 +445,5 @@ export function createBilling({ env = {}, log = () => {}, now = () => Date.now()
     return { url: s.url };
   }
 
-  return { mode, available: () => mode() === 'hosted', startCheckout, applySession, applySubscription, webhook, confirm, confirmSoon, refresh, portal, pub, paused, priceFor };
+  return { mode, available: () => mode() === 'hosted', applyShopify, endShopify, confirmShopify, startCheckout, applySession, applySubscription, webhook, confirm, confirmSoon, refresh, portal, pub, paused, priceFor };
 }

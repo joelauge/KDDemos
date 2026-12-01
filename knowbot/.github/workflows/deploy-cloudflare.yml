@@ -7,6 +7,10 @@
 # STRIPE_SECRET_KEY) turns it on; KNOWBOT_BILLING_WEBHOOK_SECRET is the signing secret of the webhook endpoint
 # https://agent.knowbot.app/api/studio/billing/webhook. Without a payments key the Launch sheet says checkout isn't
 # available yet.
+# Optional (the KnowBot Shopify app, server/shopify.mjs; integrations/shopify-app/SETUP.md): KNOWBOT_SHOPIFY_CLIENT_ID and
+# KNOWBOT_SHOPIFY_CLIENT_SECRET (the app's client credentials) turn the app's API on; KNOWBOT_SHOPIFY_PARTNER_ORG_ID and
+# KNOWBOT_SHOPIFY_PARTNER_TOKEN (a Partner API client with "Manage apps") read merchants' plans. Without them the
+# Shopify features stay off (the Studio's Shopify card still works by hand).
 # Optional (evidence selector): GITLAB_TOKEN (read_api + read_repository on the engine project), used only to fetch the
 # engine source at build time; turn the selector on with the plain var KNOWBOT_EVIDENCE=attend (wrangler.jsonc vars).
 name: Deploy KnowBot API to Cloudflare
@@ -66,6 +70,10 @@ jobs:
           KNOWBOT_MAILCHIMP_CLIENT_SECRET: ${{ secrets.KNOWBOT_MAILCHIMP_CLIENT_SECRET }}
           KNOWBOT_CONSTANTCONTACT_CLIENT_ID: ${{ secrets.KNOWBOT_CONSTANTCONTACT_CLIENT_ID }}
           KNOWBOT_CONSTANTCONTACT_CLIENT_SECRET: ${{ secrets.KNOWBOT_CONSTANTCONTACT_CLIENT_SECRET }}
+          KNOWBOT_SHOPIFY_CLIENT_ID: ${{ secrets.KNOWBOT_SHOPIFY_CLIENT_ID }}
+          KNOWBOT_SHOPIFY_CLIENT_SECRET: ${{ secrets.KNOWBOT_SHOPIFY_CLIENT_SECRET }}
+          KNOWBOT_SHOPIFY_PARTNER_ORG_ID: ${{ secrets.KNOWBOT_SHOPIFY_PARTNER_ORG_ID }}
+          KNOWBOT_SHOPIFY_PARTNER_TOKEN: ${{ secrets.KNOWBOT_SHOPIFY_PARTNER_TOKEN }}
         run: |
           if [ -n "$KNOWDRIVE_API_KEY" ]; then printf '%s' "$KNOWDRIVE_API_KEY" | npx wrangler secret put KNOWDRIVE_API_KEY; else echo "::warning::KNOWDRIVE_API_KEY not set; the container will answer from the bundled corpus"; fi
           if [ -n "$ANTHROPIC_API_KEY" ]; then printf '%s' "$ANTHROPIC_API_KEY" | npx wrangler secret put ANTHROPIC_API_KEY; else echo "::notice::ANTHROPIC_API_KEY not set; the Studio Builder uses its scripted engine"; fi
@@ -78,6 +86,15 @@ jobs:
           for n in KNOWBOT_HUBSPOT_CLIENT_ID KNOWBOT_HUBSPOT_CLIENT_SECRET KNOWBOT_SALESFORCE_CLIENT_ID KNOWBOT_SALESFORCE_CLIENT_SECRET KNOWBOT_PIPEDRIVE_CLIENT_ID KNOWBOT_PIPEDRIVE_CLIENT_SECRET KNOWBOT_ZOHO_CLIENT_ID KNOWBOT_ZOHO_CLIENT_SECRET KNOWBOT_MAILCHIMP_CLIENT_ID KNOWBOT_MAILCHIMP_CLIENT_SECRET KNOWBOT_CONSTANTCONTACT_CLIENT_ID KNOWBOT_CONSTANTCONTACT_CLIENT_SECRET; do
             v="${!n}"; if [ -n "$v" ]; then printf '%s' "$v" | npx wrangler secret put "$n"; fi
           done
+          # The KnowBot Shopify app (optional): on only when the client id and secret are both set
+          if [ -n "$KNOWBOT_SHOPIFY_CLIENT_ID" ] && [ -n "$KNOWBOT_SHOPIFY_CLIENT_SECRET" ]; then
+            printf '%s' "$KNOWBOT_SHOPIFY_CLIENT_ID" | npx wrangler secret put KNOWBOT_SHOPIFY_CLIENT_ID
+            printf '%s' "$KNOWBOT_SHOPIFY_CLIENT_SECRET" | npx wrangler secret put KNOWBOT_SHOPIFY_CLIENT_SECRET
+            if [ -n "$KNOWBOT_SHOPIFY_PARTNER_ORG_ID" ] && [ -n "$KNOWBOT_SHOPIFY_PARTNER_TOKEN" ]; then
+              printf '%s' "$KNOWBOT_SHOPIFY_PARTNER_ORG_ID" | npx wrangler secret put KNOWBOT_SHOPIFY_PARTNER_ORG_ID
+              printf '%s' "$KNOWBOT_SHOPIFY_PARTNER_TOKEN" | npx wrangler secret put KNOWBOT_SHOPIFY_PARTNER_TOKEN
+            else echo "::notice::KNOWBOT_SHOPIFY_PARTNER_ORG_ID / KNOWBOT_SHOPIFY_PARTNER_TOKEN not set; merchants' Shopify plans are read from the Admin API (development fallback)"; fi
+          else echo "::notice::KNOWBOT_SHOPIFY_CLIENT_ID / KNOWBOT_SHOPIFY_CLIENT_SECRET not set; the Shopify app stays off"; fi
           # The KnowBot plan's checkout (optional): its webhook's signing secret
           if [ -n "$KNOWBOT_BILLING_WEBHOOK_SECRET" ]; then printf '%s' "$KNOWBOT_BILLING_WEBHOOK_SECRET" | npx wrangler secret put KNOWBOT_BILLING_WEBHOOK_SECRET; else echo "::notice::KNOWBOT_BILLING_WEBHOOK_SECRET not set; a paid checkout is only confirmed when the customer returns to the Studio, and cancellations or failed payments are not seen"; fi
           if [ -n "$KNOWBOT_ADMIN_TOKEN" ]; then printf '%s' "$KNOWBOT_ADMIN_TOKEN" | npx wrangler secret put KNOWBOT_ADMIN_TOKEN; else echo "::warning::KNOWBOT_ADMIN_TOKEN not set; chat instances can't be created or edited from the dashboard"; fi

@@ -1,0 +1,50 @@
+# KnowBot for Shopify: what the owner does, in order
+
+The app's server is the KnowBot API (`server/shopify.mjs`, routes under `https://agent.knowbot.app/api/shopify/`).
+This folder holds what Shopify needs on its side: the app config (`shopify.app.toml`), the theme app embed
+(`extensions/knowbot-theme`) and the web pixel (`extensions/knowbot-pixel`). Nothing here holds a real id or secret.
+
+1. **Partner account.** Sign up at partners.shopify.com (free). Turn on passkeys or 2FA for everyone who can change the
+   app. Add an emergency developer contact (App Store requirement 4.5.6).
+2. **Create the app** in the Dev Dashboard (Apps > Create app > "Start from Dev Dashboard"), named **KnowBot**, public
+   distribution. Note its **client id** and **client secret**.
+3. **Set the secrets in GitHub** (the `github-pages` environment, like the other Worker secrets):
+   - `KNOWBOT_SHOPIFY_CLIENT_ID`, `KNOWBOT_SHOPIFY_CLIENT_SECRET`
+   - for plan checks: create a Partner API client (Partner Dashboard > Settings > Partner API clients) with the
+     **Manage apps** permission, then set `KNOWBOT_SHOPIFY_PARTNER_ORG_ID` (your Partner id, the number in the
+     Partner Dashboard URL) and `KNOWBOT_SHOPIFY_PARTNER_TOKEN`.
+   - plain vars in `cloudflare/wrangler.jsonc` `vars`: `KNOWBOT_SHOPIFY_APP_GID` (`gid://shopify/App/<app id>`),
+     and later `KNOWBOT_SHOPIFY_INSTALL_URL` (step 9), `KNOWBOT_SHOPIFY_SUPPORT_URL`, `KNOWBOT_SHOPIFY_PRIVACY_URL`.
+   Deploy (the "Deploy KnowBot API to Cloudflare" workflow). Without the two client values the Shopify features stay
+   off and the workflow prints a notice.
+4. **Restrict API access to the API's IP addresses** in the Dev Dashboard (Shopify requires this for public apps from
+   2026-11-20): list the egress addresses the Cloudflare container uses. Check with Cloudflare which addresses those
+   are; if they are not fixed, ask Shopify Partner support before submitting.
+5. **Deploy the config and extensions** with Shopify CLI, from this folder, on your own machine:
+   ```bash
+   npm i -g @shopify/cli@latest
+   cd knowbot/integrations/shopify-app
+   (cd extensions/knowbot-pixel && npm install)   # @shopify/web-pixels-extension
+   shopify app config link                        # pick the KnowBot app: writes the real client_id into shopify.app.toml
+   shopify app deploy                             # app config (scopes, URLs, webhooks) + the theme embed + the pixel
+   git checkout shopify.app.toml                  # keep the real client id out of git
+   ```
+   The embed's handle is `knowbot-embed` (its file name); if Shopify reports another, set `KNOWBOT_SHOPIFY_EMBED_HANDLE`.
+6. **Development store.** Dev Dashboard > Dev stores > Create. Install the app from the Dev Dashboard ("Test on dev
+   store"), open it in the store's admin, and check: the plan page opens, "Build your bot" makes the bot, the Studio
+   opens, the theme editor link switches the embed on, the chat shows on the storefront, a test order after a chat
+   click shows in Stats & Leads (sale tracking), and uninstalling pauses the bot.
+7. **Plans** (Shopify App Pricing): in the Partner Dashboard, Apps > KnowBot > Distribution > Manage listing >
+   Pricing, choose **Shopify App Pricing (managed pricing)** and add the plan(s). The price is higher than the Studio's
+   $549/month plan and is not decided yet: put the decided amount here only. Add the free trial days if any. Test with
+   the dev store (test charges are free).
+8. **Listing.** Fill the listing from `LISTING.md`: name, tagline, description, screenshots, demo video, privacy
+   policy, support and FAQ URLs, the review instructions and a test store login without 2FA.
+9. **Submit** for review. When the listing is live, set `KNOWBOT_SHOPIFY_INSTALL_URL` to its App Store URL
+   (`https://apps.shopify.com/knowbot` or what Shopify gives) and redeploy: the Studio's Shopify card then offers
+   "Install the KnowBot app".
+
+Docs: https://shopify.dev/docs/apps/build/cli-for-apps/app-configuration ·
+https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing ·
+https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing/redirect-plan-selection-page ·
+https://shopify.dev/docs/apps/build/security · https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements

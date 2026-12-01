@@ -1,0 +1,37 @@
+{%- comment -%}
+  KnowBot app embed. Loads KnowBot's one website line with the bot this store is linked to.
+  The bot id and API address come from the app's own app-data metafields (only the KnowBot app can write them:
+  server/shopify.mjs writeMetafields). Every value printed here goes through `escape`.
+  Docs: https://shopify.dev/docs/apps/build/online-store/theme-app-extensions/configuration
+        https://shopify.dev/docs/apps/build/metafields (app-data metafields, the `app` Liquid object)
+{%- endcomment -%}
+{%- liquid
+  assign kb_bot = app.metafields.knowbot.bot_id.value
+  assign kb_api = app.metafields.knowbot.api_base.value | default: 'https://agent.knowbot.app'
+  assign kb_chat = 'off'
+  assign kb_voice = 'off'
+  assign kb_home = 'off'
+  if block.settings.chat
+    assign kb_chat = 'on'
+  endif
+  if block.settings.voice
+    assign kb_voice = 'on'
+  endif
+  if block.settings.homepage
+    assign kb_home = 'on'
+  endif
+-%}
+{%- if kb_bot != blank -%}
+<script type="module" src="https://knowbot.knowdrive.ai/lib/embed.js" data-bot="{{ kb_bot | escape }}" data-api="{{ kb_api | escape }}" data-chat="{{ kb_chat | escape }}" data-voice="{{ kb_voice | escape }}" data-homepage="{{ kb_home | escape }}" data-via="shopify-app"></script>
+{%- endif -%}
+{% schema %}
+{
+  "name": "Chat and search",
+  "target": "body",
+  "settings": [
+    { "type": "checkbox", "id": "chat", "label": "Chat bubble", "default": true },
+    { "type": "checkbox", "id": "voice", "label": "Voice", "info": "Visitors can talk to your bot.", "default": false },
+    { "type": "checkbox", "id": "homepage", "label": "Homepage search", "info": "Answers questions in a search box over your homepage.", "default": false }
+  ]
+}
+{% endschema %}

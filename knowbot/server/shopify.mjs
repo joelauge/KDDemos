@@ -1,0 +1,527 @@
+// The KnowBot Shopify app (integrations/shopify-app/): the embedded app home, its API, the webhooks, and the plan.
+//
+// Shopify docs relied on (read 2026-12):
+//   https://shopify.dev/docs/apps/build/authentication-authorization/id-tokens                    ID (session) token claims
+//   https://shopify.dev/docs/apps/build/authentication-authorization/access-tokens                token exchange, lifetimes
+//   https://shopify.dev/docs/apps/build/authentication-authorization/implement-token-exchange?lang=node   exchange + refresh
+//   https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing                               plans, no billing webhooks
+//   https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing/redirect-plan-selection-page  plan page URL, Partner API
+//   https://shopify.dev/docs/api/partner/2026-10/objects/ActiveSubscription                        activeSubscription fields
+//   https://shopify.dev/docs/apps/build/metafields                                                 app-data metafields
+//   https://shopify.dev/docs/api/admin-graphql/2026-10/mutations/webPixelCreate                    pixel activation, scopes
+//   https://shopify.dev/docs/apps/build/online-store/theme-app-extensions/configuration            app embed deep link
+//   https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance                          compliance webhooks, 401
+//   https://shopify.dev/docs/apps/build/security/app-server/set-up-iframe-protection               frame-ancestors
+//   https://shopify.dev/docs/api/app-home/v1.1/app-bridge-web-components                           App Bridge script + meta
+//
+// How it fits together
+//   App home   GET /api/shopify/app (the app's application_url). A small page with App Bridge; it asks App Bridge for an
+//              ID token and calls the routes below with `Authorization: Bearer <ID token>`. Every HTML response carries
+//              `Content-Security-Policy: frame-ancestors https://<shop> https://admin.shopify.com`.
+//   Session    POST /api/shopify/session: the ID token is verified (HS256 with the client secret; aud = client id; exp,
+//              nbf; iss and dest on the same shop), then exchanged once for an EXPIRING offline token (expiring=1; App
+//              Store requirement 3.1.2), refreshed before it lapses. Tokens are sealed (AES-256-GCM, providers.mjs
+//              sealKey) in the shop's record and never logged or sent to the browser.
+//   Plan       Shopify App Pricing (managed pricing): plans live in the listing, Shopify hosts the plan page
+//              (https://admin.shopify.com/store/<store>/charges/<app handle>/pricing_plans). There are no billing
+//              webhooks: the active plan is read from the Partner API's activeSubscription(appId, shopId) on every app
+//              open and on the hourly sweep. Without Partner API credentials the Admin API's
+//              currentAppInstallation.activeSubscriptions is read instead (a development fallback). A failed read never
+//              changes what is on record (a paying merchant is never paused by an outage).
+//   Build      POST /api/shopify/build: with an active plan, a KnowBot bot is made from the store (the same website
+//              import as the Studio, on the shop's storefront domain), linked to the shop, its id written into the app's
+//              app-data metafields (knowbot.bot_id, knowbot.api_base) for the theme app embed, and the web pixel
+//              connected (webPixelCreate with {botId, apiBase}). The answer carries a signed Studio link.
+//   Webhooks   POST /api/shopify/webhooks (X-Shopify-Hmac-Sha256 over the raw body with the client secret; 401 when it
+//              does not verify): app/uninstalled, customers/data_request, customers/redact, shop/redact.
+//
+// State: one record per shop in KnowBot's knowDrive store (`state` adapter, server/trials.mjs), never searchable:
+//   { v, shop, shopId, name, storefront, botId, lastBotId, token (sealed), scope, installedAt, uninstalledAt, plan,
+//     planCheckedAt, pixelId, metafieldAt, linkedAt, dataRequests: [{id, at, count}] }
+// The bot side (the Studio's T.flags.shopify and T.flags.billing {via:'shopify'}) is written through the `bots` hooks.
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { promises as fsp } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sealKey, openKey } from './providers.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const WEB_DIR = path.resolve(__dirname, '..', 'integrations', 'shopify-app', 'web');
+export const API_VERSION = '2026-10';
+export const PARTNER_API_VERSION = '2026-10';
+export const METAFIELD_NS = 'knowbot';
+export const SHOP_RE = /^[a-z0-9][a-z0-9-]{0,60}\.myshopify\.com$/;
+const DOMAIN_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
+const DAY = 86400000;
+
+export class ShopifyError extends Error {
+  constructor(status, code, message, extra = {}, headers = {}) { super(message); this.status = status; this.code = code; this.extra = extra; this.headers = headers; }
+}
+const fail = (status, code, message, extra, headers) => { throw new ShopifyError(status, code, message, extra, headers); };
+
+/** What this server is configured for (environment). `on` = the app's client id and secret are both set. */
+export function shopifyConfigOf(env = {}) {
+  const clientId = String(env.KNOWBOT_SHOPIFY_CLIENT_ID || '').trim();
+  const clientSecret = String(env.KNOWBOT_SHOPIFY_CLIENT_SECRET || '').trim();
+  const installUrl = String(env.KNOWBOT_SHOPIFY_INSTALL_URL || '').trim();
+  return {
+    on: !!(clientId && clientSecret), clientId, clientSecret,
+    appHandle: String(env.KNOWBOT_SHOPIFY_APP_HANDLE || 'knowbot').trim(),
+    embedHandle: String(env.KNOWBOT_SHOPIFY_EMBED_HANDLE || 'knowbot-embed').trim(),
+    installUrl: /^https:\/\/[^\s"'<>]+$/.test(installUrl) ? installUrl : '',
+    supportUrl: /^https:\/\/[^\s"'<>]+$/.test(String(env.KNOWBOT_SHOPIFY_SUPPORT_URL || '')) ? String(env.KNOWBOT_SHOPIFY_SUPPORT_URL) : '',
+    privacyUrl: /^https:\/\/[^\s"'<>]+$/.test(String(env.KNOWBOT_SHOPIFY_PRIVACY_URL || '')) ? String(env.KNOWBOT_SHOPIFY_PRIVACY_URL) : '',
+    apiVersion: String(env.KNOWBOT_SHOPIFY_API_VERSION || API_VERSION),
+    apiBase: String(env.KNOWBOT_PUBLIC_URL || 'https://agent.knowbot.app').replace(/\/+$/, ''),
+    partner: { orgId: String(env.KNOWBOT_SHOPIFY_PARTNER_ORG_ID || '').trim(), token: String(env.KNOWBOT_SHOPIFY_PARTNER_TOKEN || '').trim(), appGid: String(env.KNOWBOT_SHOPIFY_APP_GID || '').trim(),
+      base: String(env.KNOWBOT_SHOPIFY_PARTNER_BASE || 'https://partners.shopify.com').replace(/\/+$/, '') },
+    // tests point the admin and token endpoints at a fake (never set in production)
+    adminBase: env.KNOWBOT_SHOPIFY_ADMIN_BASE ? String(env.KNOWBOT_SHOPIFY_ADMIN_BASE).replace(/\/+$/, '') : null,
+    graceMs: (Number.isFinite(Number(env.KNOWBOT_BILLING_GRACE_DAYS)) && Number(env.KNOWBOT_BILLING_GRACE_DAYS) >= 0 ? Number(env.KNOWBOT_BILLING_GRACE_DAYS) : 3) * DAY,
+  };
+}
+
+/** "Example.myshopify.com", "https://example.myshopify.com/admin" → "example.myshopify.com"; anything else → null. */
+export function normalizeShop(raw) {
+  let s = String(raw ?? '').trim().toLowerCase();
+  if (!s) return null;
+  s = s.replace(/^https?:\/\//, '').split(/[/?#]/)[0].replace(/\.$/, '');
+  return SHOP_RE.test(s) ? s : null;
+}
+/** A store's own domain (a custom domain or the myshopify one) for links the owner follows: host only, or null. */
+export function normalizeDomain(raw) {
+  let s = String(raw ?? '').trim().toLowerCase();
+  if (!s) return null;
+  s = s.replace(/^https?:\/\//, '').split(/[/?#:]/)[0].replace(/\.$/, '');
+  return s.length <= 253 && DOMAIN_RE.test(s) && !/^\d+(?:\.\d+){3}$/.test(s) ? s : null;
+}
+export const storeHandleOf = (shop) => String(shop).replace(/\.myshopify\.com$/, '');
+/** Shopify's hosted plan page for this app (Shopify App Pricing): choose, change or cancel a plan. */
+export const planPageUrl = (shop, appHandle) => `https://admin.shopify.com/store/${encodeURIComponent(storeHandleOf(shop))}/charges/${encodeURIComponent(appHandle)}/pricing_plans`;
+/** The theme editor's App embeds panel, with the KnowBot embed switched on for preview when the app's id is known. */
+export function themeEditorUrl(domain, { clientId = '', embedHandle = 'knowbot-embed' } = {}) {
+  const d = normalizeDomain(domain);
+  if (!d) return null;
+  const u = `https://${d}/admin/themes/current/editor?context=apps`;
+  return clientId ? `${u}&template=index&activateAppId=${encodeURIComponent(clientId)}/${encodeURIComponent(embedHandle)}` : u;
+}
+
+// ---------------------------------------------------------------- ID (session) tokens
+const b64json = (s) => { try { return JSON.parse(Buffer.from(String(s), 'base64url').toString('utf8')); } catch { return null; } };
+/**
+ * Verifies an App Bridge ID token (a JWT, HS256 with the app's client secret). → { shop, sub, sid, dest }.
+ * Throws ShopifyError 401 (invalid_session) for a bad signature, wrong audience, expiry, not-yet-valid, or a shop mismatch.
+ */
+export function verifySessionToken(token, { clientId, clientSecret, nowMs = Date.now(), leewaySec = 10 } = {}) {
+  const bad = (why) => fail(401, 'invalid_session', `Session token rejected: ${why}.`, {}, { 'x-shopify-retry-invalid-session-request': '1' });
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3 || !parts.every((p) => /^[A-Za-z0-9_-]+$/.test(p))) bad('malformed');
+  const head = b64json(parts[0]);
+  if (!head || head.alg !== 'HS256') bad('unexpected algorithm');
+  const want = createHmac('sha256', String(clientSecret)).update(`${parts[0]}.${parts[1]}`).digest();
+  const got = Buffer.from(parts[2], 'base64url');
+  if (!clientSecret || got.length !== want.length || !timingSafeEqual(got, want)) bad('bad signature');
+  const c = b64json(parts[1]);
+  if (!c || typeof c !== 'object') bad('malformed');
+  const t = Math.floor(nowMs / 1000);
+  if (!(Number(c.exp) > t - leewaySec)) bad('expired');
+  if (Number(c.nbf) > t + leewaySec) bad('not yet valid');
+  const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
+  if (!clientId || !aud.includes(clientId)) bad('wrong audience');
+  let destHost = '', issHost = '';
+  try { destHost = new URL(String(c.dest)).hostname.toLowerCase(); issHost = new URL(String(c.iss)).hostname.toLowerCase(); } catch { bad('malformed issuer'); }
+  const shop = normalizeShop(destHost);
+  if (!shop || issHost !== destHost) bad('issuer and destination differ');
+  return { shop, sub: c.sub == null ? null : String(c.sub), sid: c.sid == null ? null : String(c.sid), dest: destHost };
+}
+
+// ---------------------------------------------------------------- webhooks
+/** X-Shopify-Hmac-Sha256: base64 HMAC-SHA256 of the raw body with the client secret (constant-time compare). */
+export function webhookHmacValid(raw, header, secret) {
+  if (!secret || !header) return false;
+  const want = createHmac('sha256', String(secret)).update(Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw ?? ''))).digest();
+  let got;
+  try { got = Buffer.from(String(header), 'base64'); } catch { return false; }
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
+// ---------------------------------------------------------------- the plan
+/**
+ * A subscription as read (Partner API ActiveSubscription, or an Admin API AppSubscription) → the plan on record:
+ * { active, status: 'trialing'|'active'|'none', name, interval, trialEndsAt, periodEnd, cancelAtEnd, source }.
+ */
+export function planStateOf(sub, { nowMs = Date.now(), source = 'partner' } = {}) {
+  if (!sub) return { active: false, status: 'none', name: null, interval: null, trialEndsAt: null, periodEnd: null, cancelAtEnd: false, source };
+  const iso = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
+  if (source === 'admin') {
+    const ok = String(sub.status || '').toUpperCase() === 'ACTIVE';
+    const created = Date.parse(sub.createdAt) || 0, trialEnd = sub.trialDays ? created + Number(sub.trialDays) * DAY : 0;
+    return { active: ok, status: !ok ? 'none' : trialEnd > nowMs ? 'trialing' : 'active', name: sub.name ? String(sub.name).slice(0, 80) : null, interval: null,
+      trialEndsAt: trialEnd ? new Date(trialEnd).toISOString() : null, periodEnd: iso(sub.currentPeriodEnd), cancelAtEnd: false, source };
+  }
+  const trialEndsAt = iso(sub.trialEndsAt);
+  const item = Array.isArray(sub.items) ? sub.items[0] : null;
+  const period = String(sub.billingPeriod || '').toUpperCase();
+  return { active: true, status: trialEndsAt && Date.parse(trialEndsAt) > nowMs ? 'trialing' : 'active',
+    name: (item?.description || item?.handle) ? String(item.description || item.handle).slice(0, 80) : null,
+    interval: period === 'ANNUAL' || period === 'EVERY_365_DAYS' || period === 'YEARLY' ? 'year' : period ? 'month' : null,
+    trialEndsAt, periodEnd: iso(sub.currentBillingCycle?.endTime), cancelAtEnd: sub.cancelAtEndOfCycle === true, source };
+}
+
+// ---------------------------------------------------------------- the app
+/**
+ * @param {object} o
+ * @param {object} o.env
+ * @param {string} o.secret                  seals the shop's tokens (the server secret)
+ * @param {object} o.state                   { get(shop), put(rec), del(shop), list() }: durable shop records
+ * @param {object} o.bots                    the Studio's side (server/trials.mjs shopifyBots)
+ * @param {Function} [o.fetch]               fetch (tests: a fake Shopify)
+ */
+export function createShopify({ env = {}, log = () => {}, now = () => Date.now(), secret = 'knowbot-local-dev', state, bots, fetch: fetchImpl = globalThis.fetch,
+  storefrontUrl = (host) => `https://${host}` } = {}) {
+  const cfg = shopifyConfigOf(env);
+  const adminUrl = (shop, p) => `${cfg.adminBase ? `${cfg.adminBase}/${shop}` : `https://${shop}`}${p}`;
+
+  // ---- per-shop lock (a refresh and an app open never race)
+  const locks = new Map();
+  function withLock(key, fn) {
+    const prev = locks.get(key) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    const settled = next.catch(() => {});
+    locks.set(key, settled);
+    settled.finally(() => { if (locks.get(key) === settled) locks.delete(key); });
+    return next;
+  }
+
+  // ---- tokens (sealed; never logged)
+  const tokensOf = (rec) => { if (!rec?.token) return null; try { return JSON.parse(openKey(rec.token, secret)); } catch { return null; } };
+  const sealTokens = (rec, j) => {
+    const t = now();
+    const tok = { a: String(j.access_token || ''), r: j.refresh_token ? String(j.refresh_token) : null,
+      e: Number(j.expires_in) > 0 ? t + Number(j.expires_in) * 1000 : null, re: Number(j.refresh_token_expires_in) > 0 ? t + Number(j.refresh_token_expires_in) * 1000 : null };
+    rec.token = sealKey(JSON.stringify(tok), secret);
+    if (j.scope != null) rec.scope = String(j.scope).slice(0, 300);
+    return tok;
+  };
+  async function tokenCall(shop, params) {
+    let res;
+    try {
+      res = await fetchImpl(adminUrl(shop, '/admin/oauth/access_token'), { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+        body: new URLSearchParams({ client_id: cfg.clientId, client_secret: cfg.clientSecret, ...params }).toString(), signal: AbortSignal.timeout(15000) });
+    } catch (e) { fail(502, 'upstream', `Shopify did not answer the token request (${e.name === 'TimeoutError' ? 'timed out' : 'network'}).`); }
+    const text = await res.text();
+    let j = null; try { j = JSON.parse(text); } catch { /* not JSON */ }
+    return { status: res.status, ok: res.ok, j };
+  }
+  /** Token exchange: the ID token for an expiring offline token. */
+  async function exchange(rec, idToken) {
+    const r = await tokenCall(rec.shop, { grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange', subject_token: idToken,
+      subject_token_type: 'urn:ietf:params:oauth:token-type:id_token', requested_token_type: 'urn:shopify:params:oauth:token-type:offline-access-token', expiring: '1' });
+    if (r.status === 400) fail(401, 'invalid_session', 'Session token rejected by Shopify.', {}, { 'x-shopify-retry-invalid-session-request': '1' });
+    if (!r.ok || !r.j?.access_token) fail(502, 'upstream', `Token exchange failed (HTTP ${r.status}).`);
+    log(`[shopify] ${rec.shop}: offline token issued (expiring)`);
+    return sealTokens(rec, r.j);
+  }
+  async function refresh(rec, tok) {
+    const r = await tokenCall(rec.shop, { grant_type: 'refresh_token', refresh_token: tok.r });
+    if (!r.ok || !r.j?.access_token) { log(`[shopify] ${rec.shop}: token refresh failed (HTTP ${r.status})`); return null; }
+    log(`[shopify] ${rec.shop}: offline token refreshed`);
+    return sealTokens(rec, r.j);
+  }
+  const fresh = (tok) => !!tok?.a && (!tok.e || tok.e - 60000 > now());
+  /** A usable access token for this shop (refreshed when it is about to lapse), else null. Saves a refresh at once. */
+  async function accessToken(rec, idToken = null) {
+    let tok = tokensOf(rec);
+    if (fresh(tok)) return tok.a;
+    if (tok?.r && (!tok.re || tok.re > now())) {
+      const n = await refresh(rec, tok);
+      if (n) { await state.put(rec); return n.a; }
+    }
+    if (idToken) { tok = await exchange(rec, idToken); await state.put(rec); return tok.a; }
+    return null;
+  }
+
+  // ---- Admin GraphQL
+  async function admin(rec, query, variables = {}, idToken = null) {
+    const token = await accessToken(rec, idToken);
+    if (!token) fail(409, 'no_token', 'Open the KnowBot app in your Shopify admin again to reconnect it.');
+    let res;
+    try {
+      res = await fetchImpl(adminUrl(rec.shop, `/admin/api/${cfg.apiVersion}/graphql.json`), { method: 'POST', headers: { 'content-type': 'application/json', 'x-shopify-access-token': token },
+        body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(20000) });
+    } catch (e) { fail(502, 'upstream', `Shopify did not answer (${e.name === 'TimeoutError' ? 'timed out' : 'network'}).`); }
+    if (res.status === 401) { rec.token = null; await state.put(rec); fail(409, 'no_token', 'Open the KnowBot app in your Shopify admin again to reconnect it.'); }
+    const j = await res.json().catch(() => null);
+    if (!res.ok || !j || j.errors) fail(502, 'upstream', `Shopify Admin API error (HTTP ${res.status}).`);
+    return j.data;
+  }
+
+  // ---- the plan (Partner API activeSubscription; Admin API fallback)
+  const partnerOn = () => !!(cfg.partner.orgId && cfg.partner.token && cfg.partner.appGid);
+  async function readPlan(rec) {
+    if (partnerOn()) {
+      if (!rec.shopId) return null;
+      const q = 'query ($appId: ID!, $shopId: ID!) { activeSubscription(appId: $appId, shopId: $shopId) { billingPeriod cancelAtEndOfCycle trialEndsAt currentBillingCycle { startTime endTime } items { handle description } } }';
+      const res = await fetchImpl(`${cfg.partner.base}/${encodeURIComponent(cfg.partner.orgId)}/api/${PARTNER_API_VERSION}/graphql.json`, { method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-shopify-access-token': cfg.partner.token }, body: JSON.stringify({ query: q, variables: { appId: cfg.partner.appGid, shopId: rec.shopId } }),
+        signal: AbortSignal.timeout(15000) });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j || j.errors) throw new Error(`Partner API HTTP ${res.status}`);
+      return planStateOf(j.data?.activeSubscription || null, { nowMs: now(), source: 'partner' });
+    }
+    const d = await admin(rec, '{ currentAppInstallation { activeSubscriptions { id name status trialDays createdAt currentPeriodEnd test } } }');
+    const subs = d?.currentAppInstallation?.activeSubscriptions || [];
+    return planStateOf(subs.find((s) => String(s.status).toUpperCase() === 'ACTIVE') || null, { nowMs: now(), source: 'admin' });
+  }
+  /** Reads the plan and records it (on the shop and its bot). A failed read keeps the last known plan. */
+  async function checkPlan(rec) {
+    let plan;
+    try { plan = await readPlan(rec); } catch (e) { log(`[shopify] ${rec.shop}: plan check failed: ${e.message}`); return rec.plan || null; }
+    if (!plan) return rec.plan || null;
+    const was = rec.plan;
+    rec.plan = { ...plan, checkedAt: new Date(now()).toISOString(), ...(plan.active ? { lastActiveAt: new Date(now()).toISOString() } : { lastActiveAt: was?.lastActiveAt || null }) };
+    if (!was || was.status !== plan.status) log(`[shopify] ${rec.shop}: plan ${plan.status}${plan.name ? ` (${plan.name})` : ''}`);
+    if (rec.botId) await bots.applyPlan(rec.botId, rec.plan, { shop: rec.shop, planUrl: planPageUrl(rec.shop, cfg.appHandle) }).catch((e) => log(`[shopify] ${rec.shop}: plan not applied to its bot: ${e.message}`));
+    return rec.plan;
+  }
+
+  // ---- shop details, metafields, pixel
+  async function shopDetails(rec, idToken) {
+    const d = await admin(rec, '{ shop { id name myshopifyDomain primaryDomain { host } } }', {}, idToken);
+    const s = d?.shop || {};
+    rec.shopId = s.id || rec.shopId || null;
+    rec.name = s.name ? String(s.name).slice(0, 120) : rec.name || null;
+    rec.storefront = normalizeDomain(s.primaryDomain?.host) || rec.storefront || rec.shop;
+  }
+  /** The theme app embed reads these (Liquid: app.metafields.knowbot.bot_id / api_base). */
+  async function writeMetafields(rec) {
+    const d = await admin(rec, '{ currentAppInstallation { id } }');
+    const ownerId = d?.currentAppInstallation?.id;
+    if (!ownerId) fail(502, 'upstream', 'Shopify did not return the app installation.');
+    const m = await admin(rec, 'mutation ($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { metafields { key } userErrors { field message } } }', { m: [
+      { ownerId, namespace: METAFIELD_NS, key: 'bot_id', type: 'single_line_text_field', value: rec.botId },
+      { ownerId, namespace: METAFIELD_NS, key: 'api_base', type: 'single_line_text_field', value: cfg.apiBase },
+    ] });
+    const errs = m?.metafieldsSet?.userErrors || [];
+    if (errs.length) fail(502, 'upstream', `Shopify refused the app settings: ${String(errs[0].message).slice(0, 120)}`);
+    rec.metafieldAt = new Date(now()).toISOString();
+  }
+  /** The web pixel (sale tracking on Shopify's checkout): created once, updated when the bot changes. */
+  async function connectPixel(rec) {
+    const settings = JSON.stringify({ botId: rec.botId, apiBase: cfg.apiBase });
+    const c = await admin(rec, 'mutation ($s: JSON!) { webPixelCreate(webPixel: { settings: $s }) { webPixel { id } userErrors { code field message } } }', { s: settings });
+    let id = c?.webPixelCreate?.webPixel?.id || null;
+    const errs = c?.webPixelCreate?.userErrors || [];
+    if (!id && errs.some((e) => e.code === 'TAKEN')) {
+      const q = await admin(rec, '{ webPixel { id } }');
+      id = q?.webPixel?.id || null;
+      if (id) {
+        const u = await admin(rec, 'mutation ($id: ID!, $s: JSON!) { webPixelUpdate(id: $id, webPixel: { settings: $s }) { webPixel { id } userErrors { code message } } }', { id, s: settings });
+        if (u?.webPixelUpdate?.userErrors?.length) id = null;
+      }
+    }
+    if (!id) { log(`[shopify] ${rec.shop}: pixel not connected (${errs.map((e) => e.code || e.message).join(', ') || 'no id'})`); return false; }
+    rec.pixelId = id; rec.pixelBot = rec.botId;
+    return true;
+  }
+
+  // ---- the status the app home shows
+  async function statusOf(rec) {
+    const info = rec.botId ? await bots.info(rec.botId).catch(() => null) : null;
+    const hosts = [rec.storefront, rec.shop].filter(Boolean);
+    const seen = info?.seenHost && hosts.includes(String(info.seenHost).toLowerCase()) ? info.seenHost : null;
+    return {
+      shop: rec.shop, name: rec.name || null, storefront: rec.storefront || rec.shop,
+      plan: rec.plan ? { active: !!rec.plan.active, status: rec.plan.status, name: rec.plan.name, trialEndsAt: rec.plan.trialEndsAt, periodEnd: rec.plan.periodEnd, cancelAtEnd: !!rec.plan.cancelAtEnd } : { active: false, status: 'none' },
+      planUrl: planPageUrl(rec.shop, cfg.appHandle),
+      bot: info ? { id: rec.botId, name: info.name, launched: !!info.launched, products: info.products || 0, paused: !!info.paused } : null,
+      embed: { on: !!seen, seenOn: seen, editorUrl: themeEditorUrl(rec.shop, cfg) },
+      pixel: { connected: !!(rec.pixelId && rec.pixelBot === rec.botId) },
+    };
+  }
+
+  // ---- routes
+  const ID_RE = /^[\w.-]{20,4000}$/;
+  const bearer = (req) => { const a = String(req.headers.authorization || ''); return a.startsWith('Bearer ') ? a.slice(7).trim() : ''; };
+  function authed(req) {
+    if (!cfg.on) fail(503, 'shopify_off', 'The Shopify app is not configured on this server.');
+    const token = bearer(req);
+    if (!ID_RE.test(token)) fail(401, 'invalid_session', 'A Shopify session token is required.', {}, { 'x-shopify-retry-invalid-session-request': '1' });
+    return { ...verifySessionToken(token, { clientId: cfg.clientId, clientSecret: cfg.clientSecret, nowMs: now() }), token };
+  }
+  async function recordFor(shop) {
+    const rec = (await state.get(shop)) || { v: 1, shop, installedAt: new Date(now()).toISOString() };
+    if (rec.uninstalledAt) { // installed again: a fresh grant, the bot is linked again only through Build
+      rec.installedAt = new Date(now()).toISOString(); delete rec.uninstalledAt; rec.token = null; rec.pixelId = null; rec.metafieldAt = null; rec.plan = null;
+    }
+    return rec;
+  }
+  async function session(req) {
+    const a = authed(req);
+    return withLock(a.shop, async () => {
+      const rec = await recordFor(a.shop);
+      await accessToken(rec, a.token);
+      if (!rec.shopId || !rec.storefront) await shopDetails(rec, a.token);
+      await checkPlan(rec);
+      if (rec.botId && rec.plan?.active && !(rec.pixelId && rec.pixelBot === rec.botId)) { try { await connectPixel(rec); } catch (e) { log(`[shopify] ${rec.shop}: pixel: ${e.message}`); } }
+      await state.put(rec);
+      return statusOf(rec);
+    });
+  }
+  const buildHits = new Map();
+  async function build(req) {
+    const a = authed(req);
+    const hits = (buildHits.get(a.shop) || []).filter((t) => now() - t < 3600000);
+    if (hits.length >= 6) fail(429, 'rate_limited', 'Too many tries. Try again in an hour.');
+    buildHits.set(a.shop, [...hits, now()]);
+    return withLock(a.shop, async () => {
+      const rec = await recordFor(a.shop);
+      await accessToken(rec, a.token);
+      if (!rec.shopId || !rec.storefront) await shopDetails(rec, a.token);
+      await checkPlan(rec);
+      if (!rec.plan?.active) fail(402, 'plan_required', 'Choose a plan first.', { planUrl: planPageUrl(rec.shop, cfg.appHandle) });
+      let created = false;
+      if (!rec.botId || !(await bots.exists(rec.botId))) {
+        // a bot this shop had before (the app was reinstalled) is linked again, never duplicated
+        const again = rec.lastBotId && (await bots.exists(rec.lastBotId)) ? rec.lastBotId : null;
+        rec.botId = again || await bots.create({ shop: rec.shop, url: storefrontUrl(rec.storefront || rec.shop), name: rec.name || null });
+        created = !again;
+        rec.linkedAt = new Date(now()).toISOString();
+      }
+      rec.lastBotId = rec.botId;
+      await bots.link(rec.botId, { shop: rec.shop, storefront: rec.storefront || rec.shop, name: rec.name || null });
+      await bots.applyPlan(rec.botId, rec.plan, { shop: rec.shop, planUrl: planPageUrl(rec.shop, cfg.appHandle) });
+      await state.put(rec); // the link is on record before the slower Shopify writes
+      try { await writeMetafields(rec); } catch (e) { log(`[shopify] ${rec.shop}: metafields: ${e.message}`); }
+      try { if (await connectPixel(rec)) await bots.link(rec.botId, { pixel: true }); } catch (e) { log(`[shopify] ${rec.shop}: pixel: ${e.message}`); }
+      await state.put(rec);
+      log(`[shopify] ${rec.shop}: bot ${rec.botId} ${created ? 'built and linked' : 'linked'}`);
+      return { ...(await statusOf(rec)), created, studioUrl: await bots.studioLink(rec.botId) };
+    });
+  }
+  async function studio(req) {
+    const a = authed(req);
+    const rec = await state.get(a.shop);
+    if (!rec?.botId || rec.uninstalledAt || !(await bots.exists(rec.botId))) fail(404, 'no_bot', 'Build your bot first.');
+    return { studioUrl: await bots.studioLink(rec.botId) };
+  }
+
+  // ---- webhooks
+  const seenHooks = new Map();
+  /** Matching leads, deleted leads, the shop forgotten. Every compliance topic answers 200 once its HMAC verifies. */
+  async function webhook(raw, headers) {
+    if (!cfg.on) fail(503, 'shopify_off', 'The Shopify app is not configured on this server.');
+    if (!webhookHmacValid(raw, headers['x-shopify-hmac-sha256'], cfg.clientSecret)) fail(401, 'bad_hmac', 'HMAC did not verify.');
+    const topic = String(headers['x-shopify-topic'] || '').toLowerCase();
+    let body = {};
+    try { body = JSON.parse(Buffer.from(raw).toString('utf8') || '{}'); } catch { fail(400, 'bad_request', 'invalid JSON'); }
+    const shop = normalizeShop(headers['x-shopify-shop-domain'] || body.shop_domain || body.myshopify_domain || body.domain);
+    if (!shop) return { received: true, ignored: true };
+    const hookId = String(headers['x-shopify-webhook-id'] || headers['x-shopify-event-id'] || '');
+    if (hookId && seenHooks.has(hookId)) return { received: true, duplicate: true };
+    if (hookId) { seenHooks.set(hookId, now()); if (seenHooks.size > 2000) for (const k of [...seenHooks.keys()].slice(0, 500)) seenHooks.delete(k); }
+    return withLock(shop, async () => {
+      const rec = await state.get(shop);
+      const bot = rec?.botId || rec?.lastBotId || null;
+      const contact = { email: body.customer?.email || null, phone: body.customer?.phone || null };
+      if (topic === 'app/uninstalled') {
+        if (!rec) return { received: true };
+        rec.uninstalledAt = new Date(now()).toISOString();
+        rec.token = null; rec.pixelId = null; rec.metafieldAt = null; // Shopify revokes the token and removes app data
+        rec.plan = rec.plan ? { ...rec.plan, active: false, status: 'none', checkedAt: rec.uninstalledAt } : null;
+        if (rec.botId) await bots.unlink(rec.botId, { reason: 'uninstalled' }).catch((e) => log(`[shopify] ${shop}: unlink: ${e.message}`));
+        rec.botId = null;
+        await state.put(rec);
+        log(`[shopify] ${shop}: app uninstalled; bot ${bot || 'none'} unlinked and paused`);
+        return { received: true };
+      }
+      if (topic === 'customers/data_request') {
+        const records = bot ? await bots.findContact(bot, contact) : [];
+        if (rec) { rec.dataRequests = [...(rec.dataRequests || []), { id: String(body.data_request?.id ?? ''), at: new Date(now()).toISOString(), count: records.length }].slice(-50); await state.put(rec); }
+        log(`[shopify] ${shop}: customer data request ${body.data_request?.id ?? ''}: ${records.length} records`);
+        return { received: true, records };
+      }
+      if (topic === 'customers/redact') {
+        const n = bot ? await bots.redactContact(bot, contact) : 0;
+        log(`[shopify] ${shop}: customer redact: ${n} records deleted`);
+        return { received: true, deleted: n };
+      }
+      if (topic === 'shop/redact') {
+        let r = { deletedBot: false };
+        if (bot) r = await bots.forgetShop(bot, { shop });
+        await state.del(shop);
+        log(`[shopify] ${shop}: shop redact: shop record deleted${bot ? `, bot ${bot} ${r.deletedBot ? 'deleted' : 'kept in its owner\'s KnowDrive account, paused'}` : ''}`);
+        return { received: true, ...r };
+      }
+      return { received: true, ignored: true };
+    });
+  }
+
+  /** The hourly pass: every linked shop's plan is read again (cancellations and freezes have no webhook). */
+  async function sweep() {
+    if (!cfg.on || typeof state.list !== 'function') return { checked: 0 };
+    let n = 0;
+    for (const shop of await state.list().catch(() => [])) {
+      try {
+        await withLock(shop, async () => {
+          const rec = await state.get(shop);
+          if (!rec?.botId || rec.uninstalledAt) return;
+          await checkPlan(rec);
+          await state.put(rec);
+          n++;
+        });
+      } catch (e) { log(`[shopify] sweep ${shop}: ${e.message}`); }
+    }
+    return { checked: n };
+  }
+
+  // ---- the app home page
+  let webCache = null;
+  async function web(name) {
+    webCache ||= {};
+    if (!webCache[name]) webCache[name] = await fsp.readFile(path.join(WEB_DIR, name), 'utf8');
+    return webCache[name];
+  }
+  const escAttr = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  async function appPage(url) {
+    const shop = normalizeShop(url.searchParams.get('shop'));
+    const csp = `frame-ancestors ${shop ? `https://${shop} ` : ''}https://admin.shopify.com;`;
+    const html = (await web('app.html')).replace(/%CLIENT_ID%/g, escAttr(cfg.clientId)).replace(/%CONFIGURED%/g, cfg.on ? '1' : '0')
+      .replace(/%SUPPORT_URL%/g, escAttr(cfg.supportUrl || '#')).replace(/%PRIVACY_URL%/g, escAttr(cfg.privacyUrl || '#')).replace(/%FOOT_HIDDEN%/g, cfg.supportUrl && cfg.privacyUrl ? '' : 'hidden');
+    return { html, headers: { 'content-security-policy': csp } };
+  }
+
+  async function route(req, res, url, p, m, { readRaw }) {
+    const json = (status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers }); res.end(JSON.stringify(body)); };
+    try {
+      const sub = p.replace(/^\/api\/shopify\/?/, '');
+      if (sub === 'app' && m === 'GET') {
+        const { html, headers } = await appPage(url);
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...headers });
+        return res.end(html);
+      }
+      if ((sub === 'app.js' || sub === 'app.css') && m === 'GET') {
+        res.writeHead(200, { 'content-type': sub.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'cache-control': 'public, max-age=300' });
+        return res.end(await web(sub));
+      }
+      if (sub === 'webhooks' && m === 'POST') {
+        const raw = await readRaw(req, 512 * 1024);
+        return json(200, await webhook(raw, req.headers));
+      }
+      if (m === 'POST' && sub === 'session') return json(200, await session(req));
+      if (m === 'POST' && sub === 'build') return json(200, await build(req));
+      if (m === 'POST' && sub === 'studio') return json(200, await studio(req));
+      fail(404, 'not_found', `no such endpoint ${p}`);
+    } catch (e) {
+      if (res.headersSent) { try { res.end(); } catch { /* gone */ } return; }
+      if (e instanceof ShopifyError) return json(e.status, { error: { status: e.status, code: e.code, message: e.message, ...e.extra } }, e.headers);
+      const status = Number(e?.status) || 500;
+      if (status >= 500) log(`[shopify] error: ${e?.message || e}`);
+      return json(status, { error: { status, code: status === 413 ? 'too_large' : 'upstream', message: status === 500 ? 'internal error' : String(e?.message || 'error') } });
+    }
+  }
+
+  return { config: cfg, configured: () => cfg.on, route, webhook, session, build, sweep, checkPlan, statusOf, accessToken,
+    /** What the Studio's Set up card needs about the app (public values only). */
+    publicConfig: () => ({ app: cfg.on && !!cfg.installUrl, installUrl: cfg.on ? cfg.installUrl || null : null, clientId: cfg.on ? cfg.clientId : null, embedHandle: cfg.embedHandle, appHandle: cfg.appHandle }) };
+}

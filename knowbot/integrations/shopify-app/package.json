@@ -1,0 +1,10 @@
+{
+  "name": "knowbot-shopify-app",
+  "private": true,
+  "description": "KnowBot for Shopify: app config and extensions (theme app embed, web pixel). The app's server is the KnowBot API (server/shopify.mjs).",
+  "scripts": {
+    "deploy": "shopify app deploy",
+    "info": "shopify app info"
+  },
+  "workspaces": ["extensions/*"]
+}

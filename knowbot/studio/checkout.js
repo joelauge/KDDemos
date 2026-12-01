@@ -130,7 +130,8 @@ export function mount(ctx) {
   // The plan's billing (server/billing.mjs): {status: trialing | active | past_due | canceled, notice, canManage, …} once
   // the bot has a subscription. A launched bot with one that ended is reactivated through the same sheet (no free month).
   let billing = null;
-  const checkoutOff = () => cfg().checkout?.available === false;
+  // (a bot billed through Shopify launches without our checkout: never "off" for it)
+  const checkoutOff = () => cfg().checkout?.available === false && !(billing && billing.via === 'shopify' && ['trialing', 'active', 'past_due'].includes(billing.status));
   const reactivating = () => !!(billing && billing.status && getState().trial?.converted);
   const price = () => {
     const p = cfg().price || {};
@@ -143,11 +144,20 @@ export function mount(ctx) {
       long: `${fmt(amount)}/${plan.interval}`, p, plan, fmt };
   };
   /** Every price on screen carries data-co-price=<kind>; one repaint keeps them all in step with the plan. */
-  const PRICE_KINDS = {
+  // a bot linked to a Shopify store whose KnowBot app has a plan (server/billing.mjs via 'shopify'): billed through
+  // Shopify, so the sheet shows no price and its button launches (the plan is managed on Shopify's plan page)
+  const shopifyBilled = () => !!(billing && billing.via === 'shopify' && ['trialing', 'active', 'past_due'].includes(billing.status));
+  const SHOPIFY_KINDS = {
+    amt: () => 'Billed through Shopify', per: () => '', cta: () => ', billed through Shopify', submit: () => 'Launch · billed through Shopify',
+    today: () => `Billed through your Shopify plan${billing?.planName ? ` (${billing.planName})` : ''}. Nothing to pay here. `,
+    count: () => 'Your Shopify plan · all three tools',
+  };
+  const PRICE_KINDS_BASE = {
     amt: (pr) => pr.amt, per: (pr) => `/${pr.perLong}`, cta: (pr) => `, ${pr.text}`, submit: (pr) => `Continue to secure checkout · ${pr.text}`,
     today: (pr) => (reactivating() ? `Today: ${pr.long} · cancel anytime. ` : `Today: ${pr.today} · first 30 days free, then ${pr.long} · cancel anytime. `),
     count: (pr) => `One plan · all three tools · ${pr.perLong === 'year' ? 'billed yearly' : 'billed monthly'}`,
   };
+  const PRICE_KINDS = Object.fromEntries(Object.keys(PRICE_KINDS_BASE).map((k) => [k, (pr) => (shopifyBilled() ? SHOPIFY_KINDS[k]() : PRICE_KINDS_BASE[k](pr))]));
   const pspan = (kind, cls, tag = 'span') => h(tag, { class: cls, dataset: { coPrice: kind } }, PRICE_KINDS[kind](price()));
   const planBlocks = new Set();
   function repaintPrices() {
@@ -1219,7 +1229,7 @@ export function mount(ctx) {
       'aria-describedby': 'co-email-hint', placeholder: 'you@company.com' });
     emailIn.value = t.email || kdEmail || '';
     const emailErr = h('p', { class: 'form-error co-field-err', id: 'co-email-err', hidden: true });
-    const submit = h('button', { type: 'submit', class: 'co-cta co-cta-lg' }, h('span', { class: 'co-spin', 'aria-hidden': 'true' }), h('span', { class: 'co-cta-label', dataset: { coPrice: 'submit' } }, `Continue to secure checkout · ${pr.text}`), h('span', { class: 'co-cta-ico', html: icon('lock', 15) }));
+    const submit = h('button', { type: 'submit', class: 'co-cta co-cta-lg' }, h('span', { class: 'co-spin', 'aria-hidden': 'true' }), h('span', { class: 'co-cta-label', dataset: { coPrice: 'submit' } }, PRICE_KINDS.submit(pr)), h('span', { class: 'co-cta-ico', html: icon('lock', 15) }));
     const errBox = h('div', { class: 'co-err', role: 'alert', hidden: true });
     const off = checkoutOff();
     const unavailable = off ? h('div', { class: 'co-err co-unavail', id: 'co-unavail', role: 'status' }, h('span', { class: 'co-err-ico', html: icon('info', 15) }),
@@ -1359,8 +1369,9 @@ export function mount(ctx) {
       submit.disabled = true;
       submit.setAttribute('aria-busy', 'true');
       submit.classList.add('is-busy');
-      $('.co-cta-label', submit).textContent = 'Opening secure checkout…';
-      announce('Opening secure checkout…', 'polite');
+      const viaShopify = shopifyBilled();
+      $('.co-cta-label', submit).textContent = viaShopify ? 'Launching…' : 'Opening secure checkout…';
+      announce(viaShopify ? 'Launching…' : 'Opening secure checkout…', 'polite');
       try {
         // The server's /checkout flushes the spec doc (PATCH state) and stores the email before it returns the URL.
         // CONTRACT-GAP: SPEC 6.4 step 1 also emits spec:request {email}; B's drawer would render that as a ConfigDiffCard
@@ -1739,14 +1750,16 @@ export function mount(ctx) {
     // back from "Manage billing": what changed there is read at once (the webhook may still be on its way)
     const fromBilling = /^#billing\b/.test(location.hash);
     if (fromBilling) { try { history.replaceState(history.state, '', location.pathname + location.search); } catch { /* ignore */ } }
-    if (t.converted && cfg().checkout?.mode === 'hosted') (fromBilling ? api.billingConfirm() : api.billing()).then((r) => setBilling(r && r.billing)).catch(() => {});
+    // billing is also read where the Shopify app is on (a bot billed through Shopify, whatever our own checkout's mode)
+    const billingOn = cfg().checkout?.mode === 'hosted' || !!cfg().shopify?.clientId;
+    if (t.converted && billingOn) (fromBilling ? api.billingConfirm() : api.billing()).then((r) => setBilling(r && r.billing)).catch(() => {});
     // back from checkout without paying ("Back" on the checkout page): the Launch sheet again, nothing lost
     if (!launched && !t.converted && (params.get('launch') === '1' || /^#launch$/.test(location.hash))) {
       try { const u = new URL(location.href); u.searchParams.delete('launch'); u.searchParams.delete('k'); u.hash = ''; history.replaceState(history.state, '', u.pathname + (u.search || '')); } catch { /* ignore */ }
       setTimeout(() => openSheet({ source: 'return' }), motion.reduced() ? 80 : 500);
     }
     // paid for on an earlier visit but not live yet (the launch could not finish): pick the setup check up again
-    if (!launched && !t.converted && t.id && cfg().checkout?.mode === 'hosted') {
+    if (!launched && !t.converted && t.id && billingOn) {
       api.billing().then((r) => {
         setBilling(r && r.billing);
         if (r?.billing?.awaitingLaunch && !r.converted && !activatingKey) { activatingKey = t.id; pollConversion(); }
@@ -1829,7 +1842,7 @@ export function mount(ctx) {
     const m = await preloadGoLive({ now: true });
     if (!m) { emit('toast', { kind: 'warn', text: 'Channels are loading. Try again in a moment.' }); return; }
     await m.ensureCss?.();
-    m.openGoLive(ctx, { tab, channel, invoker: inv, helpers: { h, copyButton, copyText, lastQA, botName, hueVar, price } });
+    m.openGoLive(ctx, { tab, channel, invoker: inv, helpers: { h, copyButton, copyText, lastQA, botName, hueVar, price, manageBilling } });
   }
   // Any module (or B's palette) can open it: emit('golive:open', {tab:'channels'|'developers', channel?}).
   sub('golive:open', (d) => openGoLive(d || {}));
@@ -1840,7 +1853,7 @@ export function mount(ctx) {
     const m = await preloadGoLive({ now: true });
     if (!m) { emit('toast', { kind: 'warn', text: 'Setup is loading. Try again in a moment.' }); onReady?.(null); return; }
     await m.ensureCss?.();
-    const handle = m.openGoLive(ctx, { inline: el, surfaces, channel, invoker: false, helpers: { h, copyButton, copyText, lastQA, botName, hueVar, price, onBack } });
+    const handle = m.openGoLive(ctx, { inline: el, surfaces, channel, invoker: false, helpers: { h, copyButton, copyText, lastQA, botName, hueVar, price, manageBilling, onBack } });
     onReady?.(handle);
   }
   sub('setup:mount', (d) => mountSetup(d || {}));

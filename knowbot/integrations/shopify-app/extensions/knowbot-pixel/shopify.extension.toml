@@ -1,0 +1,30 @@
+# Web pixel extension: reports an order that followed a click in a KnowBot answer (checkout_completed).
+# Docs: https://shopify.dev/docs/apps/build/marketing/build-web-pixels
+#       https://shopify.dev/docs/api/web-pixels-api/pixel-privacy
+name = "KnowBot sale tracking"
+type = "web_pixel_extension"
+handle = "knowbot-pixel"
+runtime_context = "strict"
+
+# Attribution of the store's own sales to its own bot: analytics. Not marketing, not a sale of data.
+[customer_privacy]
+analytics = true
+marketing = false
+preferences = false
+sale_of_data = "disabled"
+
+# Written by the KnowBot app (webPixelCreate) when the bot is linked: never typed by the merchant
+[settings]
+type = "object"
+
+[settings.fields.botId]
+name = "Bot id"
+description = "The KnowBot bot linked to this store"
+type = "single_line_text_field"
+validations = [ { name = "min", value = "1" } ]
+
+[settings.fields.apiBase]
+name = "API address"
+description = "The KnowBot API that counts the sale"
+type = "single_line_text_field"
+validations = [ { name = "min", value = "1" } ]

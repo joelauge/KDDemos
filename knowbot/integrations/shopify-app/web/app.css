@@ -1,0 +1,28 @@
+:root { color-scheme: light dark; --bg: #f6f6f7; --card: #fff; --ink: #1a1c1d; --muted: #5c5f62; --line: #e1e3e5; --accent: #1f5199; --ok: #0a6e3f; --okbg: #e3f5ea; --warn: #8a5a00; --warnbg: #fff4d6; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111213; --card: #1e1f21; --ink: #e8e9ea; --muted: #a6a9ad; --line: #34363a; --accent: #8fb5ff; --ok: #6fd69c; --okbg: #12301f; --warn: #ffd27a; --warnbg: #3a2c0c; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+.kb { max-width: 680px; margin: 0 auto; padding: 24px 16px 40px; }
+.kb-head h1 { margin: 0 0 4px; font-size: 22px; }
+.kb-sub, .kb-foot { color: var(--muted); margin: 0 0 16px; }
+.kb-foot { margin-top: 24px; font-size: 13px; }
+.kb-msg { margin: 0 0 16px; }
+.kb-msg.is-error { color: var(--warn); background: var(--warnbg); padding: 10px 12px; border-radius: 8px; }
+.kb-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 0 0 16px; }
+.kb-card h2 { margin: 0 0 6px; font-size: 17px; }
+.kb-card p { margin: 0 0 12px; }
+.kb-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+@media (prefers-color-scheme: dark) { .kb-btn { color: #0b1424; } }
+.kb-btn[disabled] { opacity: .6; cursor: progress; }
+.kb-btn:focus-visible, .kb-link:focus-visible, summary:focus-visible, .kb-item a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.kb-link, .kb-item a, .kb-foot a { color: var(--accent); }
+.kb-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
+.kb-list { list-style: none; margin: 0; padding: 0; }
+.kb-item { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); }
+.kb-item:first-child { border-top: 0; }
+.kb-item b { display: block; }
+.kb-item small { color: var(--muted); display: block; }
+.kb-chip { flex: none; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: var(--warnbg); color: var(--warn); }
+.kb-chip.is-done { background: var(--okbg); color: var(--ok); }
+.kb-more summary { cursor: pointer; color: var(--muted); margin-top: 12px; }
+.kb-more p { margin: 8px 0 0; color: var(--muted); }

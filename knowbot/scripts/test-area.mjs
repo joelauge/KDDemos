@@ -53,6 +53,9 @@ export const AREAS = {
   billing: { about: 'the KnowBot plan: our own checkout, billing, and the cases that touch paying (convert, numbers, the account step)', aka: ['checkout', 'stripe'],
     tests: T('billing', 'trials-launch', 'numbers', 'kdaccount', 'kdaccount-store'), smokes: ['kd:smoke'],
     src: [/^studio\/checkout\./, /^server\/(?:billing|checkout|stripe)/, /^server\/test\/(?:billing|checkout|stripe)/] },
+  shopify: { about: 'the Shopify app (app home, plan, webhooks, theme embed, web pixel) and the Set up Shopify card', aka: ['shop'],
+    tests: T('shopify', 'shopify-extensions', 'billing', 'trials-launch'), smokes: ['shopify:smoke'],
+    src: [/^server\/shopify\.mjs$/, /^server\/test\/(?:shopify|fake-shopify)/, /^integrations\/shopify-app\//, /^studio\/shopifycard\.js$/, /^studio\/test\/shopify-smoke/] },
 };
 // Shared plumbing: a change here can break any area, so --changed runs everything.
 const EVERYTHING = [/^package(?:-lock)?\.json$/, /^server\/test\/(?:fake-knowdrive|fake-llm|fake-anthropic|trials-helpers)\.mjs$/, /^lib\/(?:embed|widget|site-config|track)\.js$/, /^scripts\/test-area\.mjs$/, /^cloudflare\//, /^vendor\//];

@@ -18,6 +18,7 @@ import { startFakeKnowDrive } from '../../server/test/fake-knowdrive.mjs';
 import { startFakeLLM } from '../../server/test/fake-llm.mjs';
 import { startFakeTwilio } from '../../server/test/fake-twilio.mjs';
 import { startFakeStripe } from '../../server/test/fake-stripe.mjs';
+import { startFakeShopify } from '../../server/test/fake-shopify.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -123,7 +124,7 @@ function assertLoopback(u, what = 'KNOWDRIVE_BASE_URL') {
  * @param {{ speed?: number, port?: number, host?: string, engine?: 'scripted'|'llm', quiet?: boolean, env?: object, studio?: object }} [o]
  * @returns {Promise<{ url: string, studioUrl: string, port: number, kd: object, llm: object, kb: object, close: () => Promise<void> }>}
  */
-export async function startDevServer({ speed = 1, port = 0, host = '127.0.0.1', engine = 'scripted', quiet = true, env: extra = {}, studio, channels = true, numbers = true } = {}) {
+export async function startDevServer({ speed = 1, port = 0, host = '127.0.0.1', engine = 'scripted', quiet = true, env: extra = {}, studio, channels = true, numbers = true, shopify = false } = {}) {
   if (extra.KNOWDRIVE_BASE_URL) assertLoopback(extra.KNOWDRIVE_BASE_URL); // refuse before starting anything
   const kd = await startFakeKnowDrive({ speed, queueStaggerMs: 600, honorScope: true, narrowScope: 'all' }); // production: a narrow-filter vector search can come back empty
   const llm = await startFakeLLM();
@@ -131,6 +132,9 @@ export async function startDevServer({ speed = 1, port = 0, host = '127.0.0.1', 
   const shop = await startFakeStore({ host: '127.0.0.1' });
   const tw = channels && numbers ? await startFakeTwilio({ host: '127.0.0.1' }) : null;
   const pay = await startFakeStripe({ host: '127.0.0.1' }); // the plan's checkout always; KnowBot numbers when on
+  // shopify: true → the KnowBot Shopify app is on, against a fake Shopify (token exchange, Admin and Partner APIs); its
+  // "Build your bot" imports the fake store above. Fake client id and secret only.
+  const shopifyFake = shopify ? await startFakeShopify() : null;
   const dataDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kb-studio-dev-'));
   const env = {
     KNOWDRIVE_BASE_URL: kd.url, KNOWDRIVE_API_KEY: 'fake-key', KNOWDRIVE_STORE: 'vs_fake', KNOWBOT_TRIAL_STORE: 'vs_fake_trials',
@@ -148,6 +152,7 @@ export async function startDevServer({ speed = 1, port = 0, host = '127.0.0.1', 
       RESEND_API_KEY: 're_dev_fake', RESEND_BASE_URL: sink.url } : {}),
     ...(tw ? { ...DEV_NUMBER_SECRETS, TWILIO_API_BASE_URL: tw.url, TWILIO_PRICING_BASE_URL: tw.url, STRIPE_API_BASE_URL: pay.url, STRIPE_JS_URL: `${pay.url}/stripe.js` } : {}),
     ...(engine === 'llm' ? { KNOWBOT_STUDIO_PROVIDER: 'local' } : {}),
+    ...(shopifyFake ? shopifyFake.env() : {}),
     ...extra,
   };
   try {
@@ -155,14 +160,16 @@ export async function startDevServer({ speed = 1, port = 0, host = '127.0.0.1', 
     assertLoopback(env.LLM_BASE_URL, 'LLM_BASE_URL');
     for (const k of ['KNOWBOT_KD_AUTH_URL', 'KNOWBOT_KD_API_URL']) if (env[k]) assertLoopback(env[k], k);
     if (env.KNOWBOT_STUDIO_PROVIDER && env.KNOWBOT_STUDIO_PROVIDER !== 'local') throw new Error('dev-server: only the local (fake) model is allowed');
-    for (const k of ['META_GRAPH_BASE_URL', 'EMAIL_REPLY_WEBHOOK', 'RESEND_BASE_URL', 'TWILIO_API_BASE_URL', 'TWILIO_PRICING_BASE_URL', 'STRIPE_API_BASE_URL', 'STRIPE_JS_URL']) if (env[k]) assertLoopback(env[k], k);
+    for (const k of ['META_GRAPH_BASE_URL', 'EMAIL_REPLY_WEBHOOK', 'RESEND_BASE_URL', 'TWILIO_API_BASE_URL', 'TWILIO_PRICING_BASE_URL', 'STRIPE_API_BASE_URL', 'STRIPE_JS_URL', 'KNOWBOT_SHOPIFY_ADMIN_BASE', 'KNOWBOT_SHOPIFY_PARTNER_BASE']) if (env[k]) assertLoopback(env[k], k);
+    // the Shopify app only ever talks to the fake Shopify here
+    if (env.KNOWBOT_SHOPIFY_CLIENT_ID && !(env.KNOWBOT_SHOPIFY_ADMIN_BASE && env.KNOWBOT_SHOPIFY_PARTNER_BASE)) throw new Error('dev-server refuses to start: the Shopify app needs the fake Shopify (shopify: true)');
     for (const k of REAL_PROVIDER_KEYS) if (env[k]) throw new Error(`dev-server refuses to start: ${k} would reach a real provider`);
     if (/^(?:sk|rk)_(?:live|test)_/.test(String(env.STRIPE_SECRET_KEY || ''))) throw new Error('dev-server refuses to start: STRIPE_SECRET_KEY is a real payments key');
     if (env.STRIPE_SECRET_KEY && !env.STRIPE_API_BASE_URL) throw new Error('dev-server refuses to start: STRIPE_SECRET_KEY without a loopback STRIPE_API_BASE_URL');
-  } catch (e) { await kd.close(); await llm.close(); await sink.close(); await shop.close(); await tw?.close(); await pay.close(); throw e; }
+  } catch (e) { await kd.close(); await llm.close(); await sink.close(); await shop.close(); await tw?.close(); await pay.close(); await shopifyFake?.close(); throw e; }
   // "Enter a Store URL" may reach the fake shop's port on loopback only (the importer refuses loopback by default)
   const storeNet = { allowAddresses: ['127.0.0.1'], allowPorts: [shop.port], paceMs: 20 };
-  const kb = createKnowBotServer({ root: ROOT, env, quiet, watch: false, dataDir, studio: { sweep: false, storeNet, ...(studio || {}) } });
+  const kb = createKnowBotServer({ root: ROOT, env, quiet, watch: false, dataDir, studio: { sweep: false, storeNet, ...(shopifyFake ? { shopifyStorefrontUrl: () => shop.url } : {}), ...(studio || {}) } });
   await new Promise((r, j) => { kb.server.once('error', j); kb.server.listen(port, host, r); });
   const actual = kb.server.address().port;
   const url = `http://${host}:${actual}`;
@@ -170,7 +177,7 @@ export async function startDevServer({ speed = 1, port = 0, host = '127.0.0.1', 
   pay.state.webhook = { url: `${url}/api/studio/numbers/webhook`, secret: DEV_NUMBER_SECRETS.STRIPE_WEBHOOK_SECRET };
   if (env.KNOWBOT_BILLING_WEBHOOK_SECRET) pay.state.webhooks.push({ url: `${url}/api/studio/billing/webhook`, secret: env.KNOWBOT_BILLING_WEBHOOK_SECRET });
   return {
-    url, studioUrl: `${url}/`, port: actual, kd, llm, kb, dataDir, sink, shop, shopUrl: shop.url, channelSecrets: channels ? DEV_CHANNEL_SECRETS : null, numbers: tw ? { provider: tw, payments: pay } : null, payments: pay,
+    url, studioUrl: `${url}/`, port: actual, kd, llm, kb, dataDir, sink, shop, shopUrl: shop.url, shopify: shopifyFake, channelSecrets: channels ? DEV_CHANNEL_SECRETS : null, numbers: tw ? { provider: tw, payments: pay } : null, payments: pay,
     async close() {
       await new Promise((r) => kb.server.close(() => r()));
       await shop.close();
@@ -179,6 +186,7 @@ export async function startDevServer({ speed = 1, port = 0, host = '127.0.0.1', 
       await sink.close();
       await tw?.close();
       await pay?.close();
+      await shopifyFake?.close();
       await fsp.rm(dataDir, { recursive: true, force: true }).catch(() => {});
     },
   };

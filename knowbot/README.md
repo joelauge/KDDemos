@@ -23,6 +23,7 @@ held in the knowDrive Dev store `knowbot-ugm`.
 | `corpus/` | The knowDrive corpus, mirrored 1:1 into the store |
 | `eval/` | Sidekick profile, 54-item benchmark, rubric, harness, results |
 | `scripts/` | Model setup/start, knowDrive seeding, dev launcher |
+| `integrations/shopify-app/` | KnowBot for Shopify: app config, theme app embed, web pixel, `SETUP.md`, `LISTING.md` (server side: `server/shopify.mjs`) |
 
 ## Run it locally
 

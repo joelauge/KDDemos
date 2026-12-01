@@ -40,6 +40,7 @@ import { createLocalKb } from './builder/local-kb.mjs';
 import { createBuilderKb } from './builder/kb.mjs';
 import { createNumbers } from './numbers.mjs';
 import { createBilling, checkoutModeOf } from './billing.mjs';
+import { createShopify, normalizeDomain } from './shopify.mjs';
 import { buildSite, validateSiteEdit, publicSite, siteHtml, overlaySnippet, siteLogo, editsView, logoFromPng, SITE_HOST } from './site.mjs';
 import { agentLimits, agentSettings, priceText as agentPriceText } from './agents.mjs';
 import { sendInfoSwitches, sendInfoAllow, cleanSendInfo, sendEmail, emailFrom } from './sendinfo.mjs';
@@ -1680,6 +1681,8 @@ export function createStudio(o = {}) {
     saveTrial: (T) => flushSpec(T),
     // the same convert the admin route runs: a linked bot's account is its KnowDrive account (the customer-store model)
     launch: (T, { customerId } = {}) => convert(T, { account: T.kdLink?.account && T.kdLink.moved ? T.kdLink.account /* also while the sign-in needs reconnecting */ : String(customerId || 'knowbot').toLowerCase().replace(/[^a-z0-9._-]+/g, '-'), bucketId: `bot-${T.id.slice(3, 15)}` }),
+    // billed through Shopify (server/shopify.mjs): paid before the KnowDrive step, so it launches once that step is done
+    canLaunch: (T) => !kdRequired || kdReady(T),
     onChange: (T, state) => pushEvent(T, 'billing', { billing: state }) });
   // Lead delivery to the owner's CRMs (server/crm): connections live in T.flags.crm (saved in the spec doc, kept when
   // the bot launches); the outbox and delivery log are <bot root>/_crm.json; the bot's leads themselves get a durable
@@ -3084,9 +3087,16 @@ export function createStudio(o = {}) {
       limitOrThrow(`store ${T.id}`, limits.storeHour, 3600000, 'store imports for this bot');
       limitOrThrow(`storeip ${ip(req)}`, limits.storeIpHour, 3600000, 'store imports from this address');
     }
+    return startStoreJob(T, { url: body.url, kinds, wellFormed, attach: (job) => streamJob(req, res, job, 0) });
+  }
+  /**
+   * Starts a website import for this bot (the slot checks above already passed). attach(job) runs before the job does,
+   * so a caller streaming the events sees every one. Also used without a request: the Shopify app's "Build your bot".
+   */
+  async function startStoreJob(T, { url, kinds = null, wellFormed = true, attach = null }) {
     // one job per trial: the slot is taken synchronously, before any await, so a second POST sees it (409)
     const prevJob = T.storeJob;
-    const job = newStoreJob({ id: randB32(8), url: body.url, kinds });
+    const job = newStoreJob({ id: randB32(8), url, kinds });
     T.storeJob = job; T.storeBusy = true;
     let files, previous, sharedBytes;
     try {
@@ -3102,14 +3112,15 @@ export function createStudio(o = {}) {
       throw e;
     }
     T.lastActivityAt = now();
-    streamJob(req, res, job, 0); // attached before the job starts, so the POST sees every event
+    attach?.(job); // attached before the job starts, so the POST sees every event
     if (wellFormed) {
       // persisted within storeSaveMs, long before the first page is written: a restart from then on resumes this job
-      T.flags.storeJob = { id: job.id, url: body.url, kinds, state: 'running', startedAt: job.startedAt, plan: null, total: null, done: {}, uploaded: 0, written: {}, seq: 0, activeMs: 0, resumes: 0 };
+      T.flags.storeJob = { id: job.id, url, kinds, state: 'running', startedAt: job.startedAt, plan: null, total: null, done: {}, uploaded: 0, written: {}, seq: 0, activeMs: 0, resumes: 0 };
       saveJobSoon(T);
     }
-    runStoreJob(T, job, { url: body.url, previous, wellFormed, sharedBytes, kinds })
+    runStoreJob(T, job, { url, previous, wellFormed, sharedBytes, kinds })
       .catch((e) => log(`[studio] store job ${T.id}: ${e?.message}`));
+    return job;
   }
   function newStoreJob({ id, url, kinds, startedAt = now(), seq = 0, resumed = false }) {
     return { id, url, kinds, state: 'running', startedAt, runAt: now(), finishedAt: null, seq, events: [], listeners: new Set(), ac: new AbortController(), lastPush: {}, hosts: [], resumed };
@@ -5285,6 +5296,45 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     const got = Buffer.from(bearer(req)), want = Buffer.from(adminToken);
     if (got.length !== want.length || !timingSafeEqual(got, want)) fail(401, 'unauthorized', 'admin token required');
   }
+  /** Gives an unlaunched bot `days` more (never shortens): flags.extendedTo, its files' expires: tags, the saved doc. → files retagged */
+  async function extendTrial(T, days) {
+    const until = Math.max(now() + days * DAY, Number(T.flags.extendedTo) || 0, T.expiresAt > now() ? T.expiresAt : 0);
+    T.flags = { ...T.flags, extendedTo: until };
+    T.expiresAt = liveExpiry(T, T.expiresAt);
+    let files = 0;
+    if (!T.converted) {
+      const rows = (await listRows({ tags_all: `trial:${T.id}` })).filter((r) => (r.tags || []).includes('kind:trial'));
+      const tag = `expires:${yyyymmdd(until)}`;
+      const old = [...new Set(rows.flatMap((r) => (r.tags || []).filter((t) => t.startsWith('expires:') && t !== tag)))];
+      files = await batchTags(rows.map((r) => r.id), [tag], old);
+    }
+    await flushSpec(T);
+    return files;
+  }
+  /** "Start over" (and a Shopify shop/redact): this unlaunched bot's own files, spec and state are deleted. → { deleted, total, pending? } */
+  async function deleteTrial(T) {
+    T.deleted = true;
+    if (T.storeJob?.state === 'running') T.storeJob.ac.abort(); // a website import must not keep uploading into a deleted bot
+    clearTimeout(T.specTimer); T.specTimer = null; T.specDirty = false;
+    if (T.poller) { clearTimeout(T.poller); T.poller = null; }
+    for (const c of [...T.clients]) { try { c.res.end(); } catch { /* gone */ } }
+    // a KnowBot number bought for this bot: its plan is cancelled and the number released with the bot
+    try { await numbers.expire(T.id); } catch (e) { log(`[studio] start over ${T.id}: number: ${e.message}`); }
+    const rows = (await listRows({ tags_all: `trial:${T.id}` })).filter((r) => {
+      const tags = r.tags || [];
+      return tags.includes(`trial:${T.id}`) && tags.includes('kind:trial') && !tags.includes('kind:trial-sample'); // fail closed
+    });
+    deletedTrials.add(T.id);
+    trials.delete(T.id);
+    // A website import can leave hundreds of files: delete 8 at a time, and answer once the bot is gone (at most
+    // ~8 s) so the browser never gives up on a long delete; whatever is left keeps deleting in the background.
+    let deleted = 0, next = 0;
+    const worker = async () => { while (next < rows.length) { const r = rows[next++]; try { await deleteRow(r.id); deleted++; } catch (e) { log(`[studio] start over ${T.id}: delete ${r.id}: ${e.message}`); } } };
+    const all = Promise.all(Array.from({ length: Math.min(8, rows.length) }, worker))
+      .then(() => { if (rows.length > 20) log(`[studio] start over ${T.id}: deleted ${deleted} of ${rows.length} files`); });
+    const done = await Promise.race([all.then(() => true), new Promise((r) => { const t = setTimeout(() => r(false), Number(o.startOverWaitMs ?? 8000)); t.unref?.(); })]);
+    return { deleted, total: rows.length, ...(done ? {} : { pending: rows.length - deleted }) };
+  }
   async function convert(T, body) {
     const account = String(body.account ?? '').trim(), bucketId = String(body.bucketId ?? '').trim();
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(account)) fail(400, 'bad_request', 'account is required (letters, digits, . _ -)');
@@ -5383,7 +5433,10 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     // the same hourly pass warns the owners of installed bots that are about to stop (never changes what is deleted)
     let warned = 0;
     try { warned = (await warnExpiring(rows)).sent; } catch (e) { log(`[studio] expiry warnings failed: ${e.message}`); }
-    return { deleted, scanned: rows.length, warned };
+    // Shopify plans have no billing webhooks: every linked shop's plan is read again (server/shopify.mjs)
+    let shops = 0;
+    try { shops = (await shopify.sweep()).checked; } catch (e) { log(`[studio] Shopify plan checks failed: ${e.message}`); }
+    return { deleted, scanned: rows.length, warned, shops };
   }
 
   // ------------------------------------------------------------------------- expiry warning (installed, unlaunched bots)
@@ -5432,8 +5485,8 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       const T = trialFor(id);
       await loadSpecDoc(T);
       if (!T.expiresAt) { if (!had) trials.delete(id); return null; }   // no saved bot: nothing to remember
-      if (T.converted) { installMemo.set(id, { host, at: t }); return null; }
-      if (!(liveExpiry(T, T.expiresAt) > t)) return null;
+      // a launched bot keeps the record too (the Shopify card's "Seen on your store"); the expiry banner ignores it
+      if (!T.converted && !(liveExpiry(T, T.expiresAt) > t)) return null;
       const cur = T.flags.installed || null;
       const curAt = Date.parse(cur?.lastSeenAt) || 0;
       const iso = new Date(t).toISOString();
@@ -5448,6 +5501,12 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       saveSpecSoon(T);
       return T.flags.installed;
     } catch (e) { log(`[studio] install note failed for ${String(trialId).slice(0, 24)}: ${e.message}`); return null; }
+  }
+  /** Where the bot was last seen answering, launched or not: {host, lastSeenAt} within the last week, else null. */
+  function seenOf(T) {
+    const i = T.flags.installed;
+    if (!i || !i.host || !(now() - (Date.parse(i.lastSeenAt) || 0) <= INSTALL_FRESH_MS)) return null;
+    return { host: String(i.host), lastSeenAt: i.lastSeenAt };
   }
   /** flags.installed for the owner (GET /trials/:id): {host, lastSeenAt}, or null (never seen, not seen for a week, launched). */
   function installedOf(T) {
@@ -5770,6 +5829,8 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
         kd: { available: !!kdAcct, required: kdRequired },
         // where "Continue to secure checkout" goes: hosted (our own checkout page), knowdrive (the old link) or off
         checkout: { mode: billing.mode(), available: billing.mode() !== 'off' },
+        // the Shopify app (server/shopify.mjs): whether it can be installed yet, and the public values its links need
+        shopify: shopify.publicConfig(),
       });
     }
     // the payments webhook (no trial token: verified by its Stripe-Signature; the session's metadata names the bot)
@@ -5841,17 +5902,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       const T = trialFor(id);
       await loadSpecDoc(T);
       if (!T.expiresAt) { trials.delete(id); fail(404, 'not_found', 'No saved bot with this id.'); }
-      const until = Math.max(now() + days * DAY, Number(T.flags.extendedTo) || 0, T.expiresAt > now() ? T.expiresAt : 0);
-      T.flags = { ...T.flags, extendedTo: until };
-      T.expiresAt = liveExpiry(T, T.expiresAt);
-      let files = 0;
-      if (!T.converted) {
-        const rows = (await listRows({ tags_all: `trial:${T.id}` })).filter((r) => (r.tags || []).includes('kind:trial'));
-        const tag = `expires:${yyyymmdd(until)}`;
-        const old = [...new Set(rows.flatMap((r) => (r.tags || []).filter((t) => t.startsWith('expires:') && t !== tag)))];
-        files = await batchTags(rows.map((r) => r.id), [tag], old);
-      }
-      await flushSpec(T);
+      const files = await extendTrial(T, days);
       log(`[studio] admin extended ${T.id} to ${new Date(T.expiresAt).toISOString()} (${files} files)`);
       return sendJson(res, 200, { trialId: T.id, expiresAt: new Date(T.expiresAt).toISOString(), files, link: shareLinkOf(req, T) });
     }
@@ -5909,27 +5960,8 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
         // "Start over": delete this trial's own files (uploads, spec, logged questions). Shared sample copies are never
         // touched. A live (converted) bot is managed from the dashboard instead.
         if (T.converted) fail(409, 'converted', 'This bot is live. Manage it from your KnowDrive dashboard.');
-        T.deleted = true;
-        if (T.storeJob?.state === 'running') T.storeJob.ac.abort(); // a website import must not keep uploading into a deleted bot
-        clearTimeout(T.specTimer); T.specTimer = null; T.specDirty = false;
-        if (T.poller) { clearTimeout(T.poller); T.poller = null; }
-        for (const c of [...T.clients]) { try { c.res.end(); } catch { /* gone */ } }
-        // a KnowBot number bought for this bot: its plan is cancelled and the number released with the bot
-        try { await numbers.expire(T.id); } catch (e) { log(`[studio] start over ${T.id}: number: ${e.message}`); }
-        const rows = (await listRows({ tags_all: `trial:${T.id}` })).filter((r) => {
-          const tags = r.tags || [];
-          return tags.includes(`trial:${T.id}`) && tags.includes('kind:trial') && !tags.includes('kind:trial-sample'); // fail closed
-        });
-        deletedTrials.add(T.id);
-        trials.delete(T.id);
-        // A website import can leave hundreds of files: delete 8 at a time, and answer once the bot is gone (at most
-        // ~8 s) so the browser never gives up on a long delete; whatever is left keeps deleting in the background.
-        let deleted = 0, next = 0;
-        const worker = async () => { while (next < rows.length) { const r = rows[next++]; try { await deleteRow(r.id); deleted++; } catch (e) { log(`[studio] start over ${T.id}: delete ${r.id}: ${e.message}`); } } };
-        const all = Promise.all(Array.from({ length: Math.min(8, rows.length) }, worker))
-          .then(() => { if (rows.length > 20) log(`[studio] start over ${T.id}: deleted ${deleted} of ${rows.length} files`); });
-        const done = await Promise.race([all.then(() => true), new Promise((r) => { const t = setTimeout(() => r(false), Number(o.startOverWaitMs ?? 8000)); t.unref?.(); })]);
-        return sendJson(res, 200, { deleted, total: rows.length, ...(done ? {} : { pending: rows.length - deleted }) });
+        const r = await deleteTrial(T);
+        return sendJson(res, 200, r);
       }
       allow('GET', 'PATCH', 'DELETE');
     }
@@ -6308,6 +6340,18 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       }
       return sendJson(res, 200, { sent, link });
     }
+    // the Set up "Shopify" card (studio/shopifycard.js): what the bot knows about the owner's Shopify store
+    if (sub === 'shopify' && !fid) {
+      allow('GET', 'PUT', 'DELETE');
+      if (m === 'PUT') {
+        const body = await readBody(req);
+        const shop = normalizeDomain(body?.shop);
+        if (!shop) fail(400, 'bad_request', "That doesn't look like a store address. Try yourstore.myshopify.com.", { field: 'shop' });
+        T.flags.shopifyMark = { shop, at: new Date(now()).toISOString() };
+        saveSpecSoon(T);
+      } else if (m === 'DELETE') { delete T.flags.shopifyMark; saveSpecSoon(T); }
+      return sendJson(res, 200, shopifyCard(T));
+    }
     if (sub === 'checkout') {
       allow('POST');
       const body = await readBody(req);
@@ -6315,6 +6359,14 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       if (kdRequired && !T.converted && !kdReady(T)) {
         if (T.kdLink && T.kdLink.status !== 'reconnect' && !kdStoreChosen(T)) fail(409, 'kd_store_required', KD_STORE_REQUIRED);
         fail(409, T.kdLink?.status === 'reconnect' ? 'kd_reconnect' : 'kd_required', T.kdLink ? 'Finish moving your files into your KnowDrive account first.' : 'Create or sign in to your KnowDrive account first.');
+      }
+      // billed through Shopify: nothing to pay here. A paid bot launches (back to "Activating…"); a plan that ended is
+      // chosen again on Shopify's plan page while the app is installed
+      const sb = T.flags.billing;
+      if (sb?.via === 'shopify' && (T.flags.shopify?.shop && !T.flags.shopify.unlinkedAt || !['canceled', 'unpaid', 'incomplete_expired', 'paused'].includes(sb.status))) {
+        if (['canceled', 'unpaid', 'incomplete_expired', 'paused'].includes(sb.status)) return sendJson(res, 200, { url: sb.planUrl, mode: 'shopify' });
+        billing.confirmShopify(T).catch((e) => log(`[billing] Shopify launch for ${T.id}: ${e.message}`));
+        return sendJson(res, 200, { url: `${originOf(req)}/?t=${T.id}&k=${encodeURIComponent(signRestore(T.id, T.expiresAt))}&launched=1#launched`, mode: 'shopify' });
       }
       const kdAccount = kdReady(T) ? T.kdLink.account : null;
       const email = String(body.email ?? T.email ?? T.kdLink?.email ?? '').trim();
@@ -6463,6 +6515,109 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     return /^https?:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(o0) ? o0 : 'https://knowbot.knowdrive.ai';
   }
 
+  // ------------------------------------------------------------------------- the Shopify app (server/shopify.mjs)
+  // Shop records live beside the bots, in KnowBot's store, as knowbot/shopify/<shop>.json (never searched: no trial tag).
+  const shopPath = (shop) => `knowbot/shopify/${shop}.json`;
+  const shopState = {
+    get: async (shop) => { const t = await readSide(shopPath(shop)); if (!t) return null; try { return JSON.parse(t); } catch { return null; } },
+    put: async (rec) => { await ingest({ storePath: shopPath(rec.shop), tags: ['knowbot', 'kind:shopify-shop', `shopify:${rec.shop}`], mime: 'application/json', side: true,
+      bytes: Buffer.from(JSON.stringify({ ...rec, savedAt: new Date(now()).toISOString() }, null, 2)) }); },
+    del: async (shop) => { for (const r of await listRows({ tags_all: `kind:shopify-shop,shopify:${shop}` })) await deleteRow(r.id); },
+    list: async () => (await listRows({ tags_all: 'kind:shopify-shop' })).map((r) => /^knowbot\/shopify\/([a-z0-9.-]+)\.json$/.exec(String(r.filename || ''))?.[1]).filter(Boolean),
+  };
+  const liveBot = async (id) => {
+    if (!enabled || !TRIAL_ID_RE.test(String(id || '')) || deletedTrials.has(id)) return null;
+    const had = trials.has(id);
+    const T = trialFor(id);
+    await loadSpecDoc(T);
+    if (!T.expiresAt || !T.specLoaded) { if (!had) trials.delete(id); return null; }
+    return T;
+  };
+  const SHOPIFY_EXTEND_DAYS = 30;
+  /** The Studio's side of the Shopify app: bots made from a shop, linked to it, billed through its plan. */
+  const shopifyBots = {
+    /** "Build your bot": a new bot named after the shop, importing its storefront (the Studio's website import). */
+    async create({ shop, url, name }) {
+      const tid = `tr_${randB32(16)}`;
+      const T = newTrialState(tid, now() + ttlDays * DAY);
+      T.specLoaded = true;
+      trials.set(tid, T);
+      if (name) { try { const r = validatePatch({ name: String(name).slice(0, 60) }, T.spec, { floorMin: floorDefault }); if (r.diff.length) T.spec = r.next; } catch { /* the default name */ } }
+      T.flags.shopify = { shop, linkedAt: new Date(now()).toISOString(), via: 'app' };
+      await flushSpec(T);
+      try { await startStoreJob(T, { url, wellFormed: true }); } catch (e) { log(`[shopify] import for ${tid} did not start: ${e.message}`); }
+      log(`[shopify] bot ${tid} made for ${shop}`);
+      return tid;
+    },
+    exists: async (id) => { const T = await liveBot(id); return !!T && liveExpiry(T, T.expiresAt) > now(); },
+    async info(id) {
+      const T = await liveBot(id);
+      if (!T) return null;
+      return { name: botName(T), launched: !!T.converted, products: Number(T.flags.storeProducts?.n) || 0, seenHost: seenOf(T)?.host || null, paused: billing.paused(T.flags) };
+    },
+    async link(id, patch = {}) {
+      const T = await liveBot(id);
+      if (!T) return;
+      T.flags.shopify = { ...(T.flags.shopify || {}), ...patch, linkedAt: T.flags.shopify?.linkedAt || new Date(now()).toISOString(), via: 'app' };
+      delete T.flags.shopify.unlinkedAt; delete T.flags.shopify.reason;
+      await flushSpec(T);
+    },
+    async applyPlan(id, plan, { shop, planUrl }) {
+      const T = await liveBot(id);
+      if (!T) return;
+      billing.applyShopify(T, plan, { shop, planUrl });
+      // a paid bot that is not live yet keeps its files while the owner finishes the KnowDrive step
+      if (plan?.active && !T.converted && liveExpiry(T, T.expiresAt) - now() < (SHOPIFY_EXTEND_DAYS - 10) * DAY) await extendTrial(T, SHOPIFY_EXTEND_DAYS);
+      await flushSpec(T);
+      if (plan?.active && !T.converted) billing.confirmShopify(T).catch((e) => log(`[shopify] launch for ${T.id}: ${e.message}`));
+    },
+    async unlink(id, { reason = 'uninstalled' } = {}) {
+      const T = await liveBot(id);
+      if (!T) return;
+      T.flags.shopify = { ...(T.flags.shopify || {}), unlinkedAt: new Date(now()).toISOString(), reason, pixel: false };
+      billing.endShopify(T);
+      await flushSpec(T);
+    },
+    async studioLink(id) {
+      const T = await liveBot(id);
+      return T ? `${siteUrl}/?t=${encodeURIComponent(id)}&k=${encodeURIComponent(signRestore(id, liveExpiry(T, T.expiresAt)))}` : null;
+    },
+    findContact: async (id, contact) => (typeof o.leads?.findContact === 'function' ? o.leads.findContact(id, contact) : []),
+    redactContact: async (id, contact) => (typeof o.leads?.redactContact === 'function' ? o.leads.redactContact(id, contact) : 0),
+    /** shop/redact: the shop's data goes. An unlaunched bot (its files in KnowBot's store) is deleted with it; a launched
+     *  bot's files are in its owner's own KnowDrive account, a separate relationship: it stays there, unlinked and paused. */
+    async forgetShop(id) {
+      try { await o.leads?.purge?.(id); } catch (e) { log(`[shopify] leads of ${id} not deleted: ${e.message}`); }
+      const T = await liveBot(id);
+      if (!T) return { deletedBot: false };
+      if (!T.converted) { await deleteTrial(T); return { deletedBot: true }; }
+      billing.endShopify(T);
+      delete T.flags.shopify; delete T.flags.shopifyMark;
+      await flushSpec(T);
+      return { deletedBot: false };
+    },
+  };
+  const shopify = createShopify({ env, log, now, secret, state: shopState, bots: shopifyBots, fetch: o.shopifyFetch || globalThis.fetch,
+    ...(typeof o.shopifyStorefrontUrl === 'function' ? { storefrontUrl: o.shopifyStorefrontUrl } : {}) }); // tests: a local fake storefront
+  const hostOf = (u) => { try { return new URL(String(u)).hostname.toLowerCase(); } catch { return null; } };
+  /** GET …/shopify: the Set up card's facts. Platform, store domain, the app's state, products, where the bot was seen. */
+  function shopifyCard(T) {
+    const sl = T.flags.storeLast || {};
+    const link = T.flags.shopify?.shop && !T.flags.shopify.unlinkedAt ? T.flags.shopify : null;
+    const mark = T.flags.shopifyMark || null;
+    const detected = sl.platform === 'shopify';
+    const shop = link?.shop || mark?.shop || (detected ? hostOf(sl.url) : null);
+    const hosts = [...new Set([link?.storefront, link?.shop, mark?.shop, detected ? hostOf(sl.url) : null, ...(detected ? sl.hosts || [] : [])].filter(Boolean).map((x) => String(x).toLowerCase()))];
+    const seen = seenOf(T);
+    const cfg = shopify.publicConfig();
+    return { shopify: detected || !!mark || !!link, detected, marked: !!mark, shop, storefront: link?.storefront || mark?.shop || (detected ? hostOf(sl.url) : null) || shop, hosts,
+      app: { ...cfg, linked: !!link, pixel: !!link?.pixel },
+      products: { count: Number(T.flags.storeProducts?.n) || 0, at: T.flags.storeProducts?.at || null },
+      refreshing: T.refreshJob?.state === 'running' || T.storeJob?.state === 'running',
+      seen: seen ? { host: seen.host, at: seen.lastSeenAt, match: hosts.includes(seen.host.toLowerCase()) } : null,
+      billing: billing.pub(T), converted: !!T.converted };
+  }
+
   async function handle(req, res, url, p, m) {
     try {
       if (!enabled) {
@@ -6531,7 +6686,9 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     if (!T.expiresAt && opts.expiresAt) T.expiresAt = opts.expiresAt;
     return answerFor(T, question, opts);
   }
-  return { handle, close, sweep, warnExpiring, noteInstall, trials, numbers, billing, billingPaused: (flags) => billing.paused(flags), signToken, verifyToken, signRestore, noteAsk, sitePublic, siteLogoPublic,
+  return { handle, close, sweep, warnExpiring, noteInstall, trials, numbers, billing, shopify,
+    /** /api/shopify/* (server/shopify.mjs): the app home, its API and the webhooks. */
+    shopifyRoute: (req, res, url, p, m) => (enabled ? shopify.route(req, res, url, p, m, { readRaw: o.readRaw }) : sendJson(res, 503, { error: { status: 503, code: 'no_store', message: 'The Shopify app needs a knowDrive store on this server.' } })), billingPaused: (flags) => billing.paused(flags), signToken, verifyToken, signRestore, noteAsk, sitePublic, siteLogoPublic,
     /** The real expiry of a bot whose token, key or link was signed with `e` (an admin may have extended it since). */
     expiryOf: async (id, e) => { if (!TRIAL_ID_RE.test(String(id)) || deletedTrials.has(id)) return Number(e) || 0; const had = trials.has(id); const T = trialFor(id); await loadSpecDoc(T); const x = liveExpiry(T, e); if (!had && !T.expiresAt) trials.delete(id); return x; }, productsFor: productsForTrial,
     // a trial bot's answer on the API, AI agents, channels and the website widget (devapi): the Studio's own pipeline

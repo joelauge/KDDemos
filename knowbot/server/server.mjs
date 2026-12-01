@@ -546,6 +546,8 @@ export function createKnowBotServer(opts = {}) {
 
     if (isDevApiPath(p)) return devapi.handle(req, res, url, p, m); // /v1/*, /p/:id, bot keys + insights, trial devkey (server/devapi.mjs)
     if (p.startsWith('/api/studio/')) return studio.handle(req, res, url, p, m);
+    // the Shopify app (server/shopify.mjs): its embedded home, API and webhooks
+    if (p === '/api/shopify' || p.startsWith('/api/shopify/')) return studio.shopifyRoute(req, res, url, p, m);
     if (/^\/api\/(?:instances|buckets|graph|providers|flows)(?:\/|$)/.test(p)) return instanceRoutes(req, res, url, p, m);
 
     if (p.startsWith('/api/')) {

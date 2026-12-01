@@ -28,6 +28,7 @@ import { apiForScriptHost } from '../lib/site-config.js';
 import { mountNumbers, numberCache } from './numbers.js';
 import { siteSettings } from './sitebrand.js';
 import { shopifyPixel, wooHook, anySiteLine, SALE_VIA_HOW } from './salesnippets.js';
+import { shopifyCard } from './shopifycard.js';
 import { TOOLS, toolSwitches, setFeature, normalizeSurfaces, featureLabel, agentSwitches, AGENTS_FEATURE, sendInfoSwitches, SEND_INFO_HELP } from './surfaces.js';
 
 const NOT_IN_DATA = "Looks like we don't have that in our files.";
@@ -266,6 +267,9 @@ export async function websiteLine(ctx) {
   const mask = k ? `${k.slice(0, 13)}${'•'.repeat(10)}${k.slice(-4)}` : null;
   return { copy: websiteLineText({ ...base, key: k }), display: websiteLineText({ ...base, key: mask }) };
 }
+
+// the module-level websiteLine (openGoLive has its own websiteLine(mode) inside)
+const websiteLineFor = (ctx) => websiteLine(ctx);
 
 /**
  * openGoLive(ctx, {tab:'channels'|'developers', channel?, invoker?, helpers}) -> close()
@@ -594,7 +598,11 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
         feats);
       chGrid.append(h('div', { role: 'listitem', class: 'gl-toolitem' }, card));
     });
-    panel.append(chGrid, chDetail, sendInfoCard(), saleTrackingCard(), voiceSetupCard(), how);
+    // Shopify (studio/shopifycard.js): a checklist for Shopify stores; one line ("Store on Shopify?") for everyone else
+    const shop = shopifyCard({ h, api, icon, announce, copyButton, websiteLine: () => websiteLineFor(ctx), pixelCode: () => saleSnippets().shopify,
+      onBilling: typeof helpers.manageBilling === 'function' ? () => helpers.manageBilling() : null });
+    cleanups.push(() => shop.destroy());
+    panel.append(chGrid, chDetail, shop.el, sendInfoCard(), saleTrackingCard(), voiceSetupCard(), how);
     motion.stagger($$('.gl-tool', chGrid), [{ opacity: 0, transform: 'translateY(10px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: motion.DUR[3], easing: 'spring', fill: 'backwards' }, 60);
     paintSwitches();
     paintCardStatus();

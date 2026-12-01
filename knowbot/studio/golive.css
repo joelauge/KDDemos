@@ -835,3 +835,36 @@ a.gl-proofchip:focus-visible { outline: 2px solid var(--accent); outline-offset:
    example) scrolls inside its own code box instead of widening the column and pushing the close button, tabs and the
    Try it preview past the card's edge. */
 .gl-chdetail > *, .gl-toolbar > *, .gl-webline, .gl-webline > * { min-width: 0; max-width: 100%; }
+
+/* Shopify (studio/shopifycard.js, prefix gl-shop-): a short checklist with one status per step */
+.gl-shop.is-ask { padding: 10px 14px; }
+.gl-shop-ask { display: grid; gap: 8px; }
+.gl-shop-ask-p { margin: 0; font-size: 13px; color: var(--muted); }
+.gl-shop-ask-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gl-shop-ask-l { font-size: 13px; color: var(--strong); }
+.gl-shop-domain { flex: 1 1 220px; min-width: 0; max-width: 340px; }
+.gl-shop-err { flex-basis: 100%; margin: 0; font-size: 12.5px; color: var(--bad); }
+.gl-shop-err:empty { display: none; }
+.gl-shop-body { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); min-width: 0; }
+.gl-shop-paths { display: inline-flex; justify-self: start; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: 999px; }
+.gl-shop-path { min-height: 30px; padding: 4px 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.gl-shop-path.is-on { background: var(--raise, var(--surface)); color: var(--strong); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+.gl-shop-path:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gl-shop-bill { margin: 0; font-size: 12.5px; color: var(--muted); }
+.gl-shop-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; counter-reset: glshop; }
+.gl-shop-step { counter-increment: glshop; display: grid; gap: 4px; padding: 10px 0 10px 30px; border-top: 1px solid var(--line); position: relative; min-width: 0; }
+.gl-shop-step:first-child { border-top: 0; padding-top: 2px; }
+.gl-shop-step::before { content: counter(glshop); position: absolute; left: 0; top: 10px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font: 600 11px/1 var(--mono); color: var(--muted); border: 1px solid var(--line); }
+.gl-shop-step:first-child::before { top: 2px; }
+.gl-shop-step.is-done::before { content: '✓'; color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
+.gl-shop-step-t { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.gl-shop-step-t b { font-size: 13.5px; color: var(--strong); }
+.gl-shop-chip { padding: 1px 8px; font-size: 11px; line-height: 1.5; white-space: nowrap; }
+.gl-shop-step-p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--text); max-width: 72ch; }
+.gl-shop-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }
+.gl-shop-acts > .gl-shop-more { flex-basis: 100%; margin-top: 0; }
+.gl-shop-pre { margin: 8px 0 0; padding: 10px; max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; }
+.gl-shop-pre:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 899px) { .gl-shop-path { min-height: 44px; } .gl-shop-acts .btn, .gl-shop-acts .st-link-btn, .gl-shop-acts .co-copy { min-height: 44px; } .gl-shop-domain { min-height: 44px; } }
+@media (max-width: 700px) { .gl-shop .gl-si-head { grid-template-columns: auto minmax(0, 1fr); } .gl-shop .gl-shop-state { grid-column: 2; justify-self: start; } }
+@media (forced-colors: active) { .gl-shop-path.is-on { outline: 2px solid Highlight; } }

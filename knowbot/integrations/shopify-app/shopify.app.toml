@@ -1,0 +1,42 @@
+# KnowBot for Shopify: the app's configuration (Shopify CLI). Docs:
+#   https://shopify.dev/docs/apps/build/cli-for-apps/app-configuration
+#   https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance
+# No real ids are committed. `shopify app config link` writes the real client_id into this file on the owner's machine;
+# keep that change out of git (or run the deploy from CI with the id from KNOWBOT_SHOPIFY_CLIENT_ID). See SETUP.md.
+client_id = "REPLACE_WITH_KNOWBOT_SHOPIFY_CLIENT_ID"
+name = "KnowBot"
+handle = "knowbot"
+# The embedded app home, served by the KnowBot API (server/shopify.mjs)
+application_url = "https://agent.knowbot.app/api/shopify/app"
+embedded = true
+
+[build]
+automatically_update_urls_on_dev = false
+include_config_on_deploy = true
+
+[access_scopes]
+# The smallest set that works (App Store requirement 3.2):
+#   write_pixels          activate KnowBot's web pixel on the store (webPixelCreate / webPixelUpdate), for sale tracking
+#   read_customer_events  required by Shopify alongside write_pixels for webPixelCreate
+# Not needed: products are read from the storefront's public product feed (like the Studio's website import), the
+# app-data metafields and the plan need no scope, and the chat runs from the theme app embed.
+scopes = "write_pixels,read_customer_events"
+
+[auth]
+# Shopify-managed installation + token exchange: no OAuth redirect is used, but the field takes the app's own URL.
+redirect_urls = [ "https://agent.knowbot.app/api/shopify/app" ]
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled" ]
+  uri = "https://agent.knowbot.app/api/shopify/webhooks"
+
+  # Mandatory for the App Store; HMAC-verified, 401 when the signature is wrong (server/shopify.mjs)
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+  uri = "https://agent.knowbot.app/api/shopify/webhooks"
+
+[pos]
+embedded = false

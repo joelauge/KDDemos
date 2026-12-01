@@ -1,0 +1,5 @@
+# Theme app extension: the KnowBot app embed (chat bubble, voice, homepage search) on the storefront.
+# Docs: https://shopify.dev/docs/apps/build/online-store/theme-app-extensions/configuration
+name = "KnowBot theme"
+type = "theme"
+handle = "knowbot-theme"

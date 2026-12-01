@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="shopify-api-key" content="%CLIENT_ID%">
+<!-- App Bridge first, before any other script (App Store requirement 2.2.3) -->
+<script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>
+<title>KnowBot</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-configured="%CONFIGURED%">
+<main class="kb" aria-busy="true">
+  <header class="kb-head">
+    <h1>KnowBot</h1>
+    <p class="kb-sub">A chat bot for your store that answers only from your own products, pages and policies.</p>
+  </header>
+  <p class="kb-msg" id="kb-msg" role="status">Loading your store…</p>
+  <section class="kb-card" id="kb-plan" hidden aria-labelledby="kb-plan-t">
+    <h2 id="kb-plan-t">Choose a plan to start</h2>
+    <p>KnowBot is billed through Shopify. Pick a plan on Shopify's plan page, then come back here.</p>
+    <a class="kb-btn" id="kb-plan-go" target="_top" href="#">Choose a plan</a>
+  </section>
+  <section class="kb-card" id="kb-build" hidden aria-labelledby="kb-build-t">
+    <h2 id="kb-build-t">Build your bot</h2>
+    <p>KnowBot reads your store's products, pages and policies and makes your bot from them. It takes a few minutes.</p>
+    <button type="button" class="kb-btn" id="kb-build-go">Build your bot</button>
+  </section>
+  <section class="kb-card" id="kb-status" hidden aria-labelledby="kb-status-t">
+    <h2 id="kb-status-t">Your bot</h2>
+    <ul class="kb-list" id="kb-list"></ul>
+    <div class="kb-row">
+      <button type="button" class="kb-btn" id="kb-studio">Open KnowBot Studio</button>
+      <a class="kb-link" id="kb-studio-link" target="_blank" rel="noopener" hidden>Open KnowBot Studio in a new tab</a>
+    </div>
+    <details class="kb-more">
+      <summary>Where are my bot's files?</summary>
+      <p>Your bot answers only from your own files. When you go live, the Studio asks you to sign in to KnowDrive (free) and choose the store your files live in. You own them there, and they stay yours.</p>
+    </details>
+  </section>
+  <p class="kb-foot" %FOOT_HIDDEN%>Need help? <a href="%SUPPORT_URL%" target="_blank" rel="noopener">Support</a> · <a href="%PRIVACY_URL%" target="_blank" rel="noopener">Privacy</a></p>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -530,6 +530,12 @@ export async function checkout({ email, surfaces, interval } = {}) {
   return request('POST', trialPath('/checkout'), { body: { ...(email ? { email } : {}), ...(Array.isArray(surfaces) && surfaces.length ? { surfaces } : {}), ...(interval ? { interval } : {}) } });
 }
 
+/** GET /shopify -> the Set up Shopify card's facts (platform, store, the app, products, where the bot was seen). */
+export async function shopifyStatus() { return request('GET', trialPath('/shopify')); }
+/** PUT /shopify {shop}: the owner says their site is on Shopify (shows the card). */
+export async function shopifyMark(shop) { return request('PUT', trialPath('/shopify'), { body: { shop: String(shop || '') } }); }
+/** DELETE /shopify: hides the card again (only a store the owner named, never a detected one). */
+export async function shopifyUnmark() { return request('DELETE', trialPath('/shopify')); }
 /** GET /billing -> {mode, converted, billing}: the plan's status for the owner (trialing | active | past_due | canceled). */
 export async function billing() { return request('GET', trialPath('/billing')); }
 /** POST /billing/confirm -> {converted, billing, paid}: looks a finished checkout up (the return before the webhook). */

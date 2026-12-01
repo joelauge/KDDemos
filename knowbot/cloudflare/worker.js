@@ -57,6 +57,11 @@ export class KnowBotContainer extends Container {
         'KNOWBOT_PIPEDRIVE_CLIENT_ID', 'KNOWBOT_PIPEDRIVE_CLIENT_SECRET', 'KNOWBOT_ZOHO_CLIENT_ID', 'KNOWBOT_ZOHO_CLIENT_SECRET',
         'KNOWBOT_MAILCHIMP_CLIENT_ID', 'KNOWBOT_MAILCHIMP_CLIENT_SECRET', 'KNOWBOT_CONSTANTCONTACT_CLIENT_ID', 'KNOWBOT_CONSTANTCONTACT_CLIENT_SECRET',
         'KNOWBOT_CRM_REDIRECT_BASE', 'KNOWBOT_SALESFORCE_API_VERSION']),
+      // The KnowBot Shopify app (server/shopify.mjs): off unless its client id and secret are set (secrets). The Partner
+      // API org id and token read merchants' plans (secrets); the rest are plain vars: the app's GID and handle, the
+      // embed's handle, the App Store listing URL (the Studio's install button), support and privacy URLs, API version
+      ...pick(env, ['KNOWBOT_SHOPIFY_CLIENT_ID', 'KNOWBOT_SHOPIFY_CLIENT_SECRET', 'KNOWBOT_SHOPIFY_PARTNER_ORG_ID', 'KNOWBOT_SHOPIFY_PARTNER_TOKEN', 'KNOWBOT_SHOPIFY_APP_GID',
+        'KNOWBOT_SHOPIFY_APP_HANDLE', 'KNOWBOT_SHOPIFY_EMBED_HANDLE', 'KNOWBOT_SHOPIFY_INSTALL_URL', 'KNOWBOT_SHOPIFY_SUPPORT_URL', 'KNOWBOT_SHOPIFY_PRIVACY_URL', 'KNOWBOT_SHOPIFY_API_VERSION']),
     };
   }
 
