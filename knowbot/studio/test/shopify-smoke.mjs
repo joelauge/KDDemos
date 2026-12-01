@@ -12,7 +12,6 @@
 //      app shows the app steps Done, the theme editor deep link with activateAppId, and "Billed through Shopify"
 //   4. The path switch (With the app / By hand) by arrow keys
 //   5. Phone width (no horizontal scroll), light and dark; screenshots of every state
-//   6. The app home: no plan (the plan page), Build your bot, then the status list; light, dark, phone
 //
 //   npm run shopify:smoke                 # SHOTS=<dir> keeps the screenshots somewhere else (default: a temp dir)
 import path from 'node:path';
@@ -213,54 +212,15 @@ try {
   const SHOP = 'lumen-bikes.myshopify.com';
   F.shop(SHOP).primaryDomain = 'lumen-bikes.example';
   F.shop(SHOP).subscription = F.activeSub({ trialDays: 14, name: 'Pro' });
-  const appHome = async (page, { stay = false } = {}) => {
-    const tok = signSessionToken({ shop: SHOP, clientId: F.clientId, secret: F.clientSecret });
-    await page.route('https://cdn.shopify.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: '/* App Bridge stand-in: the smoke has no Shopify admin */' }));
-    await page.goto(`${devB.url}/api/shopify/app?shop=${SHOP}&host=x&embedded=1&id_token=${tok}${stay ? '&kb_stay=1' : ''}`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => document.querySelector('main')?.getAttribute('aria-busy') === 'false' || document.querySelector('#kb-msg.is-error'), null, { timeout: 20000 });
-  };
+  // the bot is built through the app's own route (the app home itself has its own smoke: shopify-home-smoke.mjs)
   let studioUrl = null;
   {
-    const ctx = await browser.newContext({ viewport: { width: 1000, height: 760 }, deviceScaleFactor: 2 });
-    const page = await ctx.newPage();
-    // a fresh shop with no plan: the app sends the merchant to the plan page
-    const NOPLAN = 'no-plan.myshopify.com';
-    let topNav = null;
-    await page.route('https://admin.shopify.com/**', (r) => { topNav = r.request().url(); return r.fulfill({ status: 200, contentType: 'text/html', body: '<h1>Plans</h1>' }); });
-    await page.route('https://cdn.shopify.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: '' }));
-    await page.goto(`${devB.url}/api/shopify/app?shop=${NOPLAN}&id_token=${signSessionToken({ shop: NOPLAN, clientId: F.clientId, secret: F.clientSecret })}`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => location.host.includes('admin.shopify.com'), null, { timeout: 15000 }).catch(() => {});
-    check('no plan: the app opens Shopify\'s plan page', /admin\.shopify\.com\/store\/no-plan\/charges\/knowbot\/pricing_plans/.test(topNav || ''), topNav);
-    await page.goto('about:blank');
-    await page.goto(`${devB.url}/api/shopify/app?shop=${NOPLAN}&kb_stay=1&id_token=${signSessionToken({ shop: NOPLAN, clientId: F.clientId, secret: F.clientSecret })}`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => document.querySelector('main')?.getAttribute('aria-busy') === 'false', null, { timeout: 15000 });
-    check('the plan card is shown', await page.locator('#kb-plan').isVisible());
-    await page.screenshot({ path: path.join(SHOTS, 'app-home-no-plan.png'), fullPage: true });
-    // the shop with a plan: Build your bot
-    await appHome(page);
-    check('with a plan: "Build your bot"', await page.locator('#kb-build-go').isVisible());
-    await page.screenshot({ path: path.join(SHOTS, 'app-home-build.png'), fullPage: true });
-    await page.locator('#kb-build-go').click();
-    await page.waitForSelector('#kb-status:not([hidden])', { timeout: 30000 });
-    studioUrl = await page.locator('#kb-studio-link').getAttribute('href');
-    check('built: the status list and a Studio link', /\?t=tr_[a-z2-7]{16}&k=/.test(studioUrl || ''), studioUrl);
-    const items = await page.locator('.kb-item').allTextContents();
-    check('status: plan, bot, chat on your store, sale tracking', items.length === 4 && /Plan.*Done/.test(items[0]) && /Sale tracking.*Done/.test(items[3]), items.join(' | '));
-    await injectAxe(page);
-    const ax = await page.evaluate(async () => (await window.axe.run(document.body, { runOnly: ['wcag2a', 'wcag2aa'] })).violations.map((v) => `${v.id}: ${v.nodes.length}`));
-    check('axe: the app home is clean', !ax.length, ax.join(', '));
-    await page.screenshot({ path: path.join(SHOTS, 'app-home-built-light.png'), fullPage: true });
-    await ctx.close();
-    for (const [theme, viewport, name] of [['dark', { width: 1000, height: 760 }, 'app-home-built-dark'], ['light', { width: 390, height: 844 }, 'app-home-built-phone']]) {
-      const c2 = await browser.newContext({ viewport, deviceScaleFactor: 2, colorScheme: theme });
-      const p2 = await c2.newPage();
-      await appHome(p2);
-      await p2.waitForSelector('#kb-status:not([hidden])', { timeout: 15000 });
-      if (theme === 'dark') { await injectAxe(p2); const a2 = await p2.evaluate(async () => (await window.axe.run(document.body, { runOnly: ['wcag2a', 'wcag2aa'] })).violations.map((v) => `${v.id}: ${v.nodes.length}`)); check('axe: the app home is clean (dark)', !a2.length, a2.join(', ')); }
-      else check('phone: no horizontal scroll in the app home', !(await p2.evaluate(() => document.scrollingElement.scrollWidth > innerWidth + 1)));
-      await p2.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
-      await c2.close();
-    }
+    const tok = signSessionToken({ shop: SHOP, clientId: F.clientId, secret: F.clientSecret });
+    const api = (p) => fetch(`${devB.url}/api/shopify/${p}`, { method: 'POST', headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' }, body: '{}' }).then((r) => r.json());
+    await api('session');
+    const b = await api('build');
+    studioUrl = b.studioUrl;
+    check('built through the app: a Studio link', /\?t=tr_[a-z2-7]{16}&k=/.test(studioUrl || ''), studioUrl);
   }
   {
     const t4 = await restore(devB, studioUrl);

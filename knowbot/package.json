@@ -23,6 +23,7 @@
     "ftue:smoke": "node studio/test/ftue-smoke.mjs",
     "kd:smoke": "node studio/test/kd-smoke.mjs",
     "shopify:smoke": "node studio/test/shopify-smoke.mjs",
+    "shopify:home:smoke": "node studio/test/shopify-home-smoke.mjs",
     "files:smoke": "node studio/test/files-smoke.mjs",
     "panel:smoke": "node studio/test/panel-smoke.mjs",
     "root:smoke": "node studio/test/root-smoke.mjs",

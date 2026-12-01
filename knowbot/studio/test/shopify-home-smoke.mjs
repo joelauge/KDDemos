@@ -1,0 +1,259 @@
+#!/usr/bin/env node
+// The Shopify app home (/api/shopify/app, integrations/shopify-app/web/) in a real browser (Playwright) against
+// studio/test/dev-server.mjs with the fake Shopify (server/test/fake-shopify.mjs) and the fake Shopify-shaped store.
+// App Bridge is stood in for (the smoke has no Shopify admin): the page falls back to the id_token Shopify puts in the
+// URL on first load, signed here like Shopify does. Never a real service.
+//
+//   1. No plan: the app opens Shopify's plan page; with kb_stay the plan card shows
+//   2. Step 1, What KnowBot found in your store: the shop named, Admin API counts per type, ticks, "Build your bot
+//      from N items" follows the ticks
+//   3. Step 2, building: live per-type progress, items read, atoms, product cards, "Just read", "You can leave this
+//      page"; a reload mid-build picks the import up
+//   4. Done: the summary, the knowledge map, Try your bot (an answer with its sources, then an off-topic refusal), Go
+//      live on your store (the theme editor's app embed, plan and billing, sale tracking)
+//   5. A storefront password: Step 1 says so; a Build's import fails and says how to fix it; Check again after it is
+//      off imports the store
+//   Each state: desktop 1280 and phone 390 (no horizontal scroll), light and dark, axe (WCAG A/AA), no em dashes, no
+//   generic Studio steps (no website address, no embed code, no checkout).
+//
+//   npm run shopify:home:smoke            # SHOTS=<dir> keeps the screenshots somewhere else (default: a temp dir)
+import path from 'node:path';
+import { promises as fsp } from 'node:fs';
+import { createRequire } from 'node:module';
+import { startDevServer } from './dev-server.mjs';
+import { outDir, injectAxe, watchErrors } from './smoke-util.mjs';
+import { signSessionToken } from '../../server/test/fake-shopify.mjs';
+
+delete process.env.KNOWDRIVE_API_KEY;
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const SHOTS = outDir('shopify-home', process.env.SHOTS);
+
+let failures = 0;
+const check = (name, ok, detail = '') => { console.log(`  [${ok ? 'ok  ' : 'FAIL'}] ${name}${detail ? ` · ${String(detail).slice(0, 240)}` : ''}`); if (!ok) failures++; return ok; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const DESKTOP = { width: 1280, height: 900 }, PHONE = { width: 390, height: 844 };
+const SCOPES = 'write_pixels,read_customer_events,read_products,read_content,read_legal_policies';
+
+let browser, dev;
+const contexts = [];
+async function open(shop, { theme = 'light', viewport = DESKTOP, stay = false, wait = true } = {}) {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 2, colorScheme: theme });
+  contexts.push(context);
+  const page = await context.newPage();
+  const errors = watchErrors(page, { allow: [/admin\.shopify\.com|myshopify\.com|cdn\.shopify\.com|lumen-bikes\.example/] });
+  await page.route('https://cdn.shopify.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: '/* App Bridge stand-in */' }));
+  await page.route('https://admin.shopify.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<h1>Shopify admin</h1>' }));
+  const go = async () => {
+    const tok = signSessionToken({ shop, clientId: dev.shopify.clientId, secret: dev.shopify.clientSecret });
+    await page.goto(`${dev.url}/api/shopify/app?shop=${shop}&host=x&embedded=1&id_token=${tok}${stay ? '&kb_stay=1' : ''}`, { waitUntil: 'domcontentloaded' });
+    if (wait) await page.waitForFunction(() => document.querySelector('main')?.getAttribute('aria-busy') === 'false' || document.querySelector('#kb-msg.is-error'), null, { timeout: 30000 });
+  };
+  await go();
+  return { context, page, errors, reload: go };
+}
+const visible = (page, sel) => page.locator(sel).isVisible();
+const text = (page, sel) => page.locator(sel).innerText();
+async function axe(page, label) {
+  try {
+    await injectAxe(page);
+    const v = await page.evaluate(async () => (await window.axe.run(document.body, { runOnly: ['wcag2a', 'wcag2aa'] })).violations.map((x) => `${x.id}: ${x.nodes.length} (${x.nodes[0]?.target})`));
+    check(`axe: no WCAG A/AA violations (${label})`, !v.length, v.join(', '));
+  } catch (e) { check(`axe ran (${label})`, false, e.message); }
+}
+async function hygiene(page, label) {
+  const body = await page.evaluate(() => document.body.innerText);
+  check(`no em dashes (${label})`, !/—/.test(body));
+  check(`no generic Studio steps: no website address, embed code, checkout (${label})`, !/paste|your website address|embed code|checkout|Stripe|enter a (store|site) url/i.test(body), (body.match(/paste|website address|embed code|checkout|Stripe/i) || [])[0]);
+  const vendors = (body.match(/\b(Polaris|Google|Anthropic|Claude|OpenAI|Stripe|Twilio)\b/g) || []);
+  check(`no vendor names beyond Shopify (${label})`, !vendors.length, vendors.join(', '));
+}
+async function noScroll(page, label) {
+  check(`phone: no horizontal scroll (${label})`, !(await page.evaluate(() => document.scrollingElement.scrollWidth > innerWidth + 1)));
+}
+const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
+async function waitFor(page, fn, arg, timeout = 60000) { try { await page.waitForFunction(fn, arg, { timeout }); return true; } catch { return false; } }
+
+try {
+  await fsp.mkdir(SHOTS, { recursive: true });
+  browser = await chromium.launch({ headless: !process.env.HEADED });
+  dev = await startDevServer({ speed: 8, shopify: true });
+  const F = dev.shopify;
+  const SHOP = 'lumen-bikes.myshopify.com', LOCK = 'lumen-dev.myshopify.com', NOPLAN = 'no-plan.myshopify.com';
+  for (const [s, name] of [[SHOP, 'Lumen Bikes'], [LOCK, 'Lumen Bikes (dev)'], [NOPLAN, 'No Plan Shop']]) { F.shop(s).name = name; F.shop(s).scope = SCOPES; F.shop(s).primaryDomain = s.replace('.myshopify.com', '.example'); }
+  F.shop(SHOP).primaryDomain = 'lumen-bikes.example';
+  F.shop(SHOP).counts = { products: 5, variants: 7, collections: 2, pages: 3, articles: 4, policies: ['REFUND_POLICY', 'SHIPPING_POLICY', 'PRIVACY_POLICY', 'TERMS_OF_SERVICE'] };
+  F.shop(SHOP).subscription = F.activeSub({ trialDays: 14, name: 'Pro' });
+  F.shop(LOCK).subscription = F.activeSub({ trialDays: 14, name: 'Pro' });
+
+  console.log('1. No plan: the plan page');
+  {
+    const A = await open(NOPLAN, { wait: false });
+    const went = await waitFor(A.page, () => location.host.includes('admin.shopify.com'), null, 15000);
+    check('no plan: the app opens Shopify\'s plan page', went && /\/store\/no-plan\/charges\/knowbot\/pricing_plans/.test(A.page.url()), A.page.url());
+    const B = await open(NOPLAN, { stay: true });
+    check('kb_stay: the plan card', await visible(B.page, '#kb-plan'));
+    check('the shop is named in the header', /No Plan Shop/.test(await text(B.page, '#kb-shop')));
+    await shot(B.page, '0-no-plan-desktop');
+  }
+
+  console.log('2. Step 1: what KnowBot found in your store');
+  const scan = async (page) => { await waitFor(page, () => document.querySelectorAll('#kb-scan-types .kb-type-n:not(.is-loading)').length >= 5, null, 30000); };
+  const A = await open(SHOP);
+  await scan(A.page);
+  {
+    check('Step 1 shows', await visible(A.page, '#kb-scan'));
+    const head = await text(A.page, '#kb-shop');
+    check('the shop is named: name and myshopify domain', /Lumen Bikes/.test(head) && /lumen-bikes\.myshopify\.com/.test(head), head);
+    const rows = await A.page.$$eval('#kb-scan-types .kb-type', (els) => els.map((e) => [e.querySelector('b').textContent, e.querySelector('.kb-type-n').textContent, e.querySelector('input').checked, e.querySelector('small').textContent]));
+    check('counts per type from the store (Admin API)', JSON.stringify(rows.map((r) => [r[0], r[1]])) === JSON.stringify([['Products', '5'], ['Collections', '2'], ['Pages', '3'], ['Blog posts', '4'], ['Policies', '4']]), JSON.stringify(rows));
+    check('details: variants, policy names', rows[0][3] === '7 variants' && rows[4][3] === 'Returns, Shipping, Privacy, Terms', JSON.stringify(rows.map((r) => r[3])));
+    check('every type is ticked', rows.every((r) => r[2]));
+    check('"Build your bot from 18 items"', (await text(A.page, '#kb-build-go')) === 'Build your bot from 18 items', await text(A.page, '#kb-build-go'));
+    check('no website address is asked for', !(await A.page.locator('input[type="url"], input[name*="url" i]').count()));
+    await hygiene(A.page, 'step 1');
+    await axe(A.page, 'step 1, light');
+    await shot(A.page, '1-found-desktop');
+    await A.page.locator('label[for="kb-t-blog"]').click();
+    check('untick Blog posts: "from 14 items"', (await text(A.page, '#kb-build-go')) === 'Build your bot from 14 items', await text(A.page, '#kb-build-go'));
+    await A.page.keyboard.press('Space'); // focus stays on the checkbox: Space ticks it again
+    check('keyboard: Space ticks it again', (await text(A.page, '#kb-build-go')) === 'Build your bot from 18 items', await text(A.page, '#kb-build-go'));
+    for (const [theme, viewport, name] of [['light', PHONE, '1-found-phone'], ['dark', DESKTOP, '1-found-desktop-dark'], ['dark', PHONE, '1-found-phone-dark']]) {
+      const P = await open(SHOP, { theme, viewport });
+      await scan(P.page);
+      if (viewport === PHONE) await noScroll(P.page, name);
+      if (theme === 'dark' && viewport === DESKTOP) await axe(P.page, 'step 1, dark');
+      await shot(P.page, name);
+      await P.context.close();
+    }
+  }
+
+  console.log('3. Step 2: building, live');
+  {
+    dev.shop.setDelay(450); // a slower storefront, so the live view can be watched
+    await A.page.locator('#kb-build-go').click();
+    check('the live view shows', await waitFor(A.page, () => !document.getElementById('kb-run').hidden, null, 30000));
+    // a reload (here: the page opened again, at phone width) picks the running import up
+    const P = await open(SHOP, { viewport: PHONE });
+    check('a reload mid-build picks the import up', await waitFor(P.page, () => !document.getElementById('kb-run').hidden, null, 10000));
+    const D = await open(SHOP, { theme: 'dark' });
+    if (check('dark: the live view', await waitFor(D.page, () => !document.getElementById('kb-run').hidden && document.querySelectorAll('#kb-run-recent .kb-r-t').length > 0, null, 15000))) { await axe(D.page, 'building, dark'); await shot(D.page, '2-building-desktop-dark'); }
+    await D.context.close();
+    await waitFor(A.page, () => (document.querySelectorAll('#kb-run-recent .kb-r-t').length > 0 && Number(document.getElementById('kb-run-read').textContent.replace(/,/g, '')) > 0) || document.getElementById('kb-run').hidden, null, 40000);
+    const run = await A.page.evaluate(() => ({ title: document.getElementById('kb-run-t').textContent, read: document.getElementById('kb-run-read').textContent, of: document.getElementById('kb-run-of').textContent,
+      kinds: [...document.querySelectorAll('#kb-run-kinds li')].map((l) => l.innerText.replace(/\s+/g, ' ')), recent: document.querySelectorAll('#kb-run-recent .kb-r-t').length, hidden: document.getElementById('kb-run').hidden,
+      leave: document.querySelector('.kb-leave').textContent, time: document.getElementById('kb-run-time').textContent }));
+    check('still building (the storefront is slow)', !run.hidden, JSON.stringify(run));
+    check('the shop is named in the title', /Lumen Bikes/.test(run.title), run.title);
+    check('items read of the total', Number(run.read) > 0 && /of \d+/.test(run.of), `${run.read}${run.of}`);
+    check('per-type rows with done / total (the types the storefront has)', run.kinds.length >= 3 && run.kinds.every((k) => /\d+ \/ [1-9]\d*/.test(k)), run.kinds.join(' | '));
+    check('"Just read" lists items', run.recent > 0);
+    check('"You can leave this page. It keeps going"', /You can leave this page\. It keeps going/.test(run.leave));
+    check('a running clock', /^\d+:\d\d$/.test(run.time), run.time);
+    await hygiene(A.page, 'building');
+    await axe(A.page, 'building, light');
+    await shot(A.page, '2-building-desktop');
+    await waitFor(P.page, () => document.querySelectorAll('#kb-run-recent .kb-r-t').length > 0, null, 10000);
+    await noScroll(P.page, 'building');
+    await shot(P.page, '2-building-phone');
+    await P.context.close();
+    dev.shop.setDelay(0);
+  }
+
+  console.log('4. Done: the summary, Try your bot, Go live on your store');
+  {
+    check('the summary shows', await waitFor(A.page, () => !document.getElementById('kb-done').hidden, null, 120000));
+    check('every item learnt (Ready)', await waitFor(A.page, () => document.getElementById('kb-done-chip').textContent === 'Ready', null, 60000), await text(A.page, '#kb-done-chip'));
+    const d = await A.page.evaluate(() => ({ title: document.getElementById('kb-done-t').textContent, read: document.getElementById('kb-done-read').textContent, atoms: document.getElementById('kb-done-atoms').textContent,
+      cards: document.getElementById('kb-done-cards').textContent, fail: document.getElementById('kb-done-fail').textContent, map: document.querySelectorAll('#kb-map i').length,
+      legend: [...document.querySelectorAll('#kb-legend li')].map((l) => l.textContent), sugs: [...document.querySelectorAll('#kb-sugs .kb-sug')].map((b) => b.textContent),
+      steps: [...document.querySelectorAll('#kb-list .kb-item')].map((l) => l.innerText.replace(/\s+/g, ' ')), links: [...document.querySelectorAll('#kb-list a')].map((a) => a.href) }));
+    check('"Your bot knows Lumen Bikes"', d.title === 'Your bot knows Lumen Bikes', d.title);
+    check('items, atoms and product cards counted', Number(d.read) >= 5 && Number(d.atoms.replace(/,/g, '')) > 0 && Number(d.cards) >= 5, JSON.stringify(d));
+    check('the knowledge map: one square per item', d.map >= Number(d.read), `${d.map} squares`);
+    check('the legend: ingested items per type', d.legend.length >= 3 && d.legend.some((l) => /^Products\d+$/.test(l)) && !d.legend.some((l) => /\D0$/.test(l)), d.legend.join(' | '));
+    check('Try your bot: questions about the store\'s own products and policies, and an off-topic test', d.sugs.some((s) => /Trail Pro|Commuter|E-City|Kids|Gravel/.test(s)) && d.sugs.some((s) => /return policy/.test(s)) && d.sugs.some((s) => /^Off-topic test/.test(s)), d.sugs.join(' | '));
+    check('Go live: theme, plan and billing, sale tracking, your bot', d.steps.length === 4 && /Turn on in your theme/.test(d.steps[0]) && /Chat and search/.test(d.steps[0]) && /Plan and billing.*Pro.*Billed through Shopify/.test(d.steps[1]) && /Sale tracking.*Done/.test(d.steps[2]), d.steps.join(' | '));
+    check('the theme editor deep link (app embed on)', d.links.some((h) => /lumen-bikes\.myshopify\.com\/admin\/themes\/current\/editor\?context=apps.*activateAppId=/.test(h)), d.links.join(' '));
+    check('Manage plan: Shopify\'s plan page', d.links.some((h) => /admin\.shopify\.com\/store\/lumen-bikes\/charges\/knowbot\/pricing_plans/.test(h)));
+    await hygiene(A.page, 'done');
+    await axe(A.page, 'done, light');
+    await shot(A.page, '3-done-desktop');
+    // Try your bot: a product question, then the off-topic test
+    await A.page.locator('#kb-sugs .kb-sug').first().click();
+    await waitFor(A.page, () => !/Looking in your store/.test(document.querySelector('#kb-answer .kb-a-text')?.textContent || 'Looking in your store'), null, 30000);
+    const a1 = await A.page.evaluate(() => ({ chip: document.querySelector('#kb-answer .kb-chip')?.textContent, text: document.querySelector('#kb-answer .kb-a-text')?.textContent, srcs: [...document.querySelectorAll('#kb-answer .kb-srcs li')].map((l) => l.textContent) }));
+    check('an answer from the store, with its sources', /Answered from \d+ source/.test(a1.chip || '') && a1.srcs.length > 0 && a1.text.length > 10, JSON.stringify(a1));
+    check('the answer\'s links are links (no Markdown shown)', !/\]\(http/.test(a1.text) && !/\*\*/.test(a1.text), a1.text.slice(0, 160));
+    await axe(A.page, 'try your bot');
+    await A.page.locator('#kb-try').screenshot({ path: path.join(SHOTS, '3-try-answer-desktop.png') });
+    await A.page.locator('#kb-sugs .kb-sug.is-off').click();
+    await waitFor(A.page, () => /Not in your store|Answered/.test(document.querySelector('#kb-answer .kb-chip')?.textContent || '') && /weather/i.test(document.querySelector('#kb-answer .kb-a-q')?.textContent || ''), null, 30000);
+    const a2 = await A.page.evaluate(() => ({ chip: document.querySelector('#kb-answer .kb-chip')?.textContent, text: document.querySelector('#kb-answer .kb-a-text')?.textContent, refused: document.getElementById('kb-answer').classList.contains('is-refused') }));
+    check('the off-topic test is refused, and says so', a2.refused && /Not in your store/.test(a2.chip), JSON.stringify(a2));
+    await A.page.locator('#kb-try').screenshot({ path: path.join(SHOTS, '3-try-refused-desktop.png') });
+    for (const [theme, viewport, name] of [['light', PHONE, '3-done-phone'], ['dark', DESKTOP, '3-done-desktop-dark'], ['dark', PHONE, '3-done-phone-dark']]) {
+      const P = await open(SHOP, { theme, viewport });
+      await waitFor(P.page, () => !document.getElementById('kb-done').hidden, null, 15000);
+      if (viewport === PHONE) await noScroll(P.page, name);
+      if (theme === 'dark' && viewport === DESKTOP) await axe(P.page, 'done, dark');
+      if (name === '3-done-phone') {
+        await P.page.locator('#kb-q').fill('What is your return policy?');
+        await P.page.locator('#kb-ask-go').click();
+        await waitFor(P.page, () => /Answered|Not in your store/.test(document.querySelector('#kb-answer .kb-chip')?.textContent || ''), null, 30000);
+        await noScroll(P.page, 'try your bot');
+        await P.page.locator('#kb-try').screenshot({ path: path.join(SHOTS, '3-try-answer-phone.png') });
+      }
+      await shot(P.page, name);
+      await P.context.close();
+    }
+    check('no unexpected errors on the page', !A.errors.length, A.errors.join(' | '));
+    check('no "Loading" line left once loaded', !(await visible(A.page, '#kb-msg')));
+  }
+
+  console.log('5. A storefront password');
+  {
+    dev.shop.setLocked(true);
+    const L = await open(LOCK);
+    await waitFor(L.page, () => !document.getElementById('kb-locked').hidden, null, 30000);
+    const lt = await text(L.page, '#kb-locked');
+    check('Step 1 says the storefront has a password, and how to turn it off', /password/.test(lt) && /Online Store > Preferences/.test(lt) && /Restrict access to visitors with the password/.test(lt), lt.slice(0, 200));
+    check('the Preferences deep link', /admin\.shopify\.com\/store\/lumen-dev\/online_store\/preferences/.test(await L.page.locator('#kb-locked-prefs').getAttribute('href')));
+    check('Build is off while it has a password', await L.page.locator('#kb-build-go').isDisabled());
+    await hygiene(L.page, 'locked');
+    await axe(L.page, 'locked, light');
+    await shot(L.page, '4-locked-step1-desktop');
+    const P = await open(LOCK, { viewport: PHONE });
+    await waitFor(P.page, () => !document.getElementById('kb-locked').hidden, null, 15000);
+    await noScroll(P.page, 'locked');
+    await shot(P.page, '4-locked-step1-phone');
+    await P.context.close();
+    // a Build anyway (an import started before the password went on): the import fails and says why
+    const tok = signSessionToken({ shop: LOCK, clientId: F.clientId, secret: F.clientSecret });
+    await fetch(`${dev.url}/api/shopify/build`, { method: 'POST', headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' }, body: '{}' }).then((r) => r.text());
+    await L.reload();
+    const failed = await waitFor(L.page, () => !document.getElementById('kb-locked').hidden && document.getElementById('kb-scan').hidden, null, 60000);
+    if (!failed) await L.reload();
+    check('after Build: the import stopped on the password, and says how to fix it', await waitFor(L.page, () => !document.getElementById('kb-locked').hidden && /Lumen Bikes \(dev\)/.test(document.getElementById('kb-locked-t').textContent), null, 60000), await text(L.page, '#kb-locked-t'));
+    await axe(L.page, 'import error, light');
+    await shot(L.page, '4-locked-error-desktop');
+    const D = await open(LOCK, { theme: 'dark', viewport: PHONE });
+    await waitFor(D.page, () => !document.getElementById('kb-locked').hidden, null, 15000);
+    await noScroll(D.page, 'import error');
+    await shot(D.page, '4-locked-error-phone-dark');
+    await D.context.close();
+    // the merchant turns the password off and presses Check again: the store is imported
+    dev.shop.setLocked(false);
+    await L.page.locator('#kb-locked-again').click();
+    check('Check again: the import runs and finishes', await waitFor(L.page, () => !document.getElementById('kb-done').hidden, null, 120000));
+  }
+} catch (e) {
+  console.error(e);
+  failures++;
+} finally {
+  for (const c of contexts) await c.close().catch(() => {});
+  await browser?.close();
+  await dev?.close().catch(() => {});
+}
+console.log(`\nshopify home smoke: ${failures ? `${failures} FAILED` : 'all passed'} · screenshots in ${SHOTS}`);
+process.exit(failures ? 1 : 0);

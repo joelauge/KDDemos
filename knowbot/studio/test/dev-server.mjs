@@ -93,9 +93,14 @@ export async function startFakeStore({ host = '127.0.0.1' } = {}) {
   };
   const overrides = new Map();
   let delayMs = 0;   // setDelay(ms): every answer waits (the smoke stops an import during a slow discovery)
+  let locked = false; // setLocked(on): the storefront password is on (a development store): every page goes to /password
   const srv = http.createServer(async (req, res) => {
     if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
     const u = new URL(req.url, 'http://x');
+    if (locked && u.pathname !== '/robots.txt') {
+      if (u.pathname === '/password') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(page('Opening soon', '<form method="post" action="/password"><input type="password" name="password"></form>').replace('<body>', '<body class="template-password">')); }
+      res.writeHead(302, { location: '/password' }); return res.end();
+    }
     const img = /^\/cdn\/shop\/files\/([a-z0-9-]+)\.svg$/.exec(u.pathname);
     if (img && HUES[img[1]]) { res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=3600' }); return res.end(bikeSvg(img[1])); }
     // setPage(path, {title, body} | null): the page changed (or is gone) after an import (the files smoke refreshes it)
@@ -112,7 +117,7 @@ export async function startFakeStore({ host = '127.0.0.1' } = {}) {
   srv.on('clientError', (e, sock) => { try { sock.destroy(); } catch {} });
   await new Promise((r) => srv.listen(0, host, r));
   const port = srv.address().port;
-  return { url: `http://${host}:${port}`, port, setDelay: (ms) => { delayMs = Math.max(0, Number(ms) || 0); }, setPage: (p, o) => { if (o === undefined) overrides.delete(p); else overrides.set(p, o); }, close: () => { srv.closeAllConnections?.(); return new Promise((r) => srv.close(() => r())); } };
+  return { url: `http://${host}:${port}`, port, setDelay: (ms) => { delayMs = Math.max(0, Number(ms) || 0); }, setLocked: (on) => { locked = !!on; }, setPage: (p, o) => { if (o === undefined) overrides.delete(p); else overrides.set(p, o); }, close: () => { srv.closeAllConnections?.(); return new Promise((r) => srv.close(() => r())); } };
 }
 
 function assertLoopback(u, what = 'KNOWDRIVE_BASE_URL') {

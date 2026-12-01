@@ -6538,11 +6538,99 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     if (!T.expiresAt || !T.specLoaded) { if (!had) trials.delete(id); return null; }
     return T;
   };
+  /**
+   * True when a Shopify storefront is behind its storefront password (common on development stores): its home page
+   * redirects to /password, or answers with the password page. One request through the importer's own fetcher (same
+   * address checks and robots.txt). Anything else (an error, a normal page) → false.
+   */
+  async function shopifyStorefrontLocked(url, signal) {
+    try {
+      const start = normalizeStoreUrl(url);
+      const f = createStoreFetcher({ ...(o.storeNet || {}), budgetMs: 15000, signal });
+      f.allowSite(start.hostname);
+      const r = await f.fetch(`${start.origin}/`, { anyHost: true, accept: 'text/html,application/xhtml+xml' });
+      let p = '';
+      try { p = new URL(r.url).pathname; } catch { /* keep '' */ }
+      if (/^\/password\/?$/.test(p)) return true;
+      const html = r.text().slice(0, 200000);
+      return (r.status === 401 || r.ok) && /<form[^>]+action=["'][^"']*\/password["']/i.test(html) && /template-password|storefront_password|name=["']password["']/i.test(html);
+    } catch { return false; }
+  }
+  /** The page kinds the merchant ticked → the import's kinds (null: every kind). */
+  const shopifyKinds = (kinds) => { const k = Array.isArray(kinds) ? [...new Set(kinds.filter((x) => STORE_KINDS.includes(x)))] : []; return k.length && k.length < STORE_KINDS.length ? k : null; };
+  const SHOPIFY_RECENT = 8, SHOPIFY_FAILURES = 20, SHOPIFY_MAP = 400;
+  const SHOPIFY_STAGE = (s) => (s === 'ready' ? 'ready' : s === 'failed' ? 'failed' : s === 'uploaded' ? 'waiting' : 'reading');
+  /**
+   * The bot's website import for the app home, from what the Studio already keeps: the persisted job (flags.storeJob,
+   * which survives a restart; reading it resumes an interrupted job like GET /store does), the live job's latest
+   * events, and the import's files with their stages and atoms.
+   * → { state: none|running|done|error|cancelled, startedAt, finishedAt, elapsedMs, kinds: {kind: {total, done}},
+   *     total, done, files: {total, ready, reading, waiting, failed}, atoms: {ready, found}, products, recent: [...],
+   *     failures: [...], leftOut: {time, quota, failed, skipped}, map: [[kind, stage]], error: {code, message} | null }
+   */
+  async function shopifyProgress(id) {
+    const T = await liveBot(id);
+    if (!T) return null;
+    try { await resumeStoreJob(T); } catch { /* the next poll tries again */ }
+    const pj = T.flags.storeJob || null;
+    const job = T.storeJob && (!pj || T.storeJob.id === pj.id) ? T.storeJob : null;
+    if (!pj && !job) return { state: 'none' };
+    const running = job?.state === 'running';
+    const state = running ? 'running' : pj?.state === 'running' ? 'running' : pj?.state || job?.state || 'none';
+    const last = (ev) => (job ? [...job.events].reverse().find((e) => e.event === ev)?.data || null : null);
+    const reading = running ? last('reading') : null;
+    const plan = pj?.plan || last('plan')?.counts || null;
+    const written = { ...(pj?.done || {}) };
+    const kinds = {};
+    const only = pj?.kinds || job?.kinds || null;   // the kinds the merchant ticked (null: every kind)
+    for (const k of STORE_KINDS) {
+      if (only && !only.includes(k)) continue;
+      let done = Number(written[k]) || 0;
+      if (running) done = Math.max(done, Number(reading?.read?.[k]) || 0);
+      const total = Math.max(Number(plan?.[k]) || 0, done);
+      if (total || done) kinds[k] = { total, done: running ? Math.min(done, total) : done };
+    }
+    const files = (await filesOf(T, { maxAgeMs: 3000 }).catch(() => [])).filter((f) => f.origin === 'store');
+    const byId = new Map(files.map((f) => [f.id, f]));
+    const fc = { total: files.length, ready: 0, reading: 0, waiting: 0, failed: 0 };
+    let atomsReady = 0, atomsFound = 0;
+    for (const f of files) { fc[SHOPIFY_STAGE(f.stage)]++; atomsFound += f.atoms || 0; if (f.stage === 'ready') atomsReady += f.atoms || 0; }
+    const titleOf = (f, man) => String(man?.title || f?.name || man?.name || 'Page').replace(/\.(md|pdf)$/i, '').replace(/^.*? · /, '').slice(0, 120);
+    // the most recent pages read: the import's manifest is in upload order; after a restart the files are
+    const man = T.storeManifest ? [...T.storeManifest.entries()].filter(([fid]) => byId.has(fid)) : [];
+    const recentSrc = man.length ? man.slice(-SHOPIFY_RECENT).reverse().map(([fid, m]) => [byId.get(fid), m]) : files.slice(-SHOPIFY_RECENT).reverse().map((f) => [f, null]);
+    const recent = recentSrc.map(([f, m]) => ({ title: titleOf(f, m), kind: m?.kind || f.page || 'page', url: m?.url || f.url || null, stage: SHOPIFY_STAGE(f.stage), atoms: f.atoms || 0 }));
+    const failures = files.filter((f) => f.stage === 'failed').slice(0, SHOPIFY_FAILURES)
+      .map((f) => ({ title: titleOf(f, T.storeManifest?.get(f.id)), kind: f.page || 'page', url: T.storeManifest?.get(f.id)?.url || f.url || null, why: f.error?.message || 'This page could not be read.' }));
+    const sum = (o2) => Object.values(o2 || {}).reduce((n, x) => n + (Number(x) || 0), 0);
+    const lo = T.flags.storeLast?.leftOut || last('done')?.report?.leftOut || null;
+    const skipped = last('done')?.report?.skipped || null;
+    const leftOut = { time: sum(lo?.time), quota: sum(lo?.quota), failed: sum(lo?.failed), skipped: skipped ? (skipped.failed || 0) + (skipped.robots || 0) : 0 };
+    const firstPage = (k) => { for (const [fid, m] of man) if (m.kind === k && byId.get(fid)?.stage !== 'failed') return titleOf(byId.get(fid), m); return null; };
+    let error = null;
+    if (state === 'error') {
+      const e = last('error');
+      const code = pj?.error || e?.code || 'upstream';
+      error = { code, message: e?.message || STORE_ERROR_COPY[code] || STORE_ERROR_COPY.upstream };
+    }
+    const startedAt = Number(pj?.startedAt || job?.startedAt) || null;
+    const finishedAt = Number(pj?.finishedAt || job?.finishedAt) || null;
+    const elapsedMs = running && job ? jobActiveMs(T, job) : Number(pj?.activeMs) || (startedAt && finishedAt ? finishedAt - startedAt : 0);
+    const KIDX = Object.fromEntries(STORE_KINDS.map((k, i) => [k, i]));
+    return {
+      state, startedAt: startedAt ? new Date(startedAt).toISOString() : null, finishedAt: finishedAt ? new Date(finishedAt).toISOString() : null, elapsedMs: Math.max(0, Math.round(elapsedMs)),
+      kinds, total: Math.max(Number(pj?.total) || 0, Object.values(kinds).reduce((n, v) => n + v.total, 0)), done: Object.values(kinds).reduce((n, v) => n + v.done, 0),
+      files: fc, atoms: { ready: atomsReady, found: atomsFound }, products: Number(T.storeProducts?.size ?? T.flags.storeProducts?.n) || 0,
+      recent, failures, leftOut, error, sample: { product: firstPage('product'), policy: firstPage('policy') },
+      only,
+      map: files.slice(0, SHOPIFY_MAP).map((f) => [KIDX[f.page] ?? KIDX.page, SHOPIFY_STAGE(f.stage)]), kindOrder: STORE_KINDS,
+    };
+  }
   const SHOPIFY_EXTEND_DAYS = 30;
   /** The Studio's side of the Shopify app: bots made from a shop, linked to it, billed through its plan. */
   const shopifyBots = {
     /** "Build your bot": a new bot named after the shop, importing its storefront (the Studio's website import). */
-    async create({ shop, url, name }) {
+    async create({ shop, url, name, kinds = null }) {
       const tid = `tr_${randB32(16)}`;
       const T = newTrialState(tid, now() + ttlDays * DAY);
       T.specLoaded = true;
@@ -6550,7 +6638,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       if (name) { try { const r = validatePatch({ name: String(name).slice(0, 60) }, T.spec, { floorMin: floorDefault }); if (r.diff.length) T.spec = r.next; } catch { /* the default name */ } }
       T.flags.shopify = { shop, linkedAt: new Date(now()).toISOString(), via: 'app' };
       await flushSpec(T);
-      try { await startStoreJob(T, { url, wellFormed: true }); } catch (e) { log(`[shopify] import for ${tid} did not start: ${e.message}`); }
+      try { await startStoreJob(T, { url, kinds: shopifyKinds(kinds), wellFormed: true }); } catch (e) { log(`[shopify] import for ${tid} did not start: ${e.message}`); }
       log(`[shopify] bot ${tid} made for ${shop}`);
       return tid;
     },
@@ -6587,6 +6675,28 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       const T = await liveBot(id);
       return T ? `${siteUrl}/?t=${encodeURIComponent(id)}&k=${encodeURIComponent(signRestore(id, liveExpiry(T, T.expiresAt)))}` : null;
     },
+    /**
+     * The app home's "what KnowBot will read": the website import's own finder (planOnly: robots, sitemaps and feed
+     * totals; nothing is read, written or charged), after a one-request check that the storefront is not behind
+     * Shopify's storefront password. → { locked, platform, name, counts: {kind: n}, total, approx, upTo }.
+     */
+    async plan({ url, signal }) {
+      const r = await importStore(url, { planOnly: true, signal, net: o.storeNet, budgetMs: Math.min(storeBudgetMs, 90000) });
+      const counts = Object.fromEntries(STORE_KINDS.map((k) => [k, Number(r.plan?.counts?.[k]) || 0]));
+      return { platform: r.platform || null, name: r.name || null, counts, total: Object.values(counts).reduce((a, b) => a + b, 0), approx: !!r.plan?.approx, upTo: r.plan?.upTo || null };
+    },
+    locked: (url, signal) => shopifyStorefrontLocked(url, signal),
+    /** Import the store again (after a failed import, or the storefront password was taken off). 409 while one runs. */
+    async reimport(id, { url, kinds = null }) {
+      const T = await liveBot(id);
+      if (!T) throw new StudioError(404, 'not_found', 'Build your bot first.');
+      if (T.kdLink?.home) throw new StudioError(409, 'import_live', 'This bot is live. Update its pages from KnowBot Studio.');
+      if (T.storeJob?.state === 'running') return { started: false, running: true };
+      await startStoreJob(T, { url, kinds: shopifyKinds(kinds), wellFormed: true });
+      return { started: true };
+    },
+    /** The app home's live import view: the bot's website import (running or last) and its files' stages. */
+    progress: (id) => shopifyProgress(id),
     findContact: async (id, contact) => (typeof o.leads?.findContact === 'function' ? o.leads.findContact(id, contact) : []),
     redactContact: async (id, contact) => (typeof o.leads?.redactContact === 'function' ? o.leads.redactContact(id, contact) : 0),
     /** shop/redact: the shop's data goes. An unlaunched bot (its files in KnowBot's store) is deleted with it; a launched

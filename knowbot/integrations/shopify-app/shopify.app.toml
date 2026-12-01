@@ -18,9 +18,15 @@ include_config_on_deploy = true
 # The smallest set that works (App Store requirement 3.2):
 #   write_pixels          activate KnowBot's web pixel on the store (webPixelCreate / webPixelUpdate), for sale tracking
 #   read_customer_events  required by Shopify alongside write_pixels for webPixelCreate
-# Not needed: products are read from the storefront's public product feed (like the Studio's website import), the
-# app-data metafields and the plan need no scope, and the chat runs from the theme app embed.
-scopes = "write_pixels,read_customer_events"
+#   read_products         the app home counts the store's products, variants and collections before the import
+#   read_content          ... its pages and blog articles
+#   read_legal_policies   ... its policies (shipping, returns, privacy, terms)
+# The three read scopes only COUNT what the store has (server/shopify.mjs discover), so the merchant sees and picks
+# what the bot will learn before it starts; the pages themselves are read from the public storefront (the Studio's
+# website import). A shop installed before these scopes were added keeps working: the counts then come from the
+# storefront until the merchant approves the new scopes.
+# Not needed: the app-data metafields and the plan need no scope, and the chat runs from the theme app embed.
+scopes = "write_pixels,read_customer_events,read_products,read_content,read_legal_policies"
 
 [auth]
 # Shopify-managed installation + token exchange: no OAuth redirect is used, but the field takes the app's own URL.

@@ -3,6 +3,7 @@
 // Shopify-shaped storefront. Never calls Shopify.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { verifySessionToken, webhookHmacValid, planStateOf, planPageUrl, themeEditorUrl, normalizeShop, normalizeDomain, shopifyConfigOf } from '../shopify.mjs';
 import { billingPublic, billingPaused } from '../billing.mjs';
 import { startFakeShopify, signSessionToken, signWebhook } from './fake-shopify.mjs';
@@ -349,5 +350,172 @@ describe('Shopify app with KnowDrive accounts required (the production rule)', (
     for (let i = 0; i < 100 && [...S.kd.files.values()].some((f) => f.filename.startsWith(`knowbot/trials/${b.bot.id}/`)); i++) await sleep(30);
     assert.equal([...S.kd.files.values()].filter((f) => f.filename.startsWith(`knowbot/trials/${b.bot.id}/`)).length, 0, 'its files are deleted');
     assert.equal([...S.kd.files.values()].filter((f) => f.filename === `knowbot/shopify/${SHOP}.json`).length, 0, 'the shop record is deleted');
+  });
+});
+
+describe('Shopify app home: the import flow (plan, live status, locked storefront)', () => {
+  let F, store, locked, S;
+  const SHOP = 'flow-test.myshopify.com', LOCKED = 'locked-test.myshopify.com', SCOPED = 'scoped-test.myshopify.com';
+  const tok = (shop = SHOP) => signSessionToken({ shop, clientId: CID, secret: SECRET });
+  const get = (p, token) => S.api(`/api/shopify/${p}`, { headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'x-forwarded-for': nextIp() } });
+  const post = (p, token, body = {}) => S.api(`/api/shopify/${p}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'x-forwarded-for': nextIp() }, body: JSON.stringify(body) });
+  before(async () => {
+    F = await startFakeShopify({ clientId: CID, clientSecret: SECRET });
+    store = await fakeShop({ slow: 8, slowMs: 150 });
+    // a development store with its storefront password on: every page goes to /password
+    locked = await new Promise((resolve) => {
+      let on = true;   // the password is on until the merchant takes it off; then this is the normal storefront
+      const srv = http.createServer(async (req, res) => {
+        const u = new URL(req.url, 'http://x');
+        if (!on) { const r = await fetch(store.base + req.url, { redirect: 'manual' }); res.writeHead(r.status, { 'content-type': r.headers.get('content-type') || 'text/html' }); return res.end(Buffer.from(await r.arrayBuffer())); }
+        if (u.pathname === '/password') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><html><head><title>Opening soon</title></head><body class="template-password"><form method="post" action="/password"><input type="password" name="password"></form></body></html>'); }
+        if (u.pathname === '/robots.txt') { res.writeHead(404); return res.end(); }
+        res.writeHead(302, { location: '/password' }); res.end();
+      });
+      srv.listen(0, '127.0.0.1', () => resolve({ base: `http://127.0.0.1:${srv.address().port}`, unlock: () => { on = false; }, close: () => { srv.closeAllConnections?.(); return new Promise((r) => srv.close(r)); } }));
+    });
+    // the production rule: a paid bot waits for its owner's KnowDrive step, so it is not launched while it imports
+    S = await boot({ env: F.env(), studio: { kdAccount: { required: true, client: () => null, forget: () => {}, prime: () => {} }, storeNet: { allowAddresses: ['127.0.0.1'], allowPorts: 'any', paceMs: 0 }, storeRetryMs: 20, productImageMissMs: 0,
+      shopifyStorefrontUrl: (host) => (host === 'locked.example' ? locked.base : store.base) } });
+    F.shop(SHOP).primaryDomain = 'flow.example';
+    F.shop(LOCKED).primaryDomain = 'locked.example';
+    F.shop(SCOPED).primaryDomain = 'scoped.example';
+  });
+  after(async () => { await S.close(); await store.close(); await locked.close(); await F.close(); });
+
+  test('plan and status need a valid ID token (401 with the retry header)', async () => {
+    for (const p of ['plan', 'status']) {
+      let r = await get(p, null);
+      assert.equal(r.status, 401, p);
+      assert.equal(r.headers.get('x-shopify-retry-invalid-session-request'), '1');
+      r = await get(p, signSessionToken({ shop: SHOP, clientId: CID, secret: 'wrong' }));
+      assert.equal(r.status, 401, `${p}: a bad signature`);
+    }
+  });
+
+  const typeOf = (p, t) => p.types.find((x) => x.type === t);
+  test('plan (scopes granted): counts per type from the Admin API, the shop named; the storefront finder is not run', async () => {
+    F.shop(SCOPED).scope = 'write_pixels,read_customer_events,read_products,read_content,read_legal_policies';
+    const sitemaps = store.hits.get('/sitemap.xml') || 0;
+    const p = await (await get('plan', tok(SCOPED))).json();
+    assert.equal(p.shop, SCOPED);
+    assert.equal(p.name, 'Lumen Test Shop');
+    assert.equal(p.locked, false);
+    assert.deepEqual(p.types.map((t) => t.type), ['products', 'collections', 'pages', 'blog', 'policies']);
+    assert.deepEqual(p.types.map((t) => [t.count, t.via]), [[3, 'shopify'], [2, 'shopify'], [4, 'shopify'], [6, 'shopify'], [4, 'shopify']]);
+    assert.equal(typeOf(p, 'products').detail, '5 variants');
+    assert.equal(typeOf(p, 'policies').detail, 'Returns, Shipping, Privacy, Terms');
+    assert.equal(p.total, 19);
+    assert.equal(store.hits.get('/sitemap.xml') || 0, sitemaps, 'all counts came from Shopify: the storefront finder did not run');
+    assert.ok(F.calls.some((x) => x.kind === 'admin' && x.shop === SCOPED && /productsCount\(query: "published_status:published"\)/.test(x.query)), 'published products only');
+  });
+
+  test('plan (an install from before the read scopes): the storefront finder counts, nothing written; cached per shop', async () => {
+    const r = await get('plan', tok());
+    assert.equal(r.status, 200);
+    const p = await r.json();
+    assert.equal(p.storefront, 'flow.example');
+    assert.equal(p.locked, false);
+    assert.ok(typeOf(p, 'products').count >= 2, JSON.stringify(p.types));
+    assert.equal(typeOf(p, 'products').via, 'storefront');
+    assert.equal(typeOf(p, 'pages').count, 1, 'the FAQ page');
+    assert.equal(p.total, p.types.reduce((a, t) => a + (t.count || 0), 0));
+    assert.equal(store.hits.get('/products/slow-1') || 0, 0, 'no product page is read by the plan');
+    assert.equal([...S.kd.files.values()].filter((f) => /\/site\//.test(f.filename)).length, 0, 'nothing is written');
+    const feedHits = store.hits.get('/products.json');
+    const again = await (await get('plan', tok())).json();
+    assert.deepEqual(again.types, p.types);
+    assert.equal(store.hits.get('/products.json'), feedHits, 'the second plan comes from the cache');
+    assert.doesNotMatch(JSON.stringify(p), /shpat_|shprt_|access_token/, 'no tokens in the answer');
+  });
+
+  test('status before Build: no bot, no import', async () => {
+    const s = await (await get('status', tok())).json();
+    assert.equal(s.bot, null);
+    assert.equal(s.import, null);
+  });
+
+  test('status during and after Build: per-kind progress, files, atoms, recent pages; then the summary', async () => {
+    F.shop(SHOP).subscription = F.activeSub({ name: 'Pro' });
+    const b = await post('build', tok());
+    assert.equal(b.status, 200);
+    let s = await (await get('status', tok())).json();
+    assert.equal(s.import.state, 'running', 'the import is running right after Build');
+    assert.match(s.ask, /^\/v1\/bots\/tr_[a-z2-7]{16}\/web$/, 'the public website-chat path for Try your bot');
+    let sawProgress = false;
+    for (let i = 0; i < 400 && s.import.state === 'running'; i++) {
+      for (const v of Object.values(s.import.kinds)) assert.ok(v.done <= v.total, 'done never passes total while running');
+      if (s.import.total > 0) sawProgress = true;
+      await sleep(60);
+      s = await (await get('status', tok())).json();
+    }
+    assert.ok(sawProgress, 'the plan\'s totals were shown while the import ran');
+    assert.equal(s.import.state, 'done');
+    assert.ok(s.import.kinds.product.done >= 2, JSON.stringify(s.import.kinds));
+    assert.equal(s.import.kinds.policy.done, 1);
+    assert.ok(s.import.elapsedMs > 0);
+    assert.equal(s.import.error, null);
+    // the files finish learning: atoms ready
+    for (let i = 0; i < 60 && !(s.import.files.total >= 4 && s.import.files.ready === s.import.files.total && s.import.atoms.ready > 0); i++) { await sleep(200); s = await (await get('status', tok())).json(); }
+    assert.equal(s.import.files.ready, s.import.files.total, JSON.stringify(s.import.files));
+    assert.ok(s.import.files.total >= 4, JSON.stringify(s.import.files));
+    assert.ok(s.import.recent.length > 0 && s.import.recent.every((x) => x.title && x.stage === 'ready'), JSON.stringify(s.import.recent));
+    assert.equal(s.import.map.length, s.import.files.total);
+    assert.ok(s.import.atoms.ready > 0);
+    assert.ok(s.import.products >= 2, 'product cards');
+    assert.ok(s.import.sample.product, 'a product to ask about');
+    // a reload (a new status call, no memory in the page) gets the same import
+    const again = await (await get('status', tok())).json();
+    assert.equal(again.import.state, 'done');
+    assert.equal(again.import.startedAt, s.import.startedAt);
+  });
+
+  test('status is limited per shop (429 past 120 a minute)', async () => {
+    let last;
+    for (let i = 0; i < 125; i++) { last = await get('status', tok()); if (last.status === 429) break; }
+    assert.equal(last.status, 429);
+    assert.equal((await last.json()).error.code, 'rate_limited');
+  });
+
+  test('a password-protected storefront: the plan says locked; a Build\'s import fails and says locked', async () => {
+    const p = await (await get('plan', tok(LOCKED))).json();
+    assert.equal(p.storefront, 'locked.example');
+    assert.equal(p.locked, true);
+    F.shop(LOCKED).subscription = F.activeSub({ name: 'Pro' });
+    assert.equal((await post('build', tok(LOCKED))).status, 200);
+    let s;
+    for (let i = 0; i < 200; i++) { s = await (await get('status', tok(LOCKED))).json(); if (s.import && s.import.state !== 'running') break; await sleep(50); }
+    assert.equal(s.import.state, 'error');
+    assert.ok(s.import.error.code);
+    assert.equal(s.import.locked, true);
+    // the merchant takes the password off and presses Check again: the plan reads the store, Import runs it again
+    locked.unlock();
+    const p2 = await (await get('plan?fresh=1', tok(LOCKED))).json();
+    assert.equal(p2.locked, false);
+    assert.ok(p2.total > 0);
+    const r = await post('import', tok(LOCKED));
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).started, true);
+    for (let i = 0; i < 100; i++) { s = await (await get('status', tok(LOCKED))).json(); if (s.import.state === 'done') break; await sleep(150); }
+    assert.equal(s.import.state, 'done');
+    assert.equal(s.import.locked, undefined);
+    assert.ok(s.import.done > 0);
+  });
+
+  test('Build with the types the merchant ticked: only those are imported, and shown', async () => {
+    F.shop(SCOPED).subscription = F.activeSub({ name: 'Pro' });
+    let r = await post('build', tok(SCOPED), { types: ['products', 'nope'] });
+    assert.equal(r.status, 400, 'an unknown type is refused');
+    r = await post('build', tok(SCOPED), { types: ['products', 'policies'] });
+    assert.equal(r.status, 200);
+    let s;
+    for (let i = 0; i < 100; i++) { s = await (await get('status', tok(SCOPED))).json(); if (s.import?.state === 'done') break; await sleep(150); }
+    assert.equal(s.import.state, 'done');
+    assert.deepEqual(s.picked, ['products', 'policies']);
+    assert.deepEqual(Object.keys(s.import.kinds).sort(), ['policy', 'product'], JSON.stringify(s.import.kinds));
+    assert.deepEqual(s.import.only.sort(), ['policy', 'product']);
+    assert.deepEqual(s.types.map((t) => t.type), ['products', 'collections', 'pages', 'blog', 'policies']);
+    const T = S.kb.studio.trials.get(s.bot.id);
+    assert.ok(!(T.rows || []).some((x) => (x.tags || []).includes('page:faq')), 'the FAQ page was not imported');
   });
 });

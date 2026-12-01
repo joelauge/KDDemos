@@ -82,7 +82,7 @@ the development store for the listing.
 | 2.3.1-2.3.4 Install only from Shopify, auth at once, reinstall | Shopify-managed installation (scopes in the TOML) and token exchange on the first open; no myshopify URL is asked for. |
 | 3.1.1 TLS | agent.knowbot.app is served by Cloudflare over HTTPS. |
 | 3.1.2 Expiring offline tokens | Token exchange with `expiring=1`; refreshed before expiry (`server/shopify.mjs`). |
-| 3.2 Minimal scopes | `write_pixels`, `read_customer_events` only (the pixel). Products come from the public storefront feed. |
+| 3.2 Minimal scopes | `write_pixels`, `read_customer_events` (the pixel), and `read_products`, `read_content`, `read_legal_policies`, used only to count the store's products, collections, pages, blog posts and policies before the import, so the merchant picks what the bot learns. The pages themselves are read from the public storefront. |
 | Iframe protection | `Content-Security-Policy: frame-ancestors https://<shop> https://admin.shopify.com` on the app page. |
 | Mandatory compliance webhooks, 401 on a bad HMAC | Declared in the TOML; HMAC-verified (`server/test/shopify.test.mjs`). |
 | 5.1.1 Themes only through theme app extensions | The app adds the chat only through the `knowbot-embed` app embed; it never edits theme code. |

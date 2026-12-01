@@ -1,28 +1,201 @@
-:root { color-scheme: light dark; --bg: #f6f6f7; --card: #fff; --ink: #1a1c1d; --muted: #5c5f62; --line: #e1e3e5; --accent: #1f5199; --ok: #0a6e3f; --okbg: #e3f5ea; --warn: #8a5a00; --warnbg: #fff4d6; }
-@media (prefers-color-scheme: dark) { :root { --bg: #111213; --card: #1e1f21; --ink: #e8e9ea; --muted: #a6a9ad; --line: #34363a; --accent: #8fb5ff; --ok: #6fd69c; --okbg: #12301f; --warn: #ffd27a; --warnbg: #3a2c0c; } }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-.kb { max-width: 680px; margin: 0 auto; padding: 24px 16px 40px; }
-.kb-head h1 { margin: 0 0 4px; font-size: 22px; }
-.kb-sub, .kb-foot { color: var(--muted); margin: 0 0 16px; }
-.kb-foot { margin-top: 24px; font-size: 13px; }
-.kb-msg { margin: 0 0 16px; }
-.kb-msg.is-error { color: var(--warn); background: var(--warnbg); padding: 10px 12px; border-radius: 8px; }
-.kb-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 0 0 16px; }
-.kb-card h2 { margin: 0 0 6px; font-size: 17px; }
-.kb-card p { margin: 0 0 12px; }
-.kb-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
-@media (prefers-color-scheme: dark) { .kb-btn { color: #0b1424; } }
-.kb-btn[disabled] { opacity: .6; cursor: progress; }
-.kb-btn:focus-visible, .kb-link:focus-visible, summary:focus-visible, .kb-item a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.kb-link, .kb-item a, .kb-foot a { color: var(--accent); }
-.kb-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
-.kb-list { list-style: none; margin: 0; padding: 0; }
-.kb-item { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); }
+/* KnowBot's app home inside the Shopify admin. The KnowBot Studio's look (its KnowDrive theme tokens, copied by value
+   from vendor/kd-theme/tokens.css and studio/studio.css: this page is served on its own and loads nothing else), sized
+   for the admin's embedded frame: no full-bleed hero, a 760px column, Polaris-like patterns (cards, banners, choice
+   list, badges, progress bars) so it feels at home there. Light and dark follow prefers-color-scheme. */
+:root {
+  color-scheme: light dark;
+  --bg: #fbfaff; --panel: #ffffff; --panel-2: #f7f7fb; --raise: #f0f0f4;
+  --line: #ece9f7; --line-2: rgba(15, 23, 42, .14);
+  --text: #5a5a6e; --strong: #15151f; --muted: #5a5a6e;
+  --accent: #6c5ce7; --accent-2: #4b3fc4; --accent-soft: #efeefc; --accent-line: #ddd6fe;
+  --btn: #6c5ce7; --btn-hover: #4b3fc4; --btn-ink: #ffffff;
+  --good: #0e7c5f; --good-soft: #e7f6f1; --good-mark: #12a07a;
+  --warn: #9a4508; --warn-soft: #fcf3e3; --warn-line: #f2d9ad;
+  --bad: #c03a3a; --bad-soft: rgba(239, 68, 68, .08); --bad-line: rgba(239, 68, 68, .22);
+  --info-mark: #2a6fdb;
+  --shadow: 0 1px 4px rgba(30, 20, 80, .12);
+  --ring: 0 0 0 3px rgba(108, 92, 231, .30);
+  --font: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* the knowledge map and per-type marks: one hue per type */
+  --k-product: #6c5ce7; --k-collection: #14b8a6; --k-page: #2a6fdb; --k-blog: #c9871f; --k-policy: #c2410c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b0b12; --panel: #111119; --panel-2: #16161f; --raise: #1c1c2b;
+    --line: rgba(255, 255, 255, .08); --line-2: rgba(255, 255, 255, .14);
+    --text: #cfcfda; --strong: #f7f7fb; --muted: #a3a3b5;
+    --accent: #8b7cf0; --accent-2: #b9affa; --accent-soft: rgba(108, 92, 231, .16); --accent-line: rgba(108, 92, 231, .38);
+    --btn: #6c5ce7; --btn-hover: #7d6ef0; --btn-ink: #ffffff;
+    --good: #34d399; --good-soft: rgba(22, 163, 74, .18); --good-mark: #34d399;
+    --warn: #fbbf24; --warn-soft: rgba(245, 158, 11, .14); --warn-line: rgba(245, 158, 11, .35);
+    --bad: #f87171; --bad-soft: rgba(239, 68, 68, .15); --bad-line: rgba(239, 68, 68, .35);
+    --info-mark: #5b9bf0;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+    --ring: 0 0 0 3px rgba(108, 92, 231, .55);
+    --k-product: #8b7cf0; --k-collection: #2dd4bf; --k-page: #5b9bf0; --k-blog: #f0b44a; --k-policy: #e0764a;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+a { color: var(--accent-2); }
+button, input { font: inherit; color: inherit; }
+.kb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: -1px; padding: 0; border: 0; }
+.kb-mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+[hidden] { display: none !important; }
+
+.kb { max-width: 760px; margin: 0 auto; padding: 20px 16px 40px; }
+/* header: the Studio's mark and word, then the store this app is installed on */
+.kb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 8px; }
+.kb-brand { display: inline-flex; align-items: center; gap: 9px; color: var(--strong); }
+.kb-mark { width: 30px; height: auto; display: block; color: var(--strong); }
+.kb-word { font-size: 19px; font-weight: 700; letter-spacing: -.01em; }
+.kb-word b { color: var(--accent-2); font-weight: 700; }
+.kb-shop { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 3px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); min-width: 0; }
+.kb-shop b { color: var(--strong); font-weight: 600; }
+.kb-shop .kb-mono { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.kb-lede { margin: 0 0 16px; max-width: 62ch; }
+.kb-msg { margin: 0 0 16px; color: var(--muted); }
+.kb-msg.is-error { color: var(--warn); background: var(--warn-soft); border: 1px solid var(--warn-line); padding: 10px 12px; border-radius: 10px; }
+
+/* cards: KnowDrive's card (16px radius, hairline, soft elevation) */
+.kb-card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 20px; margin: 0 0 16px; }
+.kb-card h2 { margin: 0; color: var(--strong); font-size: 17px; font-weight: 700; letter-spacing: -.01em; line-height: 1.3; }
+.kb-card-head { margin: 0 0 16px; }
+.kb-card-head h2 { margin-top: 2px; }
+.kb-split { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.kb-eyebrow { display: block; font-size: 12px; font-weight: 600; color: var(--accent-2); letter-spacing: .01em; }
+.kb-p { margin: 6px 0 0; }
+.kb-card > .kb-p { margin-bottom: 14px; }
+.kb-h3 { margin: 20px 0 8px; font-size: 13px; font-weight: 700; color: var(--strong); }
+.kb-hint, .kb-def, .kb-note { font-size: 13px; color: var(--muted); }
+.kb-def { margin: 8px 0 0; }
+.kb-note { margin: 12px 0 0; }
+.kb-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 16px; }
+
+/* buttons: the Studio's primary (white on brand) and secondary (hairline) */
+.kb-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 18px; border-radius: 10px; border: 1px solid transparent;
+  background: var(--btn); color: var(--btn-ink); font-weight: 600; text-decoration: none; cursor: pointer; box-shadow: 0 6px 18px rgba(108, 92, 231, .28); transition: background .12s, transform .12s; }
+.kb-btn:hover { background: var(--btn-hover); }
+.kb-btn:active { transform: translateY(1px); }
+.kb-btn[disabled] { opacity: .55; cursor: not-allowed; box-shadow: none; }
+.kb-btn.is-busy { cursor: progress; }
+.kb-btn-2 { background: var(--panel); color: var(--strong); border-color: var(--line-2); box-shadow: none; }
+.kb-btn-2:hover { background: var(--raise); }
+.kb-link { color: var(--accent-2); font-weight: 600; }
+.kb-btn:focus-visible, .kb-link:focus-visible, summary:focus-visible, a:focus-visible, .kb-sug:focus-visible, input:focus-visible, .kb-type input:focus-visible + .kb-check { outline: none; box-shadow: var(--ring); }
+
+/* chips / badges */
+.kb-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; line-height: 1; padding: 6px 10px; border-radius: 999px; background: var(--raise); color: var(--muted); white-space: nowrap; }
+.kb-chip.is-done { background: var(--good-soft); color: var(--good); }
+.kb-chip.is-todo { background: var(--warn-soft); color: var(--warn); }
+.kb-chip.is-bad { background: var(--bad-soft); color: var(--bad); }
+.kb-chip.is-live { background: var(--accent-soft); color: var(--accent-2); }
+.kb-live-chip { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-2); border: 1px solid var(--accent-line); }
+.kb-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 rgba(108, 92, 231, .5); animation: kb-pulse 1.6s infinite; }
+@keyframes kb-pulse { 0% { box-shadow: 0 0 0 0 rgba(108, 92, 231, .5); } 70% { box-shadow: 0 0 0 8px rgba(108, 92, 231, 0); } 100% { box-shadow: 0 0 0 0 rgba(108, 92, 231, 0); } }
+
+/* Step 1: the types found (a Polaris-like choice list, one row per type, with its count) */
+.kb-choices { border: 0; margin: 0; padding: 0; min-width: 0; }
+.kb-types { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.kb-type { border-top: 1px solid var(--line); }
+.kb-type:first-child { border-top: 0; }
+.kb-type label { display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; }
+.kb-type label:hover { background: var(--panel-2); }
+.kb-type input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.kb-check { width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--line-2); background: var(--panel); display: grid; place-items: center; }
+.kb-check svg { width: 12px; height: 12px; color: #fff; opacity: 0; }
+.kb-type input:checked + .kb-check { background: var(--btn); border-color: var(--btn); }
+.kb-type input:checked + .kb-check svg { opacity: 1; }
+.kb-type input:disabled ~ * { opacity: .55; }
+.kb-swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--k, var(--accent)); }
+.kb-type-t { min-width: 0; }
+.kb-type-t b { display: block; color: var(--strong); font-weight: 600; }
+.kb-type-t small { display: block; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.kb-type-n { font: 600 18px/1 var(--mono); color: var(--strong); font-variant-numeric: tabular-nums; text-align: right; }
+.kb-type-n.is-loading, .kb-skel { display: inline-block; width: 44px; height: 18px; border-radius: 6px; background: linear-gradient(90deg, var(--raise), var(--panel-2), var(--raise)); background-size: 200% 100%; animation: kb-shimmer 1.2s infinite linear; }
+@keyframes kb-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* banners (Polaris-like): warning for the storefront password, critical for a failed import */
+.kb-alert { border-left: 4px solid var(--warn); background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--panel); }
+.kb-alert h2 { color: var(--strong); }
+.kb-alert.is-bad { border-left-color: var(--bad); background: linear-gradient(var(--bad-soft), var(--bad-soft)), var(--panel); }
+.kb-steps { margin: 0; padding-left: 22px; }
+.kb-steps li { margin: 4px 0; }
+.kb-steps b { color: var(--strong); }
+
+/* Step 2: live numbers, bars, per-type rows, the most recent items */
+.kb-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 0 0 14px; }
+.kb-stat { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+.kb-stat-n { display: block; font-size: 26px; font-weight: 600; line-height: 1.1; color: var(--strong); letter-spacing: -.02em; }
+.kb-stat-l { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.kb-bar { height: 6px; border-radius: 999px; background: var(--raise); overflow: hidden; }
+.kb-bar > span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--k, var(--accent)); transition: width .4s cubic-bezier(.2, .8, .2, 1); }
+.kb-bar-lg { height: 8px; }
+.kb-kinds { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 12px; }
+.kb-kind-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.kb-kind-top b { color: var(--strong); font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+.kb-kind-top .kb-mono { font-size: 13px; color: var(--muted); }
+.kb-recent, .kb-faillist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.kb-recent li, .kb-faillist li { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); min-width: 0; }
+.kb-recent li:first-child, .kb-faillist li:first-child { border-top: 0; }
+.kb-recent .kb-r-t { flex: 1; min-width: 0; color: var(--strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-r-k { flex: none; font: 500 11px/1 var(--mono); color: var(--muted); padding: 4px 6px; border-radius: 6px; background: var(--raise); }
+.kb-recent .kb-empty { color: var(--muted); }
+.kb-leave { display: flex; gap: 10px; align-items: flex-start; margin: 16px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--strong); font-size: 13px; }
+.kb-leave svg { width: 16px; height: 16px; flex: none; margin-top: 2px; color: var(--accent-2); }
+
+/* Done: the knowledge map (one square per item, coloured by type, solid once learnt) */
+.kb-mapwrap { display: grid; grid-template-columns: 1fr; gap: 10px; margin: 4px 0 0; }
+.kb-map { display: flex; flex-wrap: wrap; gap: 3px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); min-height: 44px; }
+.kb-map i { width: 10px; height: 10px; border-radius: 3px; background: var(--k, var(--accent)); }
+.kb-map i.is-reading, .kb-map i.is-waiting { opacity: .35; }
+.kb-map i.is-failed { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad); }
+.kb-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; font-size: 12px; color: var(--muted); }
+.kb-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.kb-legend .kb-mono { color: var(--strong); }
+.kb-faillist li { display: block; }
+.kb-faillist b { color: var(--strong); font-weight: 600; }
+.kb-faillist small { display: block; color: var(--muted); }
+
+/* Try your bot */
+.kb-ask { display: flex; gap: 8px; }
+.kb-ask input { flex: 1; min-width: 0; min-height: 44px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--panel); color: var(--strong); }
+.kb-ask input::placeholder { color: var(--muted); }
+.kb-sugs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+.kb-sug { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--panel); color: var(--strong); font-size: 13px; cursor: pointer; text-align: left; }
+.kb-sug:hover { background: var(--raise); }
+.kb-sug.is-off { color: var(--muted); border-style: dashed; }
+.kb-answer { margin: 16px 0 0; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); }
+.kb-answer .kb-a-q { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+.kb-answer .kb-a-text { color: var(--strong); margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb-answer.is-refused { border-style: dashed; }
+.kb-answer.is-refused .kb-a-text { color: var(--text); }
+.kb-answer .kb-chip { margin: 0 0 8px; }
+.kb-srcs { list-style: none; margin: 12px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); display: grid; gap: 6px; font-size: 13px; }
+.kb-srcs li { display: flex; gap: 8px; min-width: 0; }
+.kb-srcs .kb-n { flex: none; font: 600 11px/18px var(--mono); min-width: 20px; height: 18px; text-align: center; border-radius: 5px; background: var(--accent-soft); color: var(--accent-2); }
+.kb-srcs a, .kb-srcs span.kb-s-t { min-width: 0; overflow-wrap: anywhere; }
+
+/* Go live: status rows (Polaris-like resource list) */
+.kb-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.kb-item { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line); }
 .kb-item:first-child { border-top: 0; }
-.kb-item b { display: block; }
-.kb-item small { color: var(--muted); display: block; }
-.kb-chip { flex: none; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: var(--warnbg); color: var(--warn); }
-.kb-chip.is-done { background: var(--okbg); color: var(--ok); }
-.kb-more summary { cursor: pointer; color: var(--muted); margin-top: 12px; }
-.kb-more p { margin: 8px 0 0; color: var(--muted); }
+.kb-item b { display: block; color: var(--strong); font-weight: 600; }
+.kb-item small { color: var(--muted); display: block; font-size: 13px; }
+.kb-item a { color: var(--accent-2); font-weight: 600; }
+.kb-more summary { cursor: pointer; color: var(--muted); margin-top: 14px; font-size: 13px; }
+.kb-more p { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.kb-foot { margin: 24px 0 0; font-size: 13px; color: var(--muted); }
+
+@media (max-width: 520px) {
+  .kb { padding: 16px 16px 32px; }
+  .kb-card { padding: 16px; border-radius: 14px; }
+  .kb-stats { grid-template-columns: 1fr 1fr; }
+  .kb-stat-n { font-size: 22px; }
+  .kb-type label { grid-template-columns: auto auto 1fr auto; gap: 10px; padding: 12px; }
+  .kb-ask { flex-direction: column; }
+  .kb-row .kb-btn { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

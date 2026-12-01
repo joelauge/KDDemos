@@ -3,34 +3,141 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <meta name="shopify-api-key" content="%CLIENT_ID%">
 <!-- App Bridge first, before any other script (App Store requirement 2.2.3) -->
 <script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>
 <title>KnowBot</title>
+<!-- the Studio's fonts, never blocking the first paint (the system stack paints first, then swaps) -->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="app.css">
 </head>
 <body data-configured="%CONFIGURED%">
+<!-- the admin's own title bar (App Bridge); ignored where App Bridge is not loaded -->
+<ui-title-bar title="KnowBot"></ui-title-bar>
 <main class="kb" aria-busy="true">
   <header class="kb-head">
-    <h1>KnowBot</h1>
-    <p class="kb-sub">A chat bot for your store that answers only from your own products, pages and policies.</p>
+    <span class="kb-brand">
+      <svg class="kb-mark" viewBox="0 0 472.45 327.79" aria-hidden="true" focusable="false"><g fill="currentColor"><rect x="4.71" y="22.4" width="71.76" height="283.06" rx="35.88"/><path d="M135.38,192.3l29.42-29.730,144.96,137.9c2.53,2.41.81,6.67-2.68,6.65l-81-.45c-7.19-.04-14.06-2.92-19.13-8.02l-71.83-72.26c-9.41-9.46-9.29-24.78.26-34.1Z"/><path d="M133.55,224.72l-39.3-37.25c-12.840-12.09-13.13-32.41-.63-44.86l109.34-108.91c8.35-8.32,19.68-12.94,31.46-12.84l105.98.91c6.94.06,13.82,1.17,20.43,3.28,30.06,9.63,107.24,43.47,106.92,134.62-.41,117.27-82.27,140.21-88.22,143.32-2.25,1.18-20.090,4.81-23.7,4.81-9.1,0-17.81-3.69-24.16-10.2l-33.84-35.16c-2.04-2.08-.56-5.58,2.36-5.56l30.64.23c9.43-2.37,74.21-16.99,73.36-89.79-.79-67.42-69.84-80.09-81.99-80.31l-46.95-.82-18.27.6c-10.6.35-20.68,4.65-28.25,12.07l-42.33,41.44-50.14,51.62c-5.07,5.22-7.52,14.36-7.32,19.58.28,7.3,4.62,13.23,4.620,13.23Z"/></g></svg>
+      <span class="kb-word">Know<b>Bot</b></span>
+    </span>
+    <span class="kb-shop" id="kb-shop" hidden><b id="kb-shop-name"></b><span class="kb-mono" id="kb-shop-domain"></span></span>
   </header>
+  <p class="kb-lede" id="kb-lede">A chat bot for your store that answers only from your own products, pages and policies, and shows where each answer came from.</p>
   <p class="kb-msg" id="kb-msg" role="status">Loading your store…</p>
+  <p class="kb-sr" id="kb-live" aria-live="polite"></p>
+
   <section class="kb-card" id="kb-plan" hidden aria-labelledby="kb-plan-t">
     <h2 id="kb-plan-t">Choose a plan to start</h2>
-    <p>KnowBot is billed through Shopify. Pick a plan on Shopify's plan page, then come back here.</p>
+    <p class="kb-p">KnowBot is billed through Shopify. Pick a plan on Shopify's plan page, then come back here.</p>
     <a class="kb-btn" id="kb-plan-go" target="_top" href="#">Choose a plan</a>
   </section>
-  <section class="kb-card" id="kb-build" hidden aria-labelledby="kb-build-t">
-    <h2 id="kb-build-t">Build your bot</h2>
-    <p>KnowBot reads your store's products, pages and policies and makes your bot from them. It takes a few minutes.</p>
-    <button type="button" class="kb-btn" id="kb-build-go">Build your bot</button>
+
+  <section class="kb-card kb-alert" id="kb-locked" hidden aria-labelledby="kb-locked-t">
+    <h2 id="kb-locked-t">Your storefront has a password</h2>
+    <p class="kb-p">KnowBot reads your store the way a shopper does, and the storefront password stops it. Development stores have one on by default.</p>
+    <ol class="kb-steps">
+      <li>In Shopify, open <b>Online Store &gt; Preferences</b>.</li>
+      <li>Under <b>Password protection</b>, turn off <b>Restrict access to visitors with the password</b>, then press <b>Save</b>.</li>
+      <li>Come back here and press <b>Check again</b>.</li>
+    </ol>
+    <div class="kb-row">
+      <button type="button" class="kb-btn" id="kb-locked-again">Check again</button>
+      <a class="kb-link" id="kb-locked-prefs" target="_top" href="#">Open Preferences</a>
+    </div>
   </section>
+
+  <section class="kb-card" id="kb-scan" hidden aria-labelledby="kb-scan-t">
+    <div class="kb-card-head">
+      <span class="kb-eyebrow">Step 1 of 2 · Choose what it learns</span>
+      <h2 id="kb-scan-t">What KnowBot found in your store</h2>
+      <p class="kb-p" id="kb-scan-sub">Counting your products, pages and policies…</p>
+    </div>
+    <fieldset class="kb-choices" id="kb-scan-set" aria-describedby="kb-scan-sub">
+      <legend class="kb-sr">Types to learn from</legend>
+      <ul class="kb-types" id="kb-scan-types"></ul>
+    </fieldset>
+    <p class="kb-note" id="kb-scan-note" hidden></p>
+    <div class="kb-row">
+      <button type="button" class="kb-btn" id="kb-build-go" disabled>Build your bot</button>
+      <span class="kb-hint">Takes a few minutes. You can leave this page while it runs.</span>
+    </div>
+  </section>
+
+  <section class="kb-card" id="kb-run" hidden aria-labelledby="kb-run-t">
+    <div class="kb-card-head kb-split">
+      <div>
+        <span class="kb-eyebrow">Step 2 of 2 · Build</span>
+        <h2 id="kb-run-t">Building your bot</h2>
+      </div>
+      <span class="kb-live-chip"><span class="kb-pulse" aria-hidden="true"></span>Live · <span id="kb-run-time" class="kb-mono">0:00</span></span>
+    </div>
+    <div class="kb-stats">
+      <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-run-read">0</span><span class="kb-stat-l">items read<span id="kb-run-of"></span></span></div>
+      <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-run-atoms">0</span><span class="kb-stat-l">answer passages ready</span></div>
+      <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-run-cards">0</span><span class="kb-stat-l">product cards</span></div>
+    </div>
+    <div class="kb-bar kb-bar-lg" role="progressbar" aria-label="Items read" id="kb-run-bar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+    <p class="kb-def">Atoms are the small pieces of knowledge your bot quotes in its answers.</p>
+    <ul class="kb-kinds" id="kb-run-kinds"></ul>
+    <h3 class="kb-h3">Just read</h3>
+    <ul class="kb-recent" id="kb-run-recent"></ul>
+    <p class="kb-leave"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 3a.9.9 0 0 1 .9.9V8l2.1 1.4a.9.9 0 1 1-1 1.5L7.5 9.1A.9.9 0 0 1 7.1 8.4V4.9A.9.9 0 0 1 8 4Z"/></svg>You can leave this page. It keeps going, and this page catches up when you come back.</p>
+  </section>
+
+  <section class="kb-card kb-alert is-bad" id="kb-fail" hidden aria-labelledby="kb-fail-t">
+    <h2 id="kb-fail-t">The import stopped</h2>
+    <p class="kb-p" id="kb-fail-msg"></p>
+    <div class="kb-row">
+      <button type="button" class="kb-btn" id="kb-fail-again">Try again</button>
+    </div>
+  </section>
+
+  <section class="kb-card" id="kb-done" hidden aria-labelledby="kb-done-t">
+    <div class="kb-card-head kb-split">
+      <div>
+        <span class="kb-eyebrow" id="kb-done-eyebrow">Done</span>
+        <h2 id="kb-done-t">Your bot is ready</h2>
+      </div>
+      <span class="kb-chip is-done" id="kb-done-chip">Ready</span>
+    </div>
+    <div class="kb-stats">
+      <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-done-read">0</span><span class="kb-stat-l">items ingested</span></div>
+      <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-done-atoms">0</span><span class="kb-stat-l">answer passages</span></div>
+      <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-done-cards">0</span><span class="kb-stat-l">product cards</span></div>
+      <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-done-fail">0</span><span class="kb-stat-l">not read</span></div>
+    </div>
+    <div class="kb-mapwrap">
+      <div class="kb-map" id="kb-map" role="img" aria-label="Knowledge map"></div>
+      <ul class="kb-legend" id="kb-legend"></ul>
+    </div>
+    <p class="kb-note" id="kb-done-note" hidden></p>
+    <details class="kb-more" id="kb-failures" hidden>
+      <summary id="kb-failures-sum">Pages that could not be read</summary>
+      <ul class="kb-faillist" id="kb-faillist"></ul>
+    </details>
+  </section>
+
+  <section class="kb-card" id="kb-try" hidden aria-labelledby="kb-try-t">
+    <div class="kb-card-head">
+      <h2 id="kb-try-t">Try your bot</h2>
+      <p class="kb-p">Ask what a shopper would ask. It answers only from your store, with its sources, and says so when it doesn't know.</p>
+    </div>
+    <form class="kb-ask" id="kb-ask">
+      <label class="kb-sr" for="kb-q">Your question</label>
+      <input id="kb-q" name="q" type="text" maxlength="300" autocomplete="off" placeholder="Ask your bot a question">
+      <button type="submit" class="kb-btn" id="kb-ask-go">Ask</button>
+    </form>
+    <div class="kb-sugs" id="kb-sugs"></div>
+    <div class="kb-answer" id="kb-answer" hidden aria-live="polite"></div>
+  </section>
+
   <section class="kb-card" id="kb-status" hidden aria-labelledby="kb-status-t">
-    <h2 id="kb-status-t">Your bot</h2>
+    <h2 id="kb-status-t">Go live on your store</h2>
     <ul class="kb-list" id="kb-list"></ul>
     <div class="kb-row">
-      <button type="button" class="kb-btn" id="kb-studio">Open KnowBot Studio</button>
+      <button type="button" class="kb-btn kb-btn-2" id="kb-studio">More settings in KnowBot Studio</button>
       <a class="kb-link" id="kb-studio-link" target="_blank" rel="noopener" hidden>Open KnowBot Studio in a new tab</a>
     </div>
     <details class="kb-more">

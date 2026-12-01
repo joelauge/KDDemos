@@ -29,14 +29,16 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
   const shopState = (shop) => {
     if (!shops.has(shop)) {
       shops.set(shop, { id: `gid://shopify/Shop/${100 + shops.size}`, name: 'Lumen Test Shop', primaryDomain: shop, subscription: null, adminSubs: [], metafields: {}, pixel: null,
-        installationId: `gid://shopify/AppInstallation/${500 + shops.size}`, refresh: null, expiresIn: 3600, failPartner: false, failPixel: false });
+        installationId: `gid://shopify/AppInstallation/${500 + shops.size}`, refresh: null, expiresIn: 3600, failPartner: false, failPixel: false,
+        // the scopes granted at install, and the store's content counts (Admin API *Count queries, shopPolicies)
+        scope: 'write_pixels,read_customer_events', counts: { products: 3, variants: 5, collections: 2, pages: 4, articles: 6, policies: ['REFUND_POLICY', 'SHIPPING_POLICY', 'PRIVACY_POLICY', 'TERMS_OF_SERVICE'] } });
     }
     return shops.get(shop);
   };
   const newTokens = (shop, st) => {
     const access = `shpat_${randomBytes(6).toString('hex')}`, refresh = `shprt_${randomBytes(6).toString('hex')}`;
     tokens.set(access, shop); st.refresh = refresh;
-    return { access_token: access, refresh_token: refresh, expires_in: st.expiresIn, refresh_token_expires_in: 7776000, scope: 'write_pixels,read_customer_events' };
+    return { access_token: access, refresh_token: refresh, expires_in: st.expiresIn, refresh_token_expires_in: 7776000, scope: st.scope };
   };
   const readBody = (req) => new Promise((resolve) => { const parts = []; req.on('data', (c) => parts.push(c)); req.on('end', () => resolve(Buffer.concat(parts).toString('utf8'))); });
   const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -44,6 +46,16 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
   function admin(shop, st, query, variables) {
     if (/currentAppInstallation\s*{\s*activeSubscriptions/.test(query)) return { currentAppInstallation: { activeSubscriptions: st.adminSubs } };
     if (/currentAppInstallation\s*{\s*id/.test(query)) return { currentAppInstallation: { id: st.installationId } };
+    const has = (s) => st.scope.split(',').includes(s);
+    if (/productsCount|productVariantsCount|collectionsCount/.test(query) && !has('read_products')) return { __denied: true };
+    if (/pagesCount|articlesCount/.test(query) && !has('read_content')) return { __denied: true };
+    if (/shopPolicies/.test(query) && !has('read_legal_policies')) return { __denied: true };
+    if (/productsCount/.test(query)) return { productsCount: { count: st.counts.products } };
+    if (/productVariantsCount/.test(query)) return { productVariantsCount: { count: st.counts.variants } };
+    if (/collectionsCount/.test(query)) return { collectionsCount: { count: st.counts.collections } };
+    if (/pagesCount/.test(query)) return { pagesCount: { count: st.counts.pages } };
+    if (/articlesCount/.test(query)) return { articlesCount: { count: st.counts.articles } };
+    if (/shopPolicies/.test(query)) return { shop: { shopPolicies: st.counts.policies.map((type) => ({ type })) } };
     if (/^\s*{\s*shop\s*{/.test(query)) return { shop: { id: st.id, name: st.name, myshopifyDomain: shop, primaryDomain: { host: st.primaryDomain } } };
     if (/metafieldsSet/.test(query)) {
       for (const m of variables.m || []) {
@@ -89,6 +101,7 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
       if (tokens.get(tok) !== shop) return json(res, 401, { errors: '[API] Invalid API key or access token' });
       const data = admin(shop, st, body.query, body.variables || {});
       if (!data) return json(res, 200, { errors: [{ message: 'unknown query in the fake' }] });
+      if (data.__denied) return json(res, 200, { errors: [{ message: 'Access denied', extensions: { code: 'ACCESS_DENIED' } }] });
       return json(res, 200, { data });
     }
     if ((m = /^\/partners\/([^/]+)\/api\/[\w-]+\/graphql\.json$/.exec(u.pathname))) {
