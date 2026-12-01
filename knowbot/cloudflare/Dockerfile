@@ -46,6 +46,8 @@ COPY corpus ./corpus
 COPY studio/samples ./studio/samples
 # KnowBot Studio Builder: the bundled KnowBot knowledge base (server/builder/local-kb.mjs + kb.mjs read studio/kb/*.md)
 COPY studio/kb ./studio/kb
+# the Shopify app's home page (server/shopify.mjs serves these files)
+COPY integrations/shopify-app/web ./integrations/shopify-app/web
 # The evidence selector (absent when the build had no engine source; entrypoint.sh then skips it)
 COPY --from=attendd /out/ /opt/attendd/
 COPY cloudflare/entrypoint.sh /entrypoint.sh

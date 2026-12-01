@@ -57,7 +57,7 @@ export const AREAS = {
     tests: T('scripts/test/agent-docs.test.mjs', 'devapi', 'trials'), smokes: ['root:smoke'],
     src: [/^scripts\/agent-docs\//, /^(?:llms(?:-full)?\.txt|robots\.txt|sitemap\.xml|index\.html|404\.html)$/, /^lib\/website-line\.js$/] },
   shopify: { about: 'the Shopify app (app home, plan, webhooks, theme embed, web pixel) and the Set up Shopify card', aka: ['shop'],
-    tests: T('shopify', 'shopify-extensions', 'billing', 'trials-launch'), smokes: ['shopify:smoke'],
+    tests: T('shopify', 'shopify-extensions', 'billing', 'trials-launch', 'dockerfile-paths'), smokes: ['shopify:smoke'],
     src: [/^server\/shopify\.mjs$/, /^server\/test\/(?:shopify|fake-shopify)/, /^integrations\/shopify-app\//, /^studio\/shopifycard\.js$/, /^studio\/test\/shopify-smoke/] },
 };
 // Shared plumbing: a change here can break any area, so --changed runs everything.
