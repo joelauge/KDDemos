@@ -191,3 +191,24 @@ export async function fakeShop({ slow = 0, slowMs = 120 } = {}) {
   await new Promise((r) => s.listen(0, '127.0.0.1', r));
   return { base: `http://127.0.0.1:${s.address().port}`, hits, setPrice: (p) => { price = p; }, setOgPage: (on) => { ogPage = !!on; }, page, setPage: (p, html) => { if (html === undefined) pages.delete(p); else pages.set(p, html); }, close: () => { s.closeAllConnections?.(); return new Promise((r) => s.close(r)); } };
 }
+
+/**
+ * Opens the website voice socket (GET /v1/bots/:id/voice/live) the way the chat bubble's mic does (lib/voice-mode.js):
+ * a start message with no key unless `key` is given, the text engine. → { opened, ready, error, msgs, raw } where raw is
+ * every text frame as sent (to check nothing secret is in them). Each call comes from its own address (rate limits).
+ */
+export async function voiceStart(base, botId, { key = null, ip = nextIp(), ms = 8000 } = {}) {
+  const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/api/v1/bots/${encodeURIComponent(botId)}/voice/live`, { headers: { 'x-forwarded-for': ip } });
+  const msgs = [], raw = [];
+  let closed = false;
+  ws.addEventListener('message', (ev) => { if (typeof ev.data === 'string') { raw.push(ev.data); try { msgs.push(JSON.parse(ev.data)); } catch { /* not JSON */ } } });
+  ws.addEventListener('close', () => { closed = true; });
+  const opened = await new Promise((resolve) => { ws.addEventListener('open', () => resolve(true)); ws.addEventListener('error', () => resolve(false)); });
+  if (!opened) return { opened, msgs, raw, ready: null, error: null };
+  ws.send(JSON.stringify({ type: 'start', engine: 'text', ...(key ? { key } : {}) }));
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms && !closed && !msgs.some((m) => m.type === 'ready' || m.type === 'error')) await sleep(20);
+  await sleep(50);
+  try { ws.close(); } catch { /* already closed */ }
+  return { opened, msgs, raw, ready: msgs.find((m) => m.type === 'ready') || null, error: msgs.find((m) => m.type === 'error') || null };
+}

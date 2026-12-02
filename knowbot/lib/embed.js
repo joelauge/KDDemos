@@ -11,6 +11,8 @@
 //                  off, data-voice="on" (or the saved Voice switch) shows the round voice button
 //   data-homepage  the homepage search over this page (../site/overlay.js)
 //   data-sales     "off": do not look for completed orders on this site (../site/sale.js; on unless switched off)
+//   data-dev       "on": the chat shows developer details (its engine, each answer's time and source files); visitors
+//                  never see these otherwise
 // A feature attribute left out follows the bot's saved switches (GET <api>/api/v1/channels/:bot → website), so the
 // owner can switch features on and off in the Studio without touching the page. Without data-mode and without any of
 // these attributes, a bot whose switches can't be read keeps the old behaviour (the chat bubble). Old snippets
@@ -78,6 +80,8 @@ const instanceConfig = async () => {
   if (!instance) return null;
   try { return (await (await fetch(`${apiRoot}/api/config?instance=${encodeURIComponent(instance)}`)).json()).instance || null; } catch { return null; }
 };
+/** The site's name as the page declares it (<meta property="og:site_name">), or ''. */
+const siteName = () => { try { return (document.querySelector('meta[property="og:site_name"]')?.content || '').trim().slice(0, 80); } catch { return ''; } };
 /** on/off attribute -> true/false; absent or anything else -> null (follow the bot's saved switch). */
 const flag = (v) => (v == null ? null : /^(?:on|true|1|yes)$/i.test(v) ? true : /^(?:off|false|0|no)$/i.test(v) ? false : null);
 /** The bot's saved Website switches ({ chat, voice, homepage }), or null when they can't be read. */
@@ -118,7 +122,10 @@ const startChat = async ({ voice = null } = {}) => {
     botId: botId || undefined,
     key: d.key || undefined,
     guards: inst?.guards,
-    persona: { name: d.name || inst?.botName || 'KnowBot', org: d.org || inst?.org || inst?.name || document.title || 'this organization' },
+    // the business's name: the page's own og:site_name (a Shopify theme prints the store's name there) before the
+    // page title, which on a product page is "<product> – <store>"
+    persona: { name: d.name || inst?.botName || 'KnowBot', org: d.org || inst?.org || inst?.name || siteName() || document.title || 'this organization' },
+    dev: flag(d.dev) === true,
     title: d.title,
     greeting: d.greeting || inst?.greeting || undefined,
     starters: d.starters ? d.starters.split('|').map((s) => s.trim()).filter(Boolean) : inst?.starters || [],

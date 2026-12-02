@@ -73,7 +73,7 @@
     import { API, PERSONA, COVERAGE, STARTERS, carryApiParam, showApiStatus } from './demo.js';
     carryApiParam();
     showApiStatus();
-    window.knowbot = mountWidget({ apiBase: API, persona: PERSONA, coverage: COVERAGE, starters: STARTERS, title: 'KnowBot', subtitle: 'Store help · answers cite the knowDrive',
+    window.knowbot = mountWidget({ apiBase: API, persona: PERSONA, coverage: COVERAGE, starters: STARTERS, title: 'KnowBot', subtitle: 'Store help · answers cite the knowDrive', dev: true,
       open: new URLSearchParams(location.search).has('open') });
   </script>
 </body>

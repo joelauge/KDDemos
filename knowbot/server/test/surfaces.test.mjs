@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createKnowBotServer } from '../server.mjs';
 import { startFakeKnowDrive } from './fake-knowdrive.mjs';
 import { startFakeLLM } from './fake-llm.mjs';
+import { voiceStart } from './trials-helpers.mjs';
 import { validatePatch, defaultSpec, parseIntent, surfacesIntentOf, SURFACE_IDS as SERVER_IDS } from '../trials.mjs';
 import { SURFACES as TOOL_IDS } from '../builder/tools.mjs';
 import { SURFACES, SURFACE_IDS, TOOLS, SURFACE_TOOLS, AGENTS_FEATURE, agentSwitches, normalizeSurfaces, planTotals, surfacesText, money, toolSwitches, setFeature, toolsText, featureLabel } from '../../studio/surfaces.js';
@@ -240,6 +241,34 @@ describe('answer surfaces over HTTP (spec route, Builder turn, checkout)', () =>
       assert.match((await r.json()).error?.message || '', /surfaces/);
     }
     assert.deepEqual((await (await t.call('')).json()).spec.surfaces, ['webchat', 'sms', 'phone']);
+  });
+
+  test('website voice with no key (the chat bubble\'s mic): open where the website chat is, never a key sent back', async () => {
+    const t = await trial();
+    const web = () => fetch(`${S.base}/v1/bots/${t.trialId}/web`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `198.51.100.${ipSeq++}` }, body: JSON.stringify({ question: 'hi' }) });
+    // a trial installed on a site with its Website chat on (the default): the chat answers, and so does voice
+    let v = await voiceStart(S.base, t.trialId);
+    assert.equal(v.error, null, JSON.stringify(v.msgs).slice(0, 300));
+    assert.equal(v.ready?.bot?.id, t.trialId);
+    assert.doesNotMatch(v.raw.join('\n'), /kb_trial_/, 'the trial key is never sent to the page');
+    // the Website chat switched off: the chat refuses, and so does voice (no session)
+    assert.equal((await t.call('', 'PATCH', { surfaces: ['sms'] })).status, 200);
+    assert.equal((await web()).status, 403);
+    v = await voiceStart(S.base, t.trialId);
+    assert.equal(v.ready, null);
+    assert.equal(v.error?.code, 'unauthorized');
+    assert.match(v.error?.message || '', /switched off/);
+    // the Voice switch on its own (the round voice button without the chat) opens voice mode
+    assert.equal((await t.call('', 'PATCH', { surfaces: ['sms', 'webvoice'] })).status, 200);
+    v = await voiceStart(S.base, t.trialId);
+    assert.equal(v.ready?.bot?.id, t.trialId, JSON.stringify(v.msgs).slice(0, 300));
+    // the owner's own key still opens it whatever the switches say
+    assert.equal((await t.call('', 'PATCH', { surfaces: ['sms'] })).status, 200);
+    const dk = await (await t.call('/devkey')).json();
+    assert.match(dk.key || '', /^kb_trial_/);
+    v = await voiceStart(S.base, t.trialId, { key: dk.key });
+    assert.equal(v.ready?.bot?.id, t.trialId, JSON.stringify(v.msgs).slice(0, 300));
+    assert.doesNotMatch(v.raw.join('\n'), /kb_trial_/);
   });
 
   test('Builder: "add WhatsApp" is acknowledged in plain words, saved, and no price before testing', async () => {

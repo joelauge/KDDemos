@@ -130,7 +130,7 @@ try {
     check(cell.name, 'the existing homepage is still there, under a see-through scrim', await page.isVisible('#page-h1') && /blur/.test(await inShadow(page, (sr) => getComputedStyle(sr.querySelector('.scrim')).backdropFilter || getComputedStyle(sr.querySelector('.scrim')).webkitBackdropFilter)));
     check(cell.name, 'simple start: hand, the sample shop’s logo (named Lumen Bikes), one search box, one button, one quiet line', (await page.locator('knowbot-overlay .hand').textContent()) === '👋'
       && (await headName(page.locator('knowbot-overlay #kb-h'))) === 'Lumen Bikes' && (await page.locator('knowbot-overlay input').count()) === 1
-      && (await page.locator('knowbot-overlay .go').textContent()) === 'Ask' && /Answers come only from Lumen Bikes's own pages/.test(await page.locator('knowbot-overlay .quiet').textContent()));
+      && (await page.locator('knowbot-overlay .go').textContent()) === 'Ask' && /Answers come only from Lumen Bikes' own pages/.test(await page.locator('knowbot-overlay .quiet').textContent()));
     check(cell.name, 'no chips, popular questions or facts on the start screen', (await page.locator('knowbot-overlay .chip').count()) === 0 && !(await page.locator('knowbot-overlay .dialog').textContent()).includes('(555) 123-4567'));
     check(cell.name, 'the hand waves on arrival', await inShadow(page, (sr) => sr.querySelector('.hand').classList.contains('waving') && getComputedStyle(sr.querySelector('.hand')).animationName === 'kb-wave'));
     check(cell.name, 'focus starts in the search box', (await activeId(page)) === 'kb-q');

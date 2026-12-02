@@ -7,7 +7,7 @@ import http from 'node:http';
 import { verifySessionToken, webhookHmacValid, planStateOf, planPageUrl, themeEditorUrl, normalizeShop, normalizeDomain, shopifyConfigOf } from '../shopify.mjs';
 import { billingPublic, billingPaused } from '../billing.mjs';
 import { startFakeShopify, signSessionToken, signWebhook } from './fake-shopify.mjs';
-import { boot, client, fakeShop, sleep, nextIp, useFakeSpeed, FAST_SPEED, DAY } from './trials-helpers.mjs';
+import { boot, client, fakeShop, sleep, nextIp, useFakeSpeed, FAST_SPEED, DAY, voiceStart } from './trials-helpers.mjs';
 
 delete process.env.KNOWDRIVE_API_KEY;
 useFakeSpeed(FAST_SPEED);
@@ -632,6 +632,12 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
     assert.doesNotMatch(await agent.text(), /Aurora|Lumen/);
     const site = await S.api(`/api/site/${botId}`, { headers: { 'x-forwarded-for': nextIp() } });
     assert.ok(site.status >= 400, `Homepage search refused (${site.status})`);
+    // voice mode from the chat bubble's mic (no key, as the theme embed has none): the same neutral line, nothing else
+    const v = await voiceStart(S.base, botId);
+    assert.equal(v.opened, true, 'the socket opens so voice mode can say why');
+    assert.equal(v.ready, null, 'no voice session while the store is private');
+    assert.deepEqual([v.error?.code, v.error?.message], ['bot_private', 'Chat opens when the store opens.']);
+    assert.doesNotMatch(v.raw.join('\n'), /Aurora|Lumen|lamp|admin-test|lumen\.example|kb_trial_/i, 'no content, store name or key leaks');
   });
 
   test('Try your bot works while the store is private, and needs the Shopify session', async () => {
@@ -654,6 +660,11 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
     S.clock.skew = 6 * 60000;
     const r = await ask(botId, 'How much is the Aurora Desk Lamp?');
     assert.equal(r.status, 200, await r.clone().text());
+    // voice from the storefront's chat bubble: a Shopify app bot needs no key on the page (the theme embed carries none)
+    const v = await voiceStart(S.base, botId);
+    assert.equal(v.error, null, JSON.stringify(v.msgs).slice(0, 300));
+    assert.equal(v.ready?.bot?.id, botId);
+    assert.doesNotMatch(v.raw.join('\n'), /kb_trial_|kb_live_/, 'no key is ever sent to the page');
     S.clock.skew = 0;
     const s = await (await get('status', tok())).json();
     assert.equal(s.live.private, false, 'Live in the app home');

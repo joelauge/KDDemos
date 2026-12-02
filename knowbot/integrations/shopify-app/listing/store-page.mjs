@@ -26,8 +26,6 @@ h2{font-size:22px;margin:28px 40px 14px}
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;padding:0 40px 40px}
 .card img{width:100%;border-radius:12px;display:block} .card b{display:block;margin-top:10px;font-size:15px} .card span{color:#33403d;font-size:14px}
 @media (max-width:700px){header{padding:14px 16px;gap:12px} nav{display:none} .hero{grid-template-columns:1fr;padding:24px 16px} .hero h1{font-size:34px} h2{margin:20px 16px 10px} .grid{grid-template-columns:repeat(2,1fr);gap:12px;padding:0 16px 24px} .bar{font-size:12px}}
-/* the chat footer line ("Grounded answers from the knowDrive · engine: server") is left out of the listing images: it is developer text, not something a shopper reads */
-.kb-foot{display:none!important}
 `;
 
 const icons = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 7h14l-1.5 12h-11z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg>';

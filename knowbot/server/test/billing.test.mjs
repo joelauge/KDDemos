@@ -14,6 +14,7 @@ import { STRIPE_VERSION } from '../numbers.mjs';
 import { startFakeKnowDrive } from './fake-knowdrive.mjs';
 import { startFakeLLM } from './fake-llm.mjs';
 import { startFakeStripe } from './fake-stripe.mjs';
+import { voiceStart } from './trials-helpers.mjs';
 
 delete process.env.KNOWDRIVE_API_KEY;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -397,6 +398,12 @@ describe('a cancelled plan past its grace period: the bot stops answering public
     assert.equal(a.j.error.code, 'bot_paused');
     assert.match(a.j.error.message, /paused right now/);
     assert.doesNotMatch(a.j.error.message, /pay|subscri|bill/i, 'visitors are not told about the owner’s billing');
+    // voice mode on the website (no key) is paused too, with the same polite line and no session
+    const v = await voiceStart(S.base, t.trialId);
+    assert.equal(v.ready, null);
+    assert.equal(v.error?.code, 'bot_paused');
+    assert.equal(v.error?.message, a.j.error.message);
+    assert.doesNotMatch(v.raw.join('\n'), /kb_trial_|Shoe Helper/);
     // files are never deleted: the customer's store still has them, and the owner still sees and can test the bot
     assert.equal(S.kd.auth.storeFiles(t.acct.store).length, 2);
     assert.equal(st.files.length, 2);

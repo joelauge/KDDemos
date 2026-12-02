@@ -35,7 +35,7 @@ export const AREAS = {
     src: [/^server\/builder\//, /^server\/test\/builder-/, /^studio\/builderpane\.js$/, /^studio\/kb\//, /^scripts\/builder-eval/] },
   import: { about: 'Enter a Store URL: store import, products, site finder', tests: T('storeimport', 'products', 'sitefinder', 'trials-store'),
     src: [/^server\/(?:storeimport|products|sitefinder)\.mjs$/] },
-  site: { about: 'Homepage search (site/, overlay) and the deployable site build', tests: T('site', 'scripts/test/stamp-assets.test.mjs', 'scripts/test/test-area.test.mjs'), smokes: ['site:smoke'],
+  site: { about: 'Homepage search (site/, overlay) and the deployable site build', tests: T('site', 'lib/test/shopper-text.test.mjs', 'scripts/test/stamp-assets.test.mjs', 'scripts/test/test-area.test.mjs'), smokes: ['site:smoke'],
     src: [/^server\/site\.mjs$/, /^site\//, /^studio\/sitebrand\.js$/, /^scripts\/(?:stamp-assets|build-site|check-site)/, /^scripts\/test\//, /^studio\/test\/site-smoke/] },
   answers: { about: 'the answer pipeline: retrieval, evidence, citations, recall, questions, notes', aka: ['answer'],
     tests: T('lib/test/core.test.mjs', 'lib/test/recall.test.mjs', 'evidence', 'recall', 'parity', 'product-lead', 'proof-claims', 'questions', 'history', 'research', 'trials-answers', 'trials-notes'),

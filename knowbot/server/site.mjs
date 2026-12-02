@@ -168,7 +168,7 @@ export function buildSite({ spec = {}, files = [], questions = {}, atomsByFile =
   const homeUrl = typeof store?.url === 'string' && /^https?:\/\//i.test(store.url) ? store.url : null;
   // the hosted link shows the overlay over the real homepage in a frame only when its own headers allow framing
   const homeFrame = homeUrl && store?.frameable === true ? homeUrl : null;
-  const tagline = spec.purpose ? clip(spec.purpose, 160) : `Ask a question. The answer comes from ${name}'s own pages, with the sources.`;
+  const tagline = spec.purpose ? clip(spec.purpose, 160) : `Ask a question. The answer comes from ${/s$/i.test(String(name).trim()) ? `${name}'` : `${name}'s`} own pages, with the sources.`;
   return {
     v: 1, name, tagline, chips, questions: popular, facts: factsFrom(atomsByFile), links,
     brand: { ...brand, logo }, homeUrl, homeFrame, initials: String(spec.avatar?.initials || name.slice(0, 2)).toUpperCase().slice(0, 2),

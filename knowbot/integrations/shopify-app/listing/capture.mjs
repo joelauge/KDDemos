@@ -187,7 +187,6 @@ export async function capture(RAW) {
     await storeChat(['Do you carry city bikes?'], 'city', { click: true });
     await storeChat(['Do you ship to Canada?', 'Do you rent bikes?'], 'honest');
     // Homepage search on a phone (the theme embed's "Homepage search"), a question typed, then voice mode from its mic.
-    // (Not a desktop answer: the search's answers show their links as raw Markdown today; see the listing report.)
     try {
       const c = await ctx({ viewport: { width: 390, height: 844 }, mobile: true }); const page = await c.newPage();
       await page.goto(`${storeUrl}/search`, { waitUntil: 'load' });

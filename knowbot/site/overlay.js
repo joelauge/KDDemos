@@ -71,6 +71,29 @@
   const hex = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : null);
   /** "Refund policy · https://shop.example/policies/refund-policy" → "Refund policy" (the link is in Sources). */
   const noUrl = (s) => String(s || '').replace(/\s*[·|–-]\s*https?:\/\/[^\s”"]+/g, '').trim();
+  /* answer text: Markdown links and **bold** as the chat bubble shows them, built as DOM nodes (never innerHTML) */
+  const MD_LINK = /\[([^\]\n]{1,200})\]\(([^()\s]{1,2000})\)/g;
+  /** The answer's words without Markdown: a link's text only, no ** markers, no [n] marks (the streaming preview). */
+  const plainMd = (s) => String(s || '').replace(MD_LINK, '$1').replace(/\*\*/g, '').replace(/\s*\[\d{1,3}\]/g, '');
+  /**
+   * One line of an answer as nodes: [text](http(s) URL) is a link that opens in a new tab (other schemes keep their text
+   * only), ** markers are dropped, everything else is text. track: the answer's link tags (final.track).
+   */
+  function richText(s, track) {
+    const out = [];
+    let last = 0;
+    const src = String(s || '');
+    for (const m of src.matchAll(MD_LINK)) {
+      if (m.index > last) out.push(src.slice(last, m.index).replace(/\*\*/g, ''));
+      const label = m[1].replace(/\*\*/g, '').trim(), href = cleanHref(m[2]);
+      out.push(href && label ? tracked(h('a', { class: 'lk', href, target: '_blank', rel: 'noopener noreferrer' }, label, h('span', { class: 'sr' }, ' (opens in a new tab)')), 'link', track) : label);
+      last = m.index + m[0].length;
+    }
+    if (last < src.length) out.push(src.slice(last).replace(/\*\*/g, ''));
+    return out.filter((x) => x !== '');
+  }
+  /** "Lumen Bikes" → "Lumen Bikes'", "Acme" → "Acme's" (never "Bikes's"). */
+  const poss = (n) => { const t = String(n || '').trim(); return /s$/i.test(t) ? `${t}'` : `${t}'s`; };
   const cleanTitle = (f) => String(f || 'Source').split('/').pop().replace(/\.[a-z0-9]{1,6}$/i, '').replace(/^.* · /, '').replace(/[-_]+/g, ' ').trim();
 
   // ------------------------------------------------------------------------------------------------ styles
@@ -184,7 +207,7 @@ button { font: inherit; color: inherit; }
 @keyframes kb-dot { 50% { opacity: 1; transform: translateY(-2px); } }
 .sources { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 /* product cards (final.products): a calm row of small cards; scrolls sideways when it holds more than fits */
-.prods { list-style: none; display: flex; gap: 10px; margin: 4px -2px 0; padding: 2px 2px 6px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: thin; }
+.prods { list-style: none; display: flex; gap: 10px; margin: 4px -2px 12px; padding: 2px 2px 6px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: thin; }
 .prods > li { flex: 0 0 148px; width: 148px; min-width: 0; margin: 0; padding: 0; scroll-snap-align: start; }
 .prod { height: 100%; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--ink); text-decoration: none; overflow: hidden; }
 .prod:hover { border-color: var(--acc); }
@@ -204,6 +227,7 @@ button { font: inherit; color: inherit; }
 .src-n { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; border: 1px solid var(--acc); color: var(--ink); font-size: 13px; font-weight: 700; }
 .src-body { display: flex; flex-direction: column; min-width: 0; }
 .src-link { font-weight: 600; overflow-wrap: anywhere; }
+.lk { overflow-wrap: anywhere; }
 .src-where { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .again {
   display: inline-flex; align-items: center; min-height: 44px; margin-top: 12px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px;
@@ -287,7 +311,7 @@ button { font: inherit; color: inherit; }
         h('div', { class: 'wave', 'aria-hidden': 'true' }, hand),
         brandLogo ? h('h1', { id: 'kb-h', class: 'name has-logo' }, brandLogo) : h('h1', { id: 'kb-h', class: 'name' }, logo, h('span', null, name)),
         form,
-        h('p', { class: 'quiet' }, typeof s.subline === 'string' && s.subline.trim() ? s.subline.trim().slice(0, 140) : `Answers come only from ${name}'s own pages.`),
+        h('p', { class: 'quiet' }, typeof s.subline === 'string' && s.subline.trim() ? s.subline.trim().slice(0, 140) : `Answers come only from ${poss(name)} own pages.`),
         chips, status, answer);
     const panel = h('div', { class: 'panel' },
       s.preview ? h('p', { class: 'preview' }, 'Preview · not published yet') : null,
@@ -499,7 +523,7 @@ button { font: inherit; color: inherit; }
     status.textContent = `Searching for: ${q}`;
     let final = null;
     try {
-      final = await stream(q, (text) => { body.replaceChildren(h('p', null, text.replace(/\s*\[\d{1,3}\]/g, ''))); });
+      final = await stream(q, (text) => { body.replaceChildren(h('p', null, plainMd(text))); });
     } catch (e) {
       body.replaceChildren(h('p', { class: 'err' }, e.message || "Couldn't answer right now. Try again in a moment."));
     }
@@ -570,9 +594,13 @@ button { font: inherit; color: inherit; }
     a.textContent = '';
     const id = `kb-t${++turnSeq}`;
     if (final.refused || !(final.citations || []).length) {
-      a.append(h('p', { class: 'refusal' }, String(final.answer || NOT_IN_DATA).trim() || NOT_IN_DATA), h('p', { class: 'hint' }, 'Try different words.'));
+      a.append(h('p', { class: 'refusal' }, richText(String(final.answer || NOT_IN_DATA).trim() || NOT_IN_DATA)), h('p', { class: 'hint' }, 'Try different words.'));
       return;
     }
+    // the products first (photo, title, price: each card opens its product page), then the answer's lines, then Sources,
+    // as in the chat bubble
+    const prods = productCards(final.products, final.track);
+    if (prods) a.append(prods);
     // one line per claim (format "bullets"); a line that ends in a quotation is shown as a quote block
     for (const raw of String(final.answer || '').split('\n').map((l) => l.trim()).filter(Boolean)) {
       const marks = [...raw.matchAll(/\[(\d{1,3})\]/g)].map((m) => Number(m[1]));
@@ -582,9 +610,9 @@ button { font: inherit; color: inherit; }
       const nums = [...new Set(marks)].map((n) => cite(n, id));
       if (start >= 0 && end >= line.length - 2 && end - start > 3) {
         const lead = noUrl(line.slice(0, start)).trim().replace(/[:,]$/, '').trim();
-        if (lead) a.append(h('p', { class: 'from' }, `${lead}:`));
-        a.append(h('blockquote', { class: 'quote' }, line.slice(start + 1, end).trim(), ' ', nums));
-      } else a.append(h('p', null, line, nums.length ? ' ' : '', nums));
+        if (lead) a.append(h('p', { class: 'from' }, richText(lead, final.track), ':'));
+        a.append(h('blockquote', { class: 'quote' }, richText(line.slice(start + 1, end).trim(), final.track), ' ', nums));
+      } else a.append(h('p', null, richText(line, final.track), nums.length ? ' ' : '', nums));
     }
     const list = h('ol', { class: 'srclist' });
     for (const c of final.citations) {
@@ -596,8 +624,6 @@ button { font: inherit; color: inherit; }
           s.href ? tracked(h('a', { class: 'src-link', href: s.href, target: '_blank', rel: 'noopener' }, title, h('span', { class: 'sr' }, ' (opens in a new tab)')), 'source', s.page ? final.track : null) : h('b', null, title),
           h('span', { class: 'src-where' }, [s.where, c.page ? `page ${c.page}` : null, c.section || null].filter(Boolean).join(' · ')))));
     }
-    const prods = productCards(final.products, final.track);
-    if (prods) a.append(prods);
     a.append(h('section', { class: 'sources', 'aria-label': 'Sources' }, h('h3', { class: 'h3' }, 'Sources'), list));
   }
   /** The products the answer links (final.products, at most 4): photo, two-line title, price (compare-at struck), "Out of stock" only when it is. */
@@ -640,7 +666,7 @@ button { font: inherit; color: inherit; }
   function hostedBackdrop(s) {
     document.title = `${s.name} · Ask anything`;
     const desc = document.head.querySelector('meta[name="description"]');
-    if (desc) desc.setAttribute('content', `Ask anything about ${s.name}. Answers come only from ${s.name}'s own pages.`);
+    if (desc) desc.setAttribute('content', `Ask anything about ${s.name}. Answers come only from ${poss(s.name)} own pages.`);
     const robots = document.head.querySelector('meta[name="robots"]');
     if (robots && !s.noindex) robots.remove();
     const frameUrl = safeUrl(s.homeFrame);

@@ -63,7 +63,7 @@
     }
 
     window.knowbot = mountFullpage('#chat', {
-      apiBase: API, persona: PERSONA, coverage: COVERAGE, starters: STARTERS,
+      apiBase: API, persona: PERSONA, coverage: COVERAGE, starters: STARTERS, dev: true, // a developer demo: engine and timings shown
       engine: { type: 'webllm' },
       retriever: { type: 'custom', search },
       telemetry: cfg ? true : { url: null },   // BroadcastChannel always; POST only when a server is up

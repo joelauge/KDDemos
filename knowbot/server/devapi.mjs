@@ -1037,12 +1037,24 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
     const { question, history } = readConversation(body);
     const who = bearerOf(req) ? await authKey(req, botId, { site: true }) : null;
     const target = await resolveTarget(botId, who);
-    if (target.kind === 'trial' && !who && Array.isArray(target.spec?.surfaces) && !target.spec.surfaces.includes('webchat')) {
+    if (!who && !webPublic(target, 'chat')) {
       throw new ApiError(403, 'chat_off', 'The website chat is switched off for this bot.');
     }
     if (!who || who.scope === 'site') seenOnSite(target, req);
     const visitor = typeof body.user === 'string' && body.user ? String(body.user).slice(0, 80) : ip;
     return chatTurn(req, res, { target, question, history, channel: 'web', callerKey: `web:${visitor}`, format: formatOf(body), stream: body.stream === true, status: true });
+  }
+
+  /**
+   * Whether a visitor with no key may use this bot on a website: a launched bot always; a trial bot (a Studio trial, a
+   * Shopify app bot) while its Website chat switch is on (spec.surfaces 'webchat'; no saved switches means the default,
+   * the chat bubble). Voice mode also opens while the Voice switch is on (the round voice button without the chat).
+   * Private and paused bots are refused before this (resolveTarget).
+   */
+  function webPublic(target, what = 'chat') {
+    if (target.kind !== 'trial') return true;
+    const s = target.spec?.surfaces;
+    return !Array.isArray(s) || s.includes('webchat') || (what === 'voice' && s.includes('webvoice'));
   }
 
   /** One chat turn (JSON or SSE) for /chat and /web: "send me this", else the answer pipeline. */
@@ -1445,8 +1457,11 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
   const DAY_MS = 24 * 3600 * 1000;
   const phoneTexts = { perNumberDay: Number(env.KNOWBOT_PHONE_TEXTS_PER_NUMBER || 3), perBotDay: Number(env.KNOWBOT_PHONE_TEXTS_PER_DAY || 100) };
   // ---------------------------------------------------------------- web voice assistant WebSocket (webvoice.mjs)
-  // A launched bot is public (like the chat widget), limited per IP; a trial bot needs its kb_trial_ key in the start
-  // message. Questions are answered by this bot's own pipeline and logged with channel 'voice'.
+  // Public exactly where the website chat is (POST /v1/bots/:id/web), limited per IP: a launched bot, and a trial bot (a
+  // Studio trial installed on a site, a Shopify app bot) while its Website chat or voice switch is on, with no key on the
+  // page. A key in the start message (the owner's kb_trial_ key, or the Homepage search's site key) also opens it. A bot
+  // that is private (a Shopify store with its password on) or paused answers the start with the same neutral line as the
+  // chat, and nothing about the bot. Questions are answered by this bot's own pipeline and logged with channel 'voice'.
   const WEBVOICE_RE = /^(?:\/api)?\/v1\/bots\/([^/]+)\/voice\/live\/?$/;
   const webVoiceLimit = Number(env.KNOWBOT_WEBVOICE_RATE_LIMIT || 6); // sessions per minute per IP
   function webVoiceUpgrade(req, socket, head, botId) {
@@ -1456,7 +1471,22 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
     socket.on('error', () => {});
     (async () => {
       let target;
-      try { target = await resolveTarget(botId); } catch { return rejectUpgrade(socket, 404, 'No such bot.'); }
+      try { target = await resolveTarget(botId); } catch (e) {
+        if (e?.code !== 'bot_private' && e?.code !== 'bot_paused') return rejectUpgrade(socket, 404, 'No such bot.');
+        // private or paused: the socket opens so voice mode can say so plainly (the chat bubble's "Chat opens when the
+        // store opens."), then closes; the start message (and any key in it) is not read
+        const ws = acceptWebSocket(req, socket, head, { maxMessage: 64 * 1024 });
+        if (!ws) return;
+        let said = false;
+        const refuse = () => {
+          if (said) return;
+          said = true;
+          try { ws.send(JSON.stringify({ type: 'error', code: e.code, message: e.message })); ws.send(JSON.stringify({ type: 'end', reason: e.code })); ws.close(1008, e.code); } catch { /* gone */ }
+        };
+        ws.on('message', refuse);
+        setTimeout(refuse, 10000).unref?.();
+        return;
+      }
       const ws = acceptWebSocket(req, socket, head, { maxMessage: 512 * 1024 });
       if (!ws) return;
       // the Homepage search's key (scope "site", GET /api/site/:id) opens voice mode too. "Send me this" works there
@@ -1477,7 +1507,10 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
             return who;
           }
           if (target.kind === 'live') return { keyId: null };
-          throw new ApiError(401, 'missing_api_key', 'A trial bot needs its trial key (kb_trial_…) in the start message.');
+          // a trial bot with no key: the same rule as its website chat (webChat), so the chat bubble's mic works on the
+          // owner's site (the Shopify theme embed carries no key, and a trial key never needs to be on the page)
+          if (webPublic(target, 'voice')) { seenOnSite(target, req); return { keyId: null }; }
+          throw new ApiError(403, 'voice_off', 'Voice is switched off for this bot.');
         },
         // cards: the website's voice mode shows the cited products' cards under the spoken answer (like web chat);
         // speculative: the search started on the visitor's partial words (logged only when used)

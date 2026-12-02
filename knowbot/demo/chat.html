@@ -37,10 +37,10 @@
       const org = inst.org || inst.name;
       document.title = `${org} · KnowBot`;
       document.querySelector('[data-demo-label]').textContent = `full-page chat · ${org}`;
-      window.knowbot = mountFullpage('#chat', { apiBase: API, instance: INSTANCE, guards: inst.guards, persona: { name: inst.botName || 'KnowBot', org },
+      window.knowbot = mountFullpage('#chat', { apiBase: API, instance: INSTANCE, guards: inst.guards, persona: { name: inst.botName || 'KnowBot', org }, dev: true,
         greeting: inst.greeting || undefined, starters: inst.starters || [] });
     } else {
-      window.knowbot = mountFullpage('#chat', { apiBase: API, persona: PERSONA, coverage: COVERAGE, starters: STARTERS });
+      window.knowbot = mountFullpage('#chat', { apiBase: API, persona: PERSONA, coverage: COVERAGE, starters: STARTERS, dev: true });
     }
   </script>
 </body>

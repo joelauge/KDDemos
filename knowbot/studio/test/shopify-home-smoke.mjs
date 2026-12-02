@@ -558,16 +558,21 @@ try {
   {
     const botId = (await (await fetch(`${dev.url}/api/shopify/status`, { headers: { authorization: `Bearer ${signSessionToken({ shop: SHOP, clientId: F.clientId, secret: F.clientSecret })}` } })).json()).bot.id;
     // the store's home page with the theme app embed's one line (a local page: the browser's private-network rules)
-    const home = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lumen Bikes</title></head><body style="font-family:system-ui;margin:0;padding:24px"><h1>Lumen Bikes</h1><p>Bikes for trails and towns.</p>
-        <script type="module" src="${dev.url}/lib/embed.js" data-bot="${botId}" data-api="${dev.url}" data-chat="on" data-voice="off" data-homepage="off" data-via="shopify-app"></script></body></html>`); });
+    // ?voice=on: the embed's "Voice" box ticked (data-voice="on"); ?search=on: "Homepage search" on, the chat bubble off
+    const home = http.createServer((req, res) => {
+      const q = new URL(req.url, 'http://x').searchParams, voice = q.get('voice') === 'on' ? 'on' : 'off', search = q.get('search') === 'on';
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Trail Pro – Lumen Bikes</title><meta property="og:site_name" content="Lumen Bikes"></head><body style="font-family:system-ui;margin:0;padding:24px"><h1>Lumen Bikes</h1><p>Bikes for trails and towns.</p>
+        <script type="module" src="${dev.url}/lib/embed.js" data-bot="${botId}" data-api="${dev.url}" data-chat="${search ? 'off' : 'on'}" data-voice="${voice}" data-homepage="${search ? 'on' : 'off'}" data-via="shopify-app"></script></body></html>`);
+    });
     await new Promise((r) => home.listen(0, '127.0.0.1', r));
     const homeUrl = `http://127.0.0.1:${home.address().port}/`;
-    const storePage = async (theme, viewport, question = 'How much is the Trail Pro?') => {
-      const context = await browser.newContext({ viewport, deviceScaleFactor: 2, colorScheme: theme });
+    const storePage = async (theme, viewport, question = 'How much is the Trail Pro?', { voice = false } = {}) => {
+      const context = await browser.newContext({ viewport, deviceScaleFactor: 2, colorScheme: theme, permissions: ['microphone'] });
       contexts.push(context);
       const page = await context.newPage();
       await page.route('https://cdn.shopify.com/s/files/**', photo);
-      await page.goto(homeUrl, { waitUntil: 'load' });
+      await page.goto(voice ? `${homeUrl}?voice=on` : homeUrl, { waitUntil: 'load' });
       await page.waitForSelector('.kb-launcher', { timeout: 15000 });
       await page.click('.kb-launcher');
       await page.fill('.kb-input', question);
@@ -585,6 +590,20 @@ try {
       if (viewport === PHONE) await noScroll(W.page, name);
       await W.page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
       await W.context.close();
+    }
+    // the theme embed's "Voice" box controls the bubble's mic; while the store is private voice mode says the same line
+    {
+      const V = await storePage('light', DESKTOP, 'Hello', { voice: true });
+      check('the embed\'s Voice box ticked (data-voice="on"): the chat bubble has a mic', await V.page.locator('.kb-panel .kb-mic').count() === 1);
+      await V.page.click('.kb-mic');
+      await waitFor(V.page, () => /Chat opens when the store opens|Couldn't|trial key/i.test(document.querySelector('.kb-voice')?.innerText || ''), null, 15000);
+      const vt = await V.page.evaluate(() => document.querySelector('.kb-voice')?.innerText || '');
+      check('voice while the store is private: only "Chat opens when the store opens."', /Chat opens when the store opens\./.test(vt) && !/trial key|kb_trial|Trail Pro|Lumen/i.test(vt), vt.replace(/\s+/g, ' ').slice(0, 200));
+      await V.page.screenshot({ path: path.join(SHOTS, '5-widget-voice-private-desktop.png') });
+      await V.context.close();
+      const N = await storePage('light', DESKTOP, 'Hello');
+      check('the Voice box not ticked (data-voice="off"): no mic in the chat bubble', await N.page.locator('.kb-panel .kb-mic').count() === 0);
+      await N.context.close();
     }
     // the merchant removes the password: within the next check the bot is live, with no action in the app
     F.shop(SHOP).password = false;
@@ -611,8 +630,73 @@ try {
     check('the store\'s chat bubble: the product card with its photo', !!card?.img && /\/products\/trail-pro(?:\?|$)/.test(card.href), JSON.stringify(card));
     check('the store\'s chat bubble: no Markdown shown', !/\]\(http/.test(said) && !/\*\*/.test(said), said.slice(0, 160));
     check('the store\'s chat bubble: the card comes first, above the answer\'s text', await cardsAbove(W.page, '.kb-msg.kb-bot:last-of-type .kb-products', '.kb-msg.kb-bot:last-of-type .kb-bubble'));
+    // what a shopper reads in the bubble: plain words, the store's name (og:site_name, not the page title), no em
+    // dashes, no store or engine internals, no timings, no file names; a refusal is its own words with no badge
+    await W.page.fill('.kb-input', 'Do you rent bikes?');
+    await W.page.press('.kb-input', 'Enter');
+    await waitFor(W.page, () => document.querySelectorAll('.kb-msg.kb-bot:not(.kb-pending):not(.kb-greet)').length >= 2, null, 30000);
+    const sv = await W.page.evaluate(() => ({ panel: document.querySelector('.kb-panel')?.innerText || '', sub: document.querySelector('.kb-sub')?.textContent || '',
+      greet: document.querySelector('.kb-greet')?.innerText || '', refused: document.querySelector('.kb-msg.kb-refused')?.innerText || '', badge: document.querySelectorAll('.kb-msg.kb-refused .kb-badge').length,
+      foot: document.querySelector('.kb-foot')?.innerText ?? null, meta: [...document.querySelectorAll('.kb-meta')].map((m) => m.textContent), files: document.querySelectorAll('.kb-src-file').length }));
+    check('shopper view: "Answers from Lumen Bikes" (the store\'s name, grammatical)', sv.sub === 'Answers from Lumen Bikes', sv.sub);
+    check('shopper view: the greeting, plain', sv.greet.trim() === 'Hi! Ask me anything about Lumen Bikes. Every answer shows where it came from.', sv.greet);
+    check('shopper view: no em dash, no knowDrive, no engine, no timing, no file names', !/—|knowDrive|engine:|\b\d+\.\ds\b|\.md\b/i.test(sv.panel) && sv.foot === null && sv.files === 0 && sv.meta.every((m) => /^\d+ sources?$/.test(m)), JSON.stringify({ foot: sv.foot, meta: sv.meta, files: sv.files, hit: (sv.panel.match(/—|knowDrive|engine:|\b\d+\.\ds\b|\.md\b/i) || [])[0] }));
+    check('shopper view: a refusal says "Looks like we don\'t have that in our files." with no badge', sv.refused.trim() === "Looks like we don't have that in our files." && sv.badge === 0, sv.refused);
     await W.page.screenshot({ path: path.join(SHOTS, '5-widget-live-desktop.png') });
     await W.context.close();
+    // voice mode from the bubble's mic: a Shopify app bot needs no key on the page; a spoken (typed) question gets its card
+    for (const [viewport, name] of [[DESKTOP, 'desktop'], [PHONE, 'phone']]) {
+      const V = await storePage('light', viewport, 'Hello', { voice: true });
+      await V.page.click('.kb-mic');
+      const ok = await waitFor(V.page, () => !!document.querySelector('.kb-voice .kbvm[data-engine]') || /trial key|couldn't/i.test(document.querySelector('.kb-voice')?.innerText || ''), null, 15000);
+      const vt = await V.page.evaluate(() => document.querySelector('.kb-voice')?.innerText || '');
+      check(`voice from the chat bubble starts with no key on the page (${name})`, ok && !/trial key|kb_trial|Couldn't reach|Chat opens/i.test(vt), vt.replace(/\s+/g, ' ').slice(0, 200));
+      await V.page.locator('.kb-voice .kbvm input').fill('How much is the Trail Pro?');
+      await V.page.locator('.kb-voice .kbvm input').press('Enter');
+      check(`voice from the chat bubble answers, with the product's card (${name})`, await waitFor(V.page, () => !!document.querySelector('.kb-voice .kbvm-prods a.kb-prod'), null, 30000));
+      if (viewport === PHONE) await noScroll(V.page, `voice ${name}`);
+      await V.page.screenshot({ path: path.join(SHOTS, `5-widget-voice-${name}.png`) });
+      await V.context.close();
+    }
+    // Homepage search (the embed's "Homepage search" box), published in the Studio: links in an answer are links that
+    // open in a new tab, never Markdown; a product answer shows its card first
+    {
+      const { studioUrl } = await (await fetch(`${dev.url}/api/shopify/studio`, { method: 'POST', headers: { authorization: `Bearer ${signSessionToken({ shop: SHOP, clientId: F.clientId, secret: F.clientSecret })}`, 'content-type': 'application/json' }, body: '{}' })).json();
+      const su = new URL(studioUrl);
+      const tr = await (await fetch(`${dev.url}/api/studio/trials/${su.searchParams.get('t')}/restore`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ k: su.searchParams.get('k') }) })).json();
+      const pub = await fetch(`${dev.url}/api/studio/trials/${tr.trialId}/site`, { method: 'POST', headers: { authorization: `Bearer ${tr.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ published: true }) });
+      check('Homepage search published', pub.ok, pub.status);
+      for (const [viewport, name] of [[DESKTOP, 'desktop'], [PHONE, 'phone']]) {
+        const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+        contexts.push(context);
+        const page = await context.newPage();
+        await page.route('https://cdn.shopify.com/s/files/**', photo);
+        await page.goto(`${homeUrl}?search=on`, { waitUntil: 'load' });
+        const box = page.locator('knowbot-overlay #kb-q');
+        await box.waitFor({ state: 'visible', timeout: 20000 });
+        const askOverlay = async (q) => {
+          await box.fill(q); await box.press('Enter');
+          await page.locator('knowbot-overlay .again').waitFor({ state: 'visible', timeout: 30000 }).catch(() => null);
+          return page.evaluate(() => { const r = document.querySelector('knowbot-overlay').shadowRoot; const ab = r.querySelector('.answer .ab');
+            return { text: ab?.innerText || '', links: [...(ab?.querySelectorAll('a.lk') || [])].map((a) => ({ href: a.getAttribute('href'), target: a.target, rel: a.rel, text: a.textContent })),
+              first: ab?.firstElementChild?.className || '', head: r.querySelector('.quiet')?.textContent || '' }; });
+        };
+        const a = await askOverlay('Do you ship to Canada?');
+        check(`Homepage search: no Markdown in the answer (${name})`, a.text.length > 10 && !/\]\(http|\*\*/.test(a.text), a.text.slice(0, 200));
+        check(`Homepage search: the answer's page link is a link, new tab (${name})`, a.links.some((l) => /^https:\/\/lumen-bikes\.example\/pages\/faq/.test(l.href) && l.target === '_blank' && /noopener/.test(l.rel)), JSON.stringify(a.links));
+        check(`Homepage search: "Lumen Bikes' own pages" (no "Bikes's") (${name})`, /Lumen Bikes' own pages/.test(a.head), a.head);
+        if (name === 'desktop') {
+          await page.screenshot({ path: path.join(SHOTS, '7-search-answer-desktop.png') });
+          await page.locator('knowbot-overlay .again').click();
+          const p = await askOverlay('How much is the Trail Pro?');
+          check('Homepage search: a product answer shows its card first', p.first === 'prods', p.first);
+        } else {
+          await noScroll(page, 'homepage search phone');
+          await page.screenshot({ path: path.join(SHOTS, '7-search-answer-phone.png') });
+        }
+        await context.close();
+      }
+    }
     // "Do you carry city bikes?" on the storefront: the city bikes the store sells (never the draft or unpublished ones)
     for (const [theme, viewport, name] of [['light', DESKTOP, 'widget-desktop'], ['light', PHONE, 'widget-phone'], ['dark', PHONE, 'widget-phone-dark']]) {
       const S = await storePage(theme, viewport, 'Do you carry city bikes?');

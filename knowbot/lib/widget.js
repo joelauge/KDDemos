@@ -106,15 +106,33 @@ export function productCardsHtml(products) {
 
 /* ---------- chat view (shared by all surfaces) ---------- */
 
+/**
+ * What a shopper reads in the chat, in one place (the storefront, any website). Plain words about the business, never
+ * how it works inside: no store or engine names, no timings, no file names. `dev: true` (the demo pages, data-dev="on"
+ * on the embed line) adds the developer details back: the engine footer, each answer's time and source files.
+ */
+export const SHOPPER_TEXT = Object.freeze({
+  subtitle: (org) => `Answers from ${org}`,
+  greeting: (org) => `Hi! Ask me anything about ${org}. Every answer shows where it came from.`,
+  searching: 'Looking that up',
+  writing: 'Writing an answer',
+  private: 'Chat opens when the store opens.',
+});
+
 class ChatView {
   constructor(container, kind, o) {
     this.o = o;
     this.id = `kb${++uid}`;
+    this.dev = o.dev === true;
     const persona = { name: 'KnowBot', org: 'this organization', ...o.persona };
     this.bot = o.bot || new KnowBot({ ...o, persona, surface: { ...(o.surface || {}), kind } });
     this.busy = false;
     const title = o.title || persona.name;
-    const sub = o.subtitle || `Answers cite ${persona.org}'s knowDrive`;
+    const sub = o.subtitle || SHOPPER_TEXT.subtitle(persona.org);
+    // the footer: the engine for developers; for everyone else only "Runs in your browser" (the in-browser model, a
+    // privacy fact a visitor can use), else none
+    const foot = this.dev ? 'Grounded answers from the knowDrive · <span class="kb-engine"></span>'
+      : this.bot.engine.type === 'webllm' ? 'Runs in your browser' : '';
     this.el = h('section', { class: `kb-panel kb-panel--${kind}`, role: kind === 'widget' ? 'dialog' : 'region', 'aria-label': `${title} chat`, id: `${this.id}-panel` });
     this.el.innerHTML = `
       <header class="kb-head">
@@ -130,12 +148,12 @@ class ChatView {
         ${o.voice?.bot ? `<button class="kb-mic" type="button" aria-label="Talk instead (voice mode)" title="Voice mode">${ICON.mic}</button>` : ''}
         <button class="kb-send" type="submit" aria-label="Send">${ICON.send}</button>
       </form>
-      <div class="kb-foot">Grounded answers from the knowDrive · <span class="kb-engine"></span></div>`;
+      ${foot ? `<div class="kb-foot">${foot}</div>` : ''}`;
     container.appendChild(this.el);
     const $ = (s) => this.el.querySelector(s);
     Object.assign(this, { log: $('.kb-log'), input: $('.kb-input'), form: $('.kb-form'), sendBtn: $('.kb-send'),
       starters: $('.kb-starters'), prog: $('.kb-progress'), head: $('.kb-head') });
-    $('.kb-engine').textContent = this.bot.engine.type === 'webllm' ? 'runs in your browser' : `engine: ${this.bot.engine.type}`;
+    if (this.dev) $('.kb-engine').textContent = this.bot.engine.type === 'webllm' ? 'runs in your browser' : `engine: ${this.bot.engine.type}`;
     this.form.addEventListener('submit', (e) => { e.preventDefault(); this.submit(); });
     this.input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.submit(); }
@@ -144,7 +162,7 @@ class ChatView {
     this.log.addEventListener('click', (e) => this.onCite(e));
     this.micBtn = $('.kb-mic');
     this.micBtn?.addEventListener('click', () => this.openVoice());
-    if (o.greeting !== false) this.addBot(o.greeting || `Hi! I'm ${title}. Ask me anything about ${persona.org} — every answer cites the files it came from.`, 'kb-greet');
+    if (o.greeting !== false) this.addBot(o.greeting || SHOPPER_TEXT.greeting(persona.org), 'kb-greet');
     for (const q of o.starters || []) {
       this.starters.appendChild(h('button', { type: 'button', class: 'kb-starter', onclick: () => this.ask(q) })).textContent = q;
     }
@@ -242,14 +260,14 @@ class ChatView {
     this.log.appendChild(u);
     const msg = this.addBot('', 'kb-pending');
     const md = msg.querySelector('.kb-md');
-    md.innerHTML = '<span class="kb-status">Searching the knowDrive</span><span class="kb-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
+    md.innerHTML = `<span class="kb-status">${SHOPPER_TEXT.searching}</span><span class="kb-dots" aria-hidden="true"><i></i><i></i><i></i></span>`;
     this.log.setAttribute('aria-busy', 'true');
     let raf = 0, latest = '';
     const paint = () => { raf = 0; md.innerHTML = renderMarkdown(latest) + '<span class="kb-caret" aria-hidden="true"></span>'; this.scroll(); };
     try {
       if (this.bot.engine.type === 'webllm' && !this.bot.engine.loaded) await this.loadModel();
       const answer = await this.bot.ask(question, {
-        onStatus: (s) => { if (s.phase === 'generating' && !latest) md.querySelector('.kb-status') && (md.querySelector('.kb-status').textContent = 'Writing an answer'); },
+        onStatus: (s) => { if (s.phase === 'generating' && !latest) md.querySelector('.kb-status') && (md.querySelector('.kb-status').textContent = SHOPPER_TEXT.writing); },
         onToken: (_, full) => { latest = full; if (!raf) raf = requestAnimationFrame(paint); },
         onProgress: (p) => this.progress(p),
       });
@@ -260,7 +278,7 @@ class ChatView {
       cancelAnimationFrame(raf);
       // a bot that is not open to visitors yet: a plain, neutral line (not an error)
       msg.className = `kb-msg kb-bot ${err?.code === 'bot_private' ? 'kb-private' : 'kb-error'}`;
-      md.innerHTML = renderMarkdown(err?.code === 'bot_private' ? 'Chat opens when the store opens.' : `Sorry, something went wrong: ${err?.message || err}`);
+      md.innerHTML = renderMarkdown(err?.code === 'bot_private' ? SHOPPER_TEXT.private : `Sorry, something went wrong: ${err?.message || err}`);
       this.o.onError?.(err);
     } finally {
       this.busy = false;
@@ -282,8 +300,10 @@ class ChatView {
       const c = byN.get(n);
       return c ? `<sup><a class="kb-cite" href="#${mid}-s${n}" data-n="${n}" aria-label="Source ${n}: ${escapeHtml(c.title)}">${n}</a></sup>` : '';
     };
-    const badge = a.refused ? '<div class="kb-badge">Not in the knowDrive</div>' : !a.grounded ? '<div class="kb-badge">No supporting source</div>'
-      : a.fallback ? '<div class="kb-badge">Sources matched automatically</div>' : '';
+    // a refusal says so in its own words ("Looks like we don't have that in our files."): the badge naming where the
+    // bot looked, and how its sources were matched, are for developers only
+    const badge = a.refused ? (this.dev ? '<div class="kb-badge">Not in the knowDrive</div>' : '') : !a.grounded ? '<div class="kb-badge">No supporting source</div>'
+      : a.fallback && this.dev ? '<div class="kb-badge">Sources matched automatically</div>' : '';
     // product answers show the products first (photo, title, price: each card opens its product page), then the
     // answer's text, then its sources
     let html = !a.refused && a.products?.length ? productCardsHtml(a.products) : '';
@@ -298,11 +318,13 @@ class ChatView {
         const head = `${url ? `<a class="kb-src-title" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${t}<span class="kb-sr"> (opens in a new tab)</span></a>` : `<span class="kb-src-title">${t}</span>`}${loc ? ` <span class="kb-src-loc" style="color:var(--kb-mute);font-size:12px">${loc}</span>` : ''}`;
         // a PDF is offered as a download; the link's name starts with its visible text (WCAG 2.5.3)
         const dl = pdf ? ` <a class="kb-src-dl" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" aria-label="Download ${t} (PDF, opens in a new tab)" style="font-size:12px;font-weight:600;color:var(--kb-accent-text)">Download</a>` : '';
-        return `<li id="${mid}-s${c.n}" tabindex="-1"><span class="kb-src-n">${c.n}</span><div class="kb-src-body"><span>${head}${dl}</span><code class="kb-src-file">${escapeHtml(c.filename)}</code>${c.snippet ? `<p class="kb-src-snip">${escapeHtml(c.snippet)}</p>` : ''}</div></li>`;
+        return `<li id="${mid}-s${c.n}" tabindex="-1"><span class="kb-src-n">${c.n}</span><div class="kb-src-body"><span>${head}${dl}</span>${this.dev ? `<code class="kb-src-file">${escapeHtml(c.filename)}</code>` : ''}${c.snippet ? `<p class="kb-src-snip">${escapeHtml(c.snippet)}</p>` : ''}</div></li>`;
       }).join('')}</ol></div>`;
     }
-    const secs = (a.latencyMs.total / 1000).toFixed(1);
-    html += `<div class="kb-actions"><button type="button" class="kb-fb" data-r="up" aria-pressed="false" aria-label="Helpful">${ICON.up}</button><button type="button" class="kb-fb" data-r="down" aria-pressed="false" aria-label="Not helpful">${ICON.down}</button><span class="kb-meta">${secs}s · ${a.citations.length} source${a.citations.length === 1 ? '' : 's'}</span></div>`;
+    // how long the answer took is a developer detail (dev: true); a visitor sees how many sources it has
+    const nSrc = `${a.citations.length} source${a.citations.length === 1 ? '' : 's'}`;
+    const meta = this.dev ? `${(Number(a.latencyMs?.total || 0) / 1000).toFixed(1)}s · ${nSrc}` : a.citations.length ? nSrc : '';
+    html += `<div class="kb-actions"><button type="button" class="kb-fb" data-r="up" aria-pressed="false" aria-label="Helpful">${ICON.up}</button><button type="button" class="kb-fb" data-r="down" aria-pressed="false" aria-label="Not helpful">${ICON.down}</button>${meta ? `<span class="kb-meta">${meta}</span>` : ''}</div>`;
     msg.innerHTML = html;
     // links out of the chat (product cards, source links, links in the answer) carry the owner's campaign tags and report
     // their click (lib/track.js); the answer carries `track` only when the owner's "Track links" switch is on
