@@ -19,7 +19,7 @@ const params = new URLSearchParams(location.search);
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
 const KIND_TYPE = { product: 'products', collection: 'collections', page: 'pages', faq: 'pages', help: 'pages', pdf: 'pages', blog: 'blog', policy: 'policies' };
 const TYPE_COLOR = { products: 'var(--k-product)', collections: 'var(--k-collection)', pages: 'var(--k-page)', blog: 'var(--k-blog)', policies: 'var(--k-policy)' };
-const KIND_LABEL = { product: 'product', collection: 'collection', page: 'page', faq: 'FAQ', help: 'help', pdf: 'PDF', blog: 'blog', policy: 'policy' };
+const KIND_LABEL = { product: 'Product', collection: 'Collection', page: 'Page', faq: 'FAQ', help: 'Help', pdf: 'PDF', blog: 'Blog post', policy: 'Policy' };
 const STAGE_LABEL = { waiting: 'Waiting', reading: 'Learning', ready: 'Ready', failed: 'Failed' };
 const STAGE_CHIP = { waiting: '', reading: 'is-live', ready: 'is-done', failed: 'is-bad' };
 const CHECK = '<svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M2.5 6.2 5 8.6l4.6-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -164,12 +164,14 @@ function renderDone(s) {
   $('kb-done-t').textContent = learning ? `${s.name || 'Your store'} is imported. Your bot is still learning.` : `Your bot knows ${s.name || 'your store'}`;
   $('kb-done-eyebrow').textContent = `Done${imp.elapsedMs ? ` in ${clock(imp.elapsedMs)}` : ''}`;
   const chip = $('kb-done-chip');
-  chip.textContent = learning ? `Learning ${fmt(learning)}` : 'Ready';
+  const fl0 = imp.files || {}; const tot0 = (fl0.ready || 0) + learning;
+  chip.textContent = learning ? `Learning ${tot0 ? Math.floor(((fl0.ready || 0) / tot0) * 100) : 0}%` : 'Ready';
   chip.className = `kb-chip ${learning ? 'is-live' : 'is-done'}`;
   $('kb-done-read').textContent = fmt(imp.done);
   $('kb-done-atoms').textContent = fmt(imp.atoms?.ready);
   $('kb-done-cards').textContent = fmt(imp.products);
   $('kb-done-fail').textContent = fmt(failed);
+  renderLearning(imp, learning);
   // the knowledge map: one square per item, by type
   const order = imp.kindOrder || [];
   $('kb-map').replaceChildren(...(imp.map || []).map(([k, st]) => el('i', { class: `is-${st}`, style: `--k:${TYPE_COLOR[KIND_TYPE[order[k]] || 'pages']}` })));
@@ -186,8 +188,32 @@ function renderDone(s) {
   $('kb-failures-sum').textContent = `${fmt(failed)} ${failed === 1 ? 'item' : 'items'} could not be read`;
   $('kb-faillist').replaceChildren(...fl.map((f) => el('li', {}, f.url ? el('a', { href: f.url, target: '_blank', rel: 'noopener' }, el('b', { text: f.title })) : el('b', { text: f.title }), el('small', { text: f.why }))),
     ...(imp.leftOut?.failed ? [el('li', {}, el('b', { text: `${fmt(imp.leftOut.failed)} more` }), el('small', { text: 'They were read but could not be saved. Run the import again later.' }))] : []));
-  announce(learning ? 'Your store is imported. Your bot is still learning.' : 'Your bot is ready.');
+  if (!learning) announce('Your bot is ready.');
   renderTry(s);
+}
+// while files are still learning: a live bar, an estimate, and what it is learning right now
+let learnSeen = null;
+function renderLearning(imp, learning) {
+  const box = $('kb-learn');
+  box.hidden = !learning;
+  $('kb-try-learning').hidden = !learning;
+  $('kb-done').classList.toggle('is-learning', !!learning);
+  if (!learning) { learnSeen = null; return; }
+  const f = imp.files || {};
+  const total = (f.ready || 0) + (f.reading || 0) + (f.waiting || 0);
+  const ready = f.ready || 0;
+  $('kb-learn-n').textContent = `${fmt(ready)} / ${fmt(total)}`;
+  bar($('kb-learn-bar'), ready, total);
+  const nowMs = Date.now();
+  if (!learnSeen || ready < learnSeen.ready) learnSeen = { ready, at: nowMs };
+  const rate = (ready - learnSeen.ready) / Math.max(1, (nowMs - learnSeen.at) / 1000);
+  const left = rate > 0 ? Math.ceil((total - ready) / rate) : null;
+  $('kb-learn-t').textContent = (f.reading || 0) ? `Learning ${fmt(f.reading)} ${f.reading === 1 ? 'item' : 'items'} now` : 'Waiting to learn';
+  $('kb-learn-sub').textContent = `Your bot is turning each item into answer passages it can quote${left != null ? `, ${left < 60 ? 'under a minute' : `about ${Math.ceil(left / 60)} min`} left` : ''}. You can leave this page; it keeps going.`;
+  const order = { reading: 0, waiting: 1, ready: 2, failed: 3 };
+  const rows = [...(imp.recent || [])].sort((a, b) => (order[a.stage] ?? 9) - (order[b.stage] ?? 9)).slice(0, 5);
+  $('kb-learn-recent').replaceChildren(...(rows.length ? rows.map(recentRow) : [el('li', { class: 'kb-empty', text: 'Getting ready to learn…' })]));
+  announce(`Learning your store: ${Math.floor((total ? ready / total : 0) * 4) * 25}% learned.`);
 }
 function item(label, done, text, action = null, todo = 'Needs setup', { doneText = 'Done', todoClass = 'is-todo', id = null } = {}) {
   const small = el('small', { text });
@@ -245,7 +271,7 @@ function render(s) {
   // done: keep the numbers fresh while the last items are still learning
   show(['kb-done', 'kb-try', 'kb-status']);
   renderDone(s);
-  if ((imp.files?.reading || 0) + (imp.files?.waiting || 0) > 0) poll(4000);
+  if ((imp.files?.reading || 0) + (imp.files?.waiting || 0) > 0) poll(2000);
 }
 function poll(ms) {
   clearTimeout(timer);
@@ -277,7 +303,9 @@ function renderTry(s) {
   tryFor = s.bot?.id;
   const imp = s.import || {};
   const sugs = [];
-  if (imp.sample?.product) sugs.push(`How much is the ${imp.sample.product}?`, `Is the ${imp.sample.product} in stock?`);
+  // "the The Trail Pro": a product name that starts with an article keeps its own
+  const prod = imp.sample?.product ? (/^(the|a|an)\s/i.test(imp.sample.product) ? imp.sample.product : `the ${imp.sample.product}`) : null;
+  if (prod) sugs.push(`How much is ${prod}?`, `Is ${prod} in stock?`);
   const picked = typesOf(s).map((t) => t.type);
   if (picked.includes('policies')) sugs.push('What is your return policy?', 'How long does shipping take?');
   if (!sugs.length) sugs.push('What do you sell?');

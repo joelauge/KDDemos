@@ -108,6 +108,15 @@
       <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-done-cards">0</span><span class="kb-stat-l">product cards</span></div>
       <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-done-fail">0</span><span class="kb-stat-l">not read</span></div>
     </div>
+    <div class="kb-learn" id="kb-learn" hidden>
+      <div class="kb-learn-top">
+        <b><span class="kb-pulse-dot" aria-hidden="true"></span><span id="kb-learn-t">Learning your store</span></b>
+        <span class="kb-mono" id="kb-learn-n">0 / 0</span>
+      </div>
+      <div class="kb-bar kb-bar-lg kb-bar-live" role="progressbar" aria-label="Items learned" id="kb-learn-bar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+      <p class="kb-small" id="kb-learn-sub">Your bot is turning each item into answer passages it can quote. You can leave this page; it keeps going.</p>
+      <ul class="kb-recent" id="kb-learn-recent"></ul>
+    </div>
     <div class="kb-mapwrap">
       <div class="kb-map" id="kb-map" role="img" aria-label="Knowledge map"></div>
       <ul class="kb-legend" id="kb-legend"></ul>
@@ -123,6 +132,7 @@
     <div class="kb-card-head">
       <h2 id="kb-try-t">Try your bot</h2>
       <p class="kb-p">Ask what a shopper would ask. It answers only from your store, with its sources, and says so when it doesn't know.</p>
+      <p class="kb-note kb-note-live" id="kb-try-learning" hidden>Your bot is still learning. Answers fill in as more of your store is learned.</p>
     </div>
     <form class="kb-ask" id="kb-ask">
       <label class="kb-sr" for="kb-q">Your question</label>

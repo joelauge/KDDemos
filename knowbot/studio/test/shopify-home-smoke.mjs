@@ -257,6 +257,35 @@ try {
     await A.page.locator('#kb-status').screenshot({ path: path.join(SHOTS, '3-golive-private-desktop.png') });
   }
 
+  console.log('3b. Still learning: a live panel, the items being learned, and a note on Try your bot');
+  {
+    // the real status, with most files turned back to "learning" (the import finished; the bot is still learning)
+    const L = await open(SHOP, { wait: false });
+    let n = 0;
+    await L.page.route('**/api/shopify/status*', async (r) => {
+      const res = await r.fetch(); const j = await res.json();
+      const f = j.import.files; const tot = f.ready; n++;
+      const ready = Math.min(tot, 4 + n * 2);
+      j.import.files = { ...f, ready, reading: Math.min(3, tot - ready), waiting: Math.max(0, tot - ready - 3) };
+      j.import.recent = (j.import.recent || []).map((x, i) => ({ ...x, stage: i < 2 ? 'reading' : i < 4 ? 'waiting' : 'ready' }));
+      await r.fulfill({ response: res, json: j });
+    });
+    await L.page.reload({ waitUntil: 'domcontentloaded' });
+    check('learning: the live panel shows', await waitFor(L.page, () => !document.getElementById('kb-learn').hidden, null, 30000));
+    const a = await L.page.evaluate(() => ({ t: document.getElementById('kb-learn-t').textContent, n: document.getElementById('kb-learn-n').textContent, rows: [...document.querySelectorAll('#kb-learn-recent li')].map((l) => l.innerText.replace(/\s+/g, ' ')), note: !document.getElementById('kb-try-learning').hidden, chip: document.getElementById('kb-done-chip').textContent }));
+    check('learning: what it is learning now, counted', /^Learning \d+ items? now$/.test(a.t) && /^\d+ \/ \d+$/.test(a.n), `${a.t} | ${a.n}`);
+    check('learning: the items being learned come first', a.rows.length > 0 && /Learning/.test(a.rows[0]), a.rows.join(' | '));
+    check('learning: Try your bot says answers fill in', a.note);
+    const before = a.n;
+    check('learning: the numbers move on their own', await waitFor(L.page, (b) => document.getElementById('kb-learn-n').textContent !== b, before, 15000), before);
+    await hygiene(L.page, 'learning');
+    await axe(L.page, 'learning');
+    await shot(L.page, '3-learning-desktop');
+    await L.page.unroute('**/api/shopify/status*');
+    check('learning ends: the panel goes and the chip says Ready', await waitFor(L.page, () => document.getElementById('kb-learn').hidden && document.getElementById('kb-done-chip').textContent === 'Ready', null, 20000));
+    check('no unexpected errors on the page (learning)', !L.errors.length, L.errors.join(' | '));
+  }
+
   console.log('4b. The store\'s chat bubble while the store is private, then the store opens');
   {
     const botId = (await (await fetch(`${dev.url}/api/shopify/status`, { headers: { authorization: `Bearer ${signSessionToken({ shop: SHOP, clientId: F.clientId, secret: F.clientSecret })}` } })).json()).bot.id;
