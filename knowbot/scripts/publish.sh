@@ -52,11 +52,14 @@ git -C "$WORK" push -q "$TARGET" HEAD:refs/heads/main
 say "Published $SHA as ${HEAD_SHA:0:7} on $REPO main."
 [ -z "${PUBLISH_NO_WAIT:-}" ] || exit 0
 
+# the workflow runs of one commit (listing recent runs and filtering: the head_sha query parameter can miss them)
+runs_for() { gh api "repos/$REPO/actions/runs?per_page=30" --jq "[.workflow_runs[] | select(.head_sha == \"$1\") | \"\(.name)=\(.status)/\(.conclusion // \"\")\"] | join(\"\n\")"; }
+
 # 1. the workflow runs this push set off (Tests, Pages, the API and, when its files changed, the Shopify app)
 say "Waiting for the deploy jobs…"
 sleep 20
 for _ in $(seq 1 90); do
-  RUNS=$(gh api "repos/$REPO/actions/runs?head_sha=$HEAD_SHA" --jq '[.workflow_runs[] | "\(.name)=\(.status)/\(.conclusion // "")"] | join("\n")')
+  RUNS=$(runs_for "$HEAD_SHA")
   if [ -n "$RUNS" ] && ! grep -qE '=(queued|in_progress|waiting|pending|requested)/' <<<"$RUNS"; then break; fi
   sleep 20
 done
@@ -66,8 +69,9 @@ FAILED=$(grep -vE '=completed/(success|skipped)$' <<<"$RUNS" || true)
 $FAILED"
 
 # 2. the site serves the new stamp
-for _ in $(seq 1 30); do curl -fsS "$SITE" | grep -q "app.js?v=$SHA" && break; sleep 10; done
-curl -fsS "$SITE" | grep -q "app.js?v=$SHA" && say "Site: live ($SHA)." || say "Site: not showing $SHA yet (Pages can lag a few minutes)."
+site_live() { local page; page=$(curl -fsS "$SITE" 2>/dev/null || true); [[ "$page" == *"app.js?v=$SHA"* ]]; }
+for _ in $(seq 1 30); do site_live && break; sleep 10; done
+site_live && say "Site: live ($SHA)." || say "Site: not showing $SHA yet (Pages can lag a few minutes)."
 
 # 3. the API container runs the published commit (a restart waits while imports or calls are running)
 if grep -q '^Deploy KnowBot API' <<<"$RUNS"; then
@@ -81,7 +85,7 @@ else
   say "API: unchanged by this push."
 fi
 # 4. the Shopify app: its deploy step ran (the job skips with a warning while the automation token is not set)
-SID=$(gh api "repos/$REPO/actions/runs?head_sha=$HEAD_SHA" --jq '.workflow_runs[] | select(.name == "Deploy KnowBot Shopify app") | .id' | head -1)
+SID=$(gh api "repos/$REPO/actions/runs?per_page=30" --jq ".workflow_runs[] | select(.head_sha == \"$HEAD_SHA\" and .name == \"Deploy KnowBot Shopify app\") | .id" | head -n 1)
 if [ -z "$SID" ]; then say "Shopify app: unchanged by this push."
 else
   STEP=$(gh api "repos/$REPO/actions/runs/$SID/jobs" --jq '.jobs[0].steps[] | select(.name == "Deploy and release a new app version") | .conclusion')
