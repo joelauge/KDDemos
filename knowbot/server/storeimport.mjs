@@ -743,7 +743,14 @@ export function productCardOf(p, url = p?.url) {
   const vOut = (v) => v.available === false || /^(?:out ?of ?stock|sold ?out)$/i.test(String(v.available ?? '').trim());
   const availability = vs.length && vs.every(vOut) ? 'out of stock' : p.availability ? clip(oneLine(p.availability), 80) : null;
   return { url, title, price, compareAt: compareAt != null && price != null && compareAt > price ? compareAt : null,
-    currency: /^[A-Z]{3}$/.test(String(p.currency || '')) ? p.currency : null, availability, image: imageOf(p.image, url) };
+    currency: /^[A-Z]{3}$/.test(String(p.currency || '')) ? p.currency : null, availability, image: imageOf(p.image, url), ...catsOf(p) };
+}
+/** The product's type, tags and collections, kept in the bot's product index for category asks ("Do you carry snowboards?"). */
+function catsOf(p) {
+  const list = [p.type, ...(Array.isArray(p.tags) ? p.tags : []), ...(Array.isArray(p.collections) ? p.collections : [])]
+    .map((x) => oneLine(String(x ?? '')).slice(0, 60)).filter(Boolean);
+  const cats = [...new Set(list)].slice(0, 30);
+  return cats.length ? { cats } : {};
 }
 
 /** Fact lines for a product record; every line names its product (a line is quoted on its own). */

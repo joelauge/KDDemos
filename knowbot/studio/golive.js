@@ -98,7 +98,7 @@ function mdNodes(text) {
   if (at < str.length) out.push(...bold(str.slice(at)));
   return out;
 }
-// Product cards under a chat bubble answer (final.products: the products it links or cites, at most 4), like the
+// Product cards above a chat bubble answer (final.products: the products it links, cites or lists, at most 8), like the
 // website widget's: photo, two-line title, price with the compare-at price struck through, "Out of stock" only when it is.
 const SOLD_OUT = /\b(?:out of stock|sold out|unavailable|discontinued|not available|no longer available)\b/i;
 function money(v, cur) {
@@ -129,7 +129,7 @@ function productRow(products) {
         h('span', { class: 'gl-wprod-t' }, title),
         price ? h('span', { class: 'gl-wprod-p' }, h('b', null, price), was ? h('s', null, was) : null) : null,
         out ? h('span', { class: 'gl-wprod-chip' }, 'Out of stock') : null)));
-  }).filter(Boolean).slice(0, 4);
+  }).filter(Boolean).slice(0, 8);
   return cards.length ? h('ul', { class: 'gl-wprods', 'aria-label': cards.length === 1 ? 'Product' : 'Products' }, cards) : null;
 }
 
@@ -1769,18 +1769,25 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
         out.classList.remove('is-typing'); out.classList.add('is-err');
         out.textContent = err && err.status === 429 ? `That's a lot of questions at once. Try again in ${err.retryAfter || 10}s.` : "Couldn't reach your bot. Your question wasn't lost.";
         af.input.value = q;
-      } finally { af.setBusy(false); msgs.scrollTop = msgs.scrollHeight; }
+      } finally {
+        af.setBusy(false);
+        msgs.scrollTop = msgs.scrollHeight;
+        // an answer taller than the window shows from its start: its product cards (when it has them), then its text
+        const first = out.previousElementSibling?.classList.contains('gl-wprods') ? out.previousElementSibling : out;
+        const over = first.getBoundingClientRect().top - msgs.getBoundingClientRect().top - 8;
+        if (over < 0) msgs.scrollTop += over;
+      }
     }
   }
 
   /**
-   * A widget answer, as the website widget shows it: its Markdown rendered (links open the page, never shown as
-   * [..](..)), [n] chips that open the quoted excerpt in place, the source list, then the product cards it links or cites.
+   * A widget answer, as the website widget shows it: the product cards it links or lists first, then its Markdown
+   * rendered (links open the page, never shown as [..](..)), [n] chips that open the quoted excerpt in place, the sources.
    */
   function renderWidgetAnswer(out, r) {
     out.classList.remove('is-typing');
     out.innerHTML = '';
-    out.nextElementSibling?.classList.contains('gl-wprods') && out.nextElementSibling.remove();
+    out.previousElementSibling?.classList.contains('gl-wprods') && out.previousElementSibling.remove();
     if (r.refused) { out.classList.add('is-refused'); out.textContent = r.text; return; }
     for (const l of lines(r.text)) {
       const p = h('p');
@@ -1800,8 +1807,9 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       out.append(p);
     }
     if ((r.citations || []).length) out.append(h('p', { class: 'gl-wsrc' }, `Sources: ${r.citations.map((c) => `[${c.n}] ${c.file}`).join(' · ')}`));
+    // the products first (each card opens its product page), then the answer's text and its sources
     const row = productRow(r.products);
-    if (row) out.after(row);
+    if (row) out.before(row);
   }
 
   // ------------------------------------------------------------ Web voice assistant preview (the real embeddable widget)

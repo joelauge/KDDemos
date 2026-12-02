@@ -1643,18 +1643,47 @@ export function createStudio(o = {}) {
     const links = kbLib.linksIn(text).filter(onSite);
     const cards = kbLib.productCards({ text: links.map((u) => `<${u}>`).join(' '), citations: list.map((c, i) => ({ n: i + 1, url: c.url })), sources,
       lookup: (u, k) => index.get(k) || null });
-    // photos: the index's, else the page's og:image (looked up once, cached; the answer waits at most waitMs)
+    await fillImages(T, index, cards, onSite, waitMs);
+    return cards.map(({ cats: _c, ...c }) => ({ ...c }));
+  }
+  /** Photos: the index's, else the page's og:image (looked up once, cached; the answer waits at most waitMs). */
+  async function fillImages(T, index, cards, onSite, waitMs) {
     const missing = cards.filter((c) => !c.image && onSite(c.url));
-    if (missing.length) {
-      const found = await within(Promise.all(missing.map((c) => imageFinder.find(c.url).then((image) => {
-        if (!image) return;
-        c.image = image;
-        const cur = index.get(kbLib.productKey(c.url));
-        if (!cur?.image && indexAdd(index, { ...(cur || c), image })) saveProductsSoon(T);
-      }))), waitMs);
-      void found;
-    }
-    return cards.map((c) => ({ ...c }));
+    if (!missing.length) return;
+    await within(Promise.all(missing.map((c) => imageFinder.find(c.url).then((image) => {
+      if (!image) return;
+      c.image = image;
+      const cur = index.get(kbLib.productKey(c.url));
+      if (!cur?.image && indexAdd(index, { ...(cur || c), image })) saveProductsSoon(T);
+    }))), waitMs);
+  }
+  /**
+   * A category ask ("Do you carry snowboards?", "What snowboards do you have?"): the products of the bot's product index
+   * whose type, tags, collections or head noun the question names (lib catalogMatches), at most `max`, each with the
+   * file it was imported as (its citation). null unless at least two match: one product is the single-product answer.
+   * → { term, noun, products: [{ url, title, price, compareAt, currency, availability, image, fileId, file }] }
+   */
+  async function catalogFor(T, { question = '', standalone = '', max = 8, waitMs = productImageWaitMs } = {}) {
+    if (!T.flags.storeProducts && !T.storeProducts?.size) return null;
+    const index = await loadProducts(T);
+    if (!index.size) return null;
+    const onSite = storeSiteCheck(T);
+    const cards = [...index.values()].filter((c) => onSite(c.url));
+    let m = kbLib.catalogMatches(cards, question, { max });
+    if (m.length < 2 && standalone && standalone !== question) m = kbLib.catalogMatches(cards, standalone, { max });
+    if (m.length < 2) return null;
+    const files = new Map();
+    for (const [id, x] of T.storeManifest || []) { const k = x?.url && x.kind === 'product' ? kbLib.productKey(x.url) : null; if (k && !files.has(k)) files.set(k, { id, name: x.name }); }
+    const products = m.map(({ card }) => {
+      const { cats: _c, ...c } = card;
+      // after a restart the manifest may not know the file yet: the import's own path (…/product/<slug>.md) finds it
+      const slug = slugOf(c.url);
+      const row = files.get(kbLib.productKey(c.url)) ? null : (T.rows || []).find((r) => (r.tags || []).includes('page:product') && String(r.filename || '').toLowerCase().endsWith(`/product/${slug}.md`));
+      const f = files.get(kbLib.productKey(c.url)) || (row ? { id: row.id, name: String(row.filename).split('/').pop() } : null);
+      return { ...c, fileId: f?.id || null, file: f?.name || null };
+    });
+    await fillImages(T, index, products, onSite, waitMs);
+    return { term: m[0].term, noun: m[0].noun, products };
   }
   // KnowBot numbers (server/numbers.mjs): a number for texts and calls, bought in the Studio after payment. Its state is
   // T.flags.number, saved in the spec doc like every other flag (survives restarts, kept when the trial converts).
@@ -2928,6 +2957,7 @@ export function createStudio(o = {}) {
       resolveAtoms: (hits) => resolveAtoms(T, hits),
       sources: (hits) => answerSources(T, hits, { titleOf, fileName }),
       products: ({ text, cites }) => productsFor(T, { text, cites }),
+      catalog: ({ question, standalone }) => catalogFor(T, { question, standalone }),
       expected: (q) => expectedFor(T, files, q),
       closeMiss: (best, q) => closeMissOf(best, T.spec.floor, q),
     };

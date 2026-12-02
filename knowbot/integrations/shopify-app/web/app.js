@@ -288,16 +288,19 @@ function richText(t) {
   const p = el('p', { class: 'kb-a-text' });
   const re = /\[([^\]]{1,200})\]\((https?:\/\/[^\s)]{1,500})\)/g;
   let at = 0, m;
-  const plain = (x) => x.replace(/\*\*/g, '');
+  // [n] citation markers become small numbered chips (the sources list below carries the same numbers)
+  const plain = (x) => { const out = []; let i = 0; const r = /\[(\d{1,2})\]/g; let c; const b = x.replace(/\*\*/g, '');
+    while ((c = r.exec(b))) { if (c.index > i) out.push(b.slice(i, c.index)); out.push(el('sup', { class: 'kb-cite', text: c[1], 'aria-label': `source ${c[1]}` })); i = c.index + c[0].length; }
+    if (i < b.length) out.push(b.slice(i)); return out; };
   while ((m = re.exec(t))) {
-    if (m.index > at) p.append(plain(t.slice(at, m.index)));
-    p.append(el('a', { href: m[2], target: '_blank', rel: 'noopener', text: plain(m[1]) }));
+    if (m.index > at) p.append(...plain(t.slice(at, m.index)));
+    p.append(el('a', { href: m[2], target: '_blank', rel: 'noopener', text: m[1].replace(/\*\*/g, '') }));
     at = m.index + m[0].length;
   }
-  if (at < t.length) p.append(plain(t.slice(at)));
+  if (at < t.length) p.append(...plain(t.slice(at)));
   return p;
 }
-/** The products an answer links or cites (answer.products, at most 4), as the store's chat bubble shows them. */
+/** The products an answer links, cites or lists (answer.products, at most 8), as the store's chat bubble shows them: above its text. */
 function money(v, cur) {
   const n = Number(v);
   if (v == null || v === '' || !Number.isFinite(n)) return '';
@@ -305,6 +308,7 @@ function money(v, cur) {
   try { if (cur) return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, minimumFractionDigits: d, maximumFractionDigits: d }).format(n); } catch { /* an unknown code */ }
   return n.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: 2 });
 }
+const BAG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>';
 const httpUrl = (u) => { try { const x = new URL(String(u || '')); return x.protocol === 'http:' || x.protocol === 'https:' ? x.href : null; } catch { return null; } };
 function productRow(products) {
   const cards = (Array.isArray(products) ? products : []).slice(0, 12).map((p) => {
@@ -314,17 +318,18 @@ function productRow(products) {
     const out = /\b(?:out of stock|sold out|unavailable|discontinued)\b/i.test(String(p.availability || ''));
     const media = el('span', { class: 'kb-prod-media', 'aria-hidden': 'true' });
     const src = httpUrl(p.image);
+    // no photo (or one that fails to load): a quiet bag drawing, never an empty box or a broken image
     if (src) {
       const img = el('img', { src, alt: '', width: '144', height: '108', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
-      img.addEventListener('error', () => img.remove(), { once: true });
+      img.addEventListener('error', () => { media.innerHTML = BAG; }, { once: true });
       media.append(img);
-    }
+    } else media.innerHTML = BAG;
     const name = [title, price && (was ? `${price}, was ${was}` : price), out && 'out of stock'].filter(Boolean).join(', ');
     return el('li', {}, el('a', { class: `kb-prod${out ? ' is-out' : ''}`, href: url, target: '_blank', rel: 'noopener', 'aria-label': `${name} (opens in a new tab)` }, media,
       el('span', { class: 'kb-prod-t', text: title }),
       price ? el('span', { class: 'kb-prod-p' }, el('b', { text: price }), was ? el('s', { text: was }) : null) : null,
       out ? el('span', { class: 'kb-prod-chip', text: 'Out of stock' }) : null));
-  }).filter(Boolean).slice(0, 4);
+  }).filter(Boolean).slice(0, 8);
   return cards.length ? el('ul', { class: 'kb-prods', 'aria-label': cards.length === 1 ? 'Product' : 'Products' }, ...cards) : null;
 }
 let tryFor = null;
@@ -365,8 +370,9 @@ async function ask(question) {
     out.replaceChildren(
       el('p', { class: 'kb-a-q', text: q }),
       el('span', { class: `kb-chip ${refused ? '' : 'is-done'}`, text: refused ? 'Not in your store, so it says so' : `Answered from ${cites.length} ${cites.length === 1 ? 'source' : 'sources'}` }),
-      richText(String(j.answer || '')),
+      // the products first (each card opens its product page), then the answer's text, then its sources
       refused ? null : productRow(j.products),
+      richText(String(j.answer || '')),
       ...(cites.length ? [el('ol', { class: 'kb-srcs', 'aria-label': 'Sources' }, ...cites.slice(0, 6).map((c, i) => {
         const t = `${c.title || c.file || 'Source'}${c.section ? `, "${c.section}"` : ''}`;
         return el('li', {}, el('span', { class: 'kb-n', text: String(c.n || i + 1) }), c.url ? el('a', { href: c.url, target: '_blank', rel: 'noopener', text: t }) : el('span', { class: 'kb-s-t', text: t }));

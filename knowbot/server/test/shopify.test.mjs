@@ -407,7 +407,7 @@ describe('Shopify app home: the import flow (plan, live status, locked storefron
     assert.equal(typeOf(p, 'policies').detail, 'Returns, Shipping, Privacy, Terms');
     assert.equal(p.total, 19);
     assert.equal(store.hits.get('/sitemap.xml') || 0, sitemaps, 'all counts came from Shopify: the storefront finder did not run');
-    assert.ok(F.calls.some((x) => x.kind === 'admin' && x.shop === SCOPED && /productsCount\(query: "published_status:published"/.test(x.query)), 'published products only');
+    assert.ok(F.calls.some((x) => x.kind === 'admin' && x.shop === SCOPED && /productsCount\(query: "published_status:published AND status:active"/.test(x.query)), 'published, active products only');
     assert.equal(p.via, 'admin', 'the import will read the Admin API');
     assert.equal(p.private, true, 'a development store has its password on');
   });
@@ -605,6 +605,13 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
     assert.ok(files.some((f) => /\/collection\/lamps\.md$/.test(f.filename) && /- Nimbus Floor Lamp/.test(f.text)));
     const all = files.map((f) => f.text).join('\n');
     assert.doesNotMatch(all, /Secret Prototype|Draft launch|Unpublished draft/, 'unpublished items are never imported');
+    // a collection only names the products the storefront sells: Collection.products also lists the unpublished,
+    // archived and draft members ("The Hidden Snowboard", "The Archived Snowboard" on Shopify's sample store)
+    const lampsCol = files.find((f) => /\/collection\/lamps\.md$/.test(f.filename));
+    assert.match(lampsCol.text, /- Aurora Desk Lamp\n- Nimbus Floor Lamp/);
+    assert.doesNotMatch(all, /Archived Lantern|Draft Halo/, 'archived and draft products are never imported or named');
+    assert.ok(!files.some((f) => /archived-lantern|draft-halo/.test(f.filename)));
+    assert.match(lamp.text, /Aurora Desk Lamp collections: Lamps/, 'a product says which collections it is in');
     assert.equal(F.shop(SHOP).throttled, 1, 'a THROTTLED answer was waited out and retried');
     const reads = F.calls.filter((x) => x.kind === 'admin' && x.shop === SHOP && /\bpages\(first: 50/.test(x.query));
     assert.ok(reads.length >= 2 && reads.some((x) => x.variables?.after != null), 'pages are read with cursors');

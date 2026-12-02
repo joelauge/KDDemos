@@ -42,6 +42,7 @@ const SCOPES = 'write_pixels,read_customer_events,read_products,read_content,rea
 const OLD_SCOPES = 'write_pixels,read_customer_events'; // an install from before the read scopes: the storefront fallback
 /** Lumen Bikes in Shopify's Admin API: 5 products (7 variants), 2 collections, 3 pages, 4 blog posts, 4 policies. */
 function bikeContent() {
+  const media = (h) => ({ alt: null, preview: { image: { url: `https://cdn.shopify.com/s/files/1/0001/files/${h}.svg?v=1`, altText: null } } });
   const v = (title, price, extra = {}) => ({ title, sku: `LB-${title.replace(/\W+/g, '').toUpperCase()}`, price: String(price), compareAtPrice: null, availableForSale: true, inventoryPolicy: 'DENY', inventoryQuantity: 4, ...extra });
   const p = (n, title, handle, desc, variants, extra = {}) => ({ id: `gid://shopify/Product/${n}`, title, handle, descriptionHtml: `<p>${desc}</p>`, vendor: 'Lumen', productType: 'Bikes', tags: ['bikes'],
     options: variants.length > 1 ? [{ name: 'Size', values: variants.map((x) => x.title) }] : [], featuredMedia: null, onlineStoreUrl: null, variants, ...extra });
@@ -49,13 +50,16 @@ function bikeContent() {
     products: [
       p(1, 'Trail Pro', 'trail-pro', 'A carbon trail bike with a lifetime frame warranty.', [v('M', 1299), v('L', 1299)],
         { featuredMedia: { alt: 'Trail Pro in teal', preview: { image: { url: 'https://cdn.shopify.com/s/files/1/0001/files/trail-pro.svg?v=1', altText: null } } } }),
-      p(2, 'Commuter Lite', 'commuter-lite', 'An aluminium city bike with mudguards and a rack.', [v('M', 799), v('L', 799)]),
-      p(3, 'E-City', 'e-city', 'An electric city bike with a 60 km range.', [v('Default Title', 2199)]),
+      p(2, 'Commuter Lite', 'commuter-lite', 'An aluminium city bike with mudguards and a rack.', [v('M', 799), v('L', 799)], { featuredMedia: media('commuter-lite') }),
+      p(3, 'E-City', 'e-city', 'An electric city bike with a 60 km range.', [v('Default Title', 2199)], { featuredMedia: media('e-city') }),
       p(4, 'Kids 16', 'kids-16', 'A light 16 inch bike for ages 4 to 6.', [v('Default Title', 249)]),
       p(5, 'Gravel X', 'gravel-x', 'A steel gravel bike for long days off road.', [v('Default Title', 1499)]),
+      // in the City bikes collection but not sold: a draft and an unpublished product (never imported, named or carded)
+      p(6, 'Night Rider', 'night-rider', 'A city bike with built-in lights.', [v('Default Title', 999)], { status: 'DRAFT' }),
+      p(7, 'Prototype Cargo', 'prototype-cargo', 'A cargo bike we are still testing.', [v('Default Title', 3499)], { published: false }),
     ],
     collections: [
-      { id: 'gid://shopify/Collection/1', title: 'City bikes', handle: 'city', descriptionHtml: '<p>Bikes for towns.</p>', products: ['commuter-lite', 'e-city'] },
+      { id: 'gid://shopify/Collection/1', title: 'City bikes', handle: 'city', descriptionHtml: '<p>Bikes for towns.</p>', products: ['commuter-lite', 'night-rider', 'e-city', 'prototype-cargo'] },
       { id: 'gid://shopify/Collection/2', title: 'Off road', handle: 'off-road', descriptionHtml: '<p>Bikes for trails.</p>', products: ['trail-pro', 'gravel-x'] },
     ],
     pages: [
@@ -114,6 +118,40 @@ async function noScroll(page, label) {
   check(`phone: no horizontal scroll (${label})`, !(await page.evaluate(() => document.scrollingElement.scrollWidth > innerWidth + 1)));
 }
 const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
+/** The product card row sits above the answer's text (bounding boxes). */
+const cardsAbove = (page, rowSel, textSel) => page.evaluate(([r, t]) => {
+  const a = document.querySelector(r)?.getBoundingClientRect(), b = document.querySelector(t)?.getBoundingClientRect();
+  return !!a && !!b && a.height > 0 && a.bottom <= b.top + 1;
+}, [rowSel, textSel]);
+/** A copy of a screenshot for the owner (CARDS_SHOTS=<dir>), when asked for. */
+async function keep(file, as) {
+  if (!process.env.CARDS_SHOTS) return;
+  await fsp.mkdir(process.env.CARDS_SHOTS, { recursive: true });
+  await fsp.copyFile(path.join(SHOTS, file), path.join(process.env.CARDS_SHOTS, as));
+}
+const BIKES = ['trail-pro', 'commuter-lite', 'e-city', 'kids-16', 'gravel-x'];
+/** Try your bot: "Do you carry bikes?" answers with a card per bike (each a link to its page) above a short list. */
+async function tryCategory(X, { name, phone = false }) {
+  await X.page.locator('#kb-q').fill('Do you carry bikes?');
+  await X.page.locator('#kb-ask-go').click();
+  await waitFor(X.page, () => /Do you carry bikes/.test(document.querySelector('#kb-answer .kb-a-q')?.textContent || '') && /Answered|Not in your store/.test(document.querySelector('#kb-answer .kb-chip')?.textContent || ''), null, 30000);
+  await waitFor(X.page, () => [...document.querySelectorAll('#kb-answer .kb-prods img')].every((i) => i.complete), null, 10000);
+  const r = await X.page.evaluate(() => ({ text: document.querySelector('#kb-answer .kb-a-text')?.textContent || '',
+    cards: [...document.querySelectorAll('#kb-answer .kb-prods > li > a.kb-prod')].map((a) => ({ href: a.href, title: a.querySelector('.kb-prod-t')?.textContent || '', label: a.getAttribute('aria-label') || '', tab: a.tabIndex, price: a.querySelector('.kb-prod-p b')?.textContent || '' })),
+    links: [...document.querySelectorAll('#kb-answer .kb-a-text a')].map((a) => a.href) }));
+  check(`Try your bot: a card per bike the store sells, each a link to its page (${name})`, r.cards.length === BIKES.length && BIKES.every((b, i) => new RegExp(`/products/${b}$`).test(r.cards[i]?.href || '')), JSON.stringify(r.cards.map((c) => c.href)));
+  check(`Try your bot: each card named by its title, keyboard reachable, priced in the store's currency (${name})`, r.cards.every((c) => c.title && c.label.startsWith(c.title) && c.tab === 0 && /\$/.test(c.price)), JSON.stringify(r.cards));
+  check(`Try your bot: the cards come first, above the answer's text (${name})`, await cardsAbove(X.page, '#kb-answer .kb-prods', '#kb-answer .kb-a-text'));
+  check(`Try your bot: "Yes, we carry bikes:" then one line per bike, the link on its title (${name})`, /^Yes, we carry bikes:/.test(r.text) && r.links.length === BIKES.length && /\$1,?299/.test(r.text), r.text.slice(0, 300));
+  check(`Try your bot: no quote dump, no draft or unpublished bike, no Markdown (${name})`, !/From |price:|brand:|type:|Night Rider|Prototype Cargo|\]\(http|\*\*|\b(?:my|your) files\b/i.test(r.text), r.text.slice(0, 300));
+  if (phone) await noScroll(X.page, `try your bot, ${name}`);
+  await X.page.locator('#kb-answer .kb-prods a.kb-prod').first().focus();
+  await X.page.keyboard.press('Shift+Tab'); await X.page.keyboard.press('Tab'); // focus by keyboard (:focus-visible)
+  check(`Try your bot: a focused card shows its focus ring (${name})`, await X.page.evaluate(() => { const cs = getComputedStyle(document.activeElement); return document.activeElement.classList.contains('kb-prod') && (cs.boxShadow !== 'none' || cs.outlineStyle !== 'none'); }));
+  await X.page.evaluate(() => document.activeElement.blur());
+  await X.page.locator('#kb-try').screenshot({ path: path.join(SHOTS, `${name}.png`) });
+  await keep(`${name}.png`, `${name}.png`);
+}
 async function waitFor(page, fn, arg, timeout = 60000) { try { await page.waitForFunction(fn, arg, { timeout }); return true; } catch { return false; } }
 
 try {
@@ -236,7 +274,10 @@ try {
     check('the answer\'s links are links (no Markdown shown)', !/\]\(http/.test(a1.text) && !/\*\*/.test(a1.text), a1.text.slice(0, 160));
     await waitFor(A.page, () => [...document.querySelectorAll('#kb-answer .kb-prods img')].some((i) => i.complete && i.naturalWidth > 0), null, 10000);
     const p1 = await A.page.evaluate(() => { const c = document.querySelector('#kb-answer .kb-prods a.kb-prod'); return c ? { href: c.href, label: c.getAttribute('aria-label'), img: !!c.querySelector('img')?.naturalWidth, price: c.querySelector('.kb-prod-p b')?.textContent } : null; });
-    check('Try your bot: the product\'s card under the answer, with its photo and price', !!p1?.img && /\/products\/trail-pro$/.test(p1.href) && /1,?299/.test(p1.price || ''), JSON.stringify(p1));
+    check('Try your bot: the product\'s card above the answer, with its photo and price', !!p1?.img && /\/products\/trail-pro$/.test(p1.href) && /1,?299/.test(p1.price || ''), JSON.stringify(p1));
+    check('Try your bot: the card comes first, above the answer\'s text', await cardsAbove(A.page, '#kb-answer .kb-prods', '#kb-answer .kb-a-text'));
+    // a category ask: a card for every bike the store sells, each one a link to its page, then a short list
+    await tryCategory(A, { name: 'try-your-bot-desktop' });
     await axe(A.page, 'try your bot');
     await A.page.locator('#kb-try').screenshot({ path: path.join(SHOTS, '3-try-answer-desktop.png') });
     await A.page.locator('#kb-sugs .kb-sug.is-off').click();
@@ -249,6 +290,7 @@ try {
       await waitFor(P.page, () => !document.getElementById('kb-done').hidden, null, 15000);
       if (viewport === PHONE) await noScroll(P.page, name);
       if (theme === 'dark' && viewport === DESKTOP) await axe(P.page, 'done, dark');
+      if (name === '3-done-phone' || name === '3-done-phone-dark') await tryCategory(P, { name: `try-your-bot-${name === '3-done-phone' ? 'phone' : 'phone-dark'}`, phone: true });
       if (name === '3-done-phone') {
         await P.page.locator('#kb-q').fill('What is your return policy?');
         await P.page.locator('#kb-ask-go').click();
@@ -302,7 +344,7 @@ try {
         <script type="module" src="${dev.url}/lib/embed.js" data-bot="${botId}" data-api="${dev.url}" data-chat="on" data-voice="off" data-homepage="off" data-via="shopify-app"></script></body></html>`); });
     await new Promise((r) => home.listen(0, '127.0.0.1', r));
     const homeUrl = `http://127.0.0.1:${home.address().port}/`;
-    const storePage = async (theme, viewport) => {
+    const storePage = async (theme, viewport, question = 'How much is the Trail Pro?') => {
       const context = await browser.newContext({ viewport, deviceScaleFactor: 2, colorScheme: theme });
       contexts.push(context);
       const page = await context.newPage();
@@ -310,7 +352,7 @@ try {
       await page.goto(homeUrl, { waitUntil: 'load' });
       await page.waitForSelector('.kb-launcher', { timeout: 15000 });
       await page.click('.kb-launcher');
-      await page.fill('.kb-input', 'How much is the Trail Pro?');
+      await page.fill('.kb-input', question);
       await page.press('.kb-input', 'Enter');
       await page.waitForSelector('.kb-msg.kb-bot.kb-private, .kb-msg.kb-bot.kb-error, .kb-msg.kb-bot:not(.kb-pending):not(.kb-greet) .kb-actions', { timeout: 30000 }).catch(() => null);
       await page.waitForTimeout(700); // the panel's opening transition
@@ -350,8 +392,32 @@ try {
     const card = await W.page.evaluate(() => { const c = [...document.querySelectorAll('.kb-msg.kb-bot a.kb-prod')].pop(); return c ? { href: c.href, img: !!c.querySelector('img')?.naturalWidth } : null; });
     check('the store\'s chat bubble: the product card with its photo', !!card?.img && /\/products\/trail-pro(?:\?|$)/.test(card.href), JSON.stringify(card));
     check('the store\'s chat bubble: no Markdown shown', !/\]\(http/.test(said) && !/\*\*/.test(said), said.slice(0, 160));
+    check('the store\'s chat bubble: the card comes first, above the answer\'s text', await cardsAbove(W.page, '.kb-msg.kb-bot:last-of-type .kb-products', '.kb-msg.kb-bot:last-of-type .kb-bubble'));
     await W.page.screenshot({ path: path.join(SHOTS, '5-widget-live-desktop.png') });
     await W.context.close();
+    // "Do you carry city bikes?" on the storefront: the city bikes the store sells (never the draft or unpublished ones)
+    for (const [theme, viewport, name] of [['light', DESKTOP, 'widget-desktop'], ['light', PHONE, 'widget-phone'], ['dark', PHONE, 'widget-phone-dark']]) {
+      const S = await storePage(theme, viewport, 'Do you carry city bikes?');
+      await S.page.waitForFunction(() => [...document.querySelectorAll('.kb-msg.kb-bot:last-of-type .kb-prod-media img')].every((i) => i.complete), null, { timeout: 10000 }).catch(() => {});
+      const w = await S.page.evaluate(() => {
+        const m = [...document.querySelectorAll('.kb-msg.kb-bot:not(.kb-greet)')].pop();
+        const cards = [...(m?.querySelectorAll('.kb-products > li > a.kb-prod') || [])].map((a) => ({ href: a.href, title: a.querySelector('.kb-prod-t')?.textContent || '', label: a.getAttribute('aria-label') || '', tab: a.tabIndex, price: a.querySelector('.kb-prod-p b')?.textContent || '' }));
+        return { cards, text: m?.querySelector('.kb-bubble')?.innerText || '', first: m?.firstElementChild?.className || '' };
+      });
+      check(`storefront: a card per city bike the store sells, each a link to its page (${name})`, w.cards.length === 2 && /\/products\/commuter-lite(?:\?|$)/.test(w.cards[0].href) && /\/products\/e-city(?:\?|$)/.test(w.cards[1].href), JSON.stringify(w.cards));
+      check(`storefront: each card named by its title, keyboard reachable, priced in the store's currency (${name})`, w.cards.every((c) => c.title && c.label.startsWith(c.title) && c.tab === 0 && /\$/.test(c.price)), JSON.stringify(w.cards));
+      check(`storefront: the cards come first, then the text (${name})`, w.first === 'kb-products' && await cardsAbove(S.page, '.kb-msg.kb-bot:last-of-type .kb-products', '.kb-msg.kb-bot:last-of-type .kb-bubble'), w.first);
+      check(`storefront: "Yes, we carry city bikes:" and one line per bike (${name})`, /^Yes, we carry city bikes:/.test(w.text) && /Commuter Lite/.test(w.text) && /E-City/.test(w.text), w.text.slice(0, 300));
+      check(`storefront: no draft or unpublished bike, no Markdown (${name})`, !/Night Rider|Prototype Cargo|\]\(http|\*\*|\b(?:my|your) files\b/i.test(w.text) && !w.cards.some((c) => /Night Rider|Prototype Cargo/.test(c.title)), w.text.slice(0, 300));
+      if (viewport === PHONE) await noScroll(S.page, `storefront ${name}`);
+      await S.page.locator('.kb-msg.kb-bot:last-of-type a.kb-prod').first().focus();
+      await S.page.keyboard.press('Shift+Tab'); await S.page.keyboard.press('Tab'); // focus by keyboard (:focus-visible)
+      check(`storefront: a focused card shows its focus ring (${name})`, await S.page.evaluate(() => { const cs = getComputedStyle(document.activeElement); return document.activeElement.classList.contains('kb-prod') && cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0; }));
+      await S.page.evaluate(() => document.activeElement.blur());
+      await S.page.screenshot({ path: path.join(SHOTS, `6-${name}.png`) });
+      await keep(`6-${name}.png`, `storefront-${name}.png`);
+      await S.context.close();
+    }
     home.closeAllConnections?.(); home.close();
   }
 

@@ -83,10 +83,13 @@ export function formatPrice(v, cur) {
   try { if (cur) return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, minimumFractionDigits: d, maximumFractionDigits: d }).format(n); } catch { /* unknown code */ }
   return n.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: 2 });
 }
+/** Cards in one row (a category answer lists up to 8; the row scrolls sideways). */
+export const PRODUCT_ROW_MAX = 8;
 const BAG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>';
 /**
- * The products an answer links (answer.products, at most 4) as a row of small cards: photo, two-line title, price with
- * the compare-at price struck through, "Out of stock" only when it is. Every value is escaped; only http(s) URLs are used.
+ * The products an answer links or lists (answer.products, at most 8) as a row of small cards, shown above the answer's
+ * text: photo, two-line title, price with the compare-at price struck through, "Out of stock" only when it is. Each card
+ * is one link to its product page, named by its title. Every value is escaped; only http(s) URLs are used.
  */
 export function productCardsHtml(products) {
   const cards = (Array.isArray(products) ? products : []).slice(0, 12).map((p) => {
@@ -97,7 +100,7 @@ export function productCardsHtml(products) {
     const name = escapeHtml([title, price && (was ? `${price}, was ${was}` : price), out && 'out of stock'].filter(Boolean).join(', '));
     const media = img ? `<img src="${escapeHtml(img)}" alt="${t}" width="144" height="108" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : BAG;
     return `<li><a class="kb-prod${out ? ' kb-prod-out' : ''}" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" aria-label="${name} (opens in a new tab)"><span class="kb-prod-media">${media}</span><span class="kb-prod-body"><span class="kb-prod-t">${t}</span>${price ? `<span class="kb-prod-p"><b>${escapeHtml(price)}</b>${was ? `<s>${escapeHtml(was)}</s>` : ''}</span>` : ''}${out ? '<span class="kb-prod-chip">Out of stock</span>' : ''}</span></a></li>`;
-  }).filter(Boolean).slice(0, 4);
+  }).filter(Boolean).slice(0, PRODUCT_ROW_MAX);
   return cards.length ? `<ul class="kb-products" aria-label="${cards.length === 1 ? 'Product' : 'Products'}">${cards.join('')}</ul>` : '';
 }
 
@@ -264,6 +267,9 @@ class ChatView {
       this.sendBtn.disabled = false;
       this.log.setAttribute('aria-busy', 'false');
       this.scroll();
+      // an answer taller than the log shows from its start: its product cards (when it has them), then its text
+      const over = msg.getBoundingClientRect().top - this.log.getBoundingClientRect().top - 8;
+      if (over < 0) this.log.scrollTop += over;
     }
   }
 
@@ -278,8 +284,10 @@ class ChatView {
     };
     const badge = a.refused ? '<div class="kb-badge">Not in the knowDrive</div>' : !a.grounded ? '<div class="kb-badge">No supporting source</div>'
       : a.fallback ? '<div class="kb-badge">Sources matched automatically</div>' : '';
-    let html = `<div class="kb-bubble">${badge}<div class="kb-md">${renderMarkdown(a.text, cite)}</div></div>`;
-    if (!a.refused && a.products?.length) html += productCardsHtml(a.products);
+    // product answers show the products first (photo, title, price: each card opens its product page), then the
+    // answer's text, then its sources
+    let html = !a.refused && a.products?.length ? productCardsHtml(a.products) : '';
+    html += `<div class="kb-bubble">${badge}<div class="kb-md">${renderMarkdown(a.text, cite)}</div></div>`;
     if (a.citations.length) {
       html += `<div class="kb-sources"><div class="kb-sources-h" id="${mid}-sh">Sources</div><ol aria-labelledby="${mid}-sh">${a.citations.map((c) => {
         const url = safeUrl(c.url), t = escapeHtml(c.title);

@@ -17,12 +17,12 @@ import { createStoreFetcher, productImageOfHtml } from './storeimport.mjs';
 export const INDEX_VERSION = 1;
 export const INDEX_MAX = 10000;
 
-/** The index as compact JSON ({ v, at, items: [[url, title, price, compareAt, currency, availability, image], …] }). */
+/** The index as compact JSON ({ v, at, items: [[url, title, price, compareAt, currency, availability, image, cats?], …] }). */
 export function indexToJson(index, at = new Date()) {
   const items = [];
   for (const c of index.values()) {
     if (items.length >= INDEX_MAX) break;
-    items.push([c.url, c.title, c.price ?? null, c.compareAt ?? null, c.currency ?? null, c.availability ?? null, c.image ?? null]);
+    items.push([c.url, c.title, c.price ?? null, c.compareAt ?? null, c.currency ?? null, c.availability ?? null, c.image ?? null, ...(c.cats?.length ? [c.cats] : [])]);
   }
   return JSON.stringify({ v: INDEX_VERSION, at: new Date(at).toISOString(), items });
 }
@@ -32,8 +32,8 @@ export function indexFromJson(text) {
   let j;
   try { j = typeof text === 'string' ? JSON.parse(text) : text; } catch { return out; }
   for (const row of Array.isArray(j?.items) ? j.items.slice(0, INDEX_MAX) : []) {
-    const [url, title, price, compareAt, currency, availability, image] = Array.isArray(row) ? row : [];
-    const card = productCard({ url, title, price, compareAt, currency, availability, image });
+    const [url, title, price, compareAt, currency, availability, image, cats] = Array.isArray(row) ? row : [];
+    const card = productCard({ url, title, price, compareAt, currency, availability, image, cats });
     const k = card && productKey(card.url);
     if (k) out.set(k, card);
   }

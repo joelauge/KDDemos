@@ -30,7 +30,7 @@ export function signSessionToken({ shop, clientId, secret, expIn = 60, nbfIn = -
 export const signWebhook = (raw, secret) => createHmac('sha256', secret).update(raw).digest('base64');
 
 /**
- * A small store: 3 published products (5 variants) and 1 unpublished, 2 collections, 4 published pages and 1 draft,
+ * A small store: 3 published products (5 variants), 1 unpublished, 1 archived and 1 draft, 2 collections, 4 published pages and 1 draft,
  * 6 blog posts and 1 draft, 4 policies with a body and 1 empty one.
  */
 export function defaultContent() {
@@ -45,9 +45,14 @@ export function defaultContent() {
       tags: ['bulbs'], options: [{ name: 'Pack', values: ['4', '8'] }], featuredMedia: null, onlineStoreUrl: null, variants: [v('4', 19), v('8', 34, { inventoryPolicy: 'CONTINUE', inventoryQuantity: 0 })] },
     { id: 'gid://shopify/Product/4', title: 'Secret Prototype Lamp', handle: 'secret-prototype', descriptionHtml: '<p>Not for sale yet.</p>', vendor: 'Lumen', productType: 'Lamps', tags: [], options: [], featuredMedia: null,
       onlineStoreUrl: null, published: false, variants: [v('Default Title', 500)] },
+    // still published to the online store, but ARCHIVED (and a DRAFT below): never sold, so never imported or named
+    { id: 'gid://shopify/Product/5', title: 'Archived Lantern Lamp', handle: 'archived-lantern', descriptionHtml: '<p>Discontinued.</p>', vendor: 'Lumen', productType: 'Lamps', tags: ['lighting'], options: [], featuredMedia: null,
+      onlineStoreUrl: null, status: 'ARCHIVED', variants: [v('Default Title', 59)] },
+    { id: 'gid://shopify/Product/6', title: 'Draft Halo Lamp', handle: 'draft-halo', descriptionHtml: '<p>Coming soon.</p>', vendor: 'Lumen', productType: 'Lamps', tags: ['lighting'], options: [], featuredMedia: null,
+      onlineStoreUrl: null, status: 'DRAFT', variants: [v('Default Title', 99)] },
   ];
   const collections = [
-    { id: 'gid://shopify/Collection/1', title: 'Lamps', handle: 'lamps', descriptionHtml: '<p>Desk and floor lamps.</p>', products: ['aurora-desk-lamp', 'nimbus-floor-lamp', 'secret-prototype'] },
+    { id: 'gid://shopify/Collection/1', title: 'Lamps', handle: 'lamps', descriptionHtml: '<p>Desk and floor lamps.</p>', products: ['aurora-desk-lamp', 'nimbus-floor-lamp', 'secret-prototype', 'archived-lantern', 'draft-halo'] },
     { id: 'gid://shopify/Collection/2', title: 'Bulbs', handle: 'bulbs', descriptionHtml: '', products: ['ember-bulb-pack'] },
   ];
   const pages = [
@@ -85,6 +90,7 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
     return { access_token: access, refresh_token: refresh, expires_in: st.expiresIn, refresh_token_expires_in: 7776000, scope: st.scope };
   };
   const PUB = (x) => x.published !== false;
+  const ACTIVE = (x) => !x.status || x.status === 'ACTIVE';
   /** One page of a connection: cursors are the item's index. */
   const page = (list, vars, first) => {
     const n = Math.min(Number(first) || 50, 250);
@@ -107,13 +113,14 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
     if (/shopPolicies/.test(query) && !has('read_legal_policies')) return { __denied: true };
     if (/inventoryQuantity/.test(query) && !has('read_inventory')) return { __denied: true };
     if (/onlineStore\s*{\s*passwordProtection/.test(query)) return { onlineStore: { passwordProtection: { enabled: !!st.password } } };
-    if (/productsCount\(query: "published_status:published"/.test(query)) return { productsCount: { count: c.products.filter(PUB).length } };
-    if (/productVariantsCount/.test(query)) return { productVariantsCount: { count: c.products.filter(PUB).reduce((n, p) => n + p.variants.length, 0) } };
+    if (/productsCount\(query: "published_status:published/.test(query)) return { productsCount: { count: c.products.filter(PUB).filter((p) => !/status:active/.test(query) || ACTIVE(p)).length } };
+    if (/productVariantsCount/.test(query)) return { productVariantsCount: { count: c.products.filter((p) => PUB(p) && ACTIVE(p)).reduce((n, p) => n + p.variants.length, 0) } };
     if (/collectionsCount/.test(query)) return { collectionsCount: { count: c.collections.filter(PUB).length } };
     if (/pagesCount/.test(query)) return { pagesCount: { count: c.pages.length } };
-    const listed = (list) => (/published_status:published/.test(query) ? list.filter(PUB) : list);
+    const listed = (list) => (/published_status:published/.test(query) ? list.filter(PUB) : list).filter((x) => !/status:active/.test(query) || ACTIVE(x));
     if (/\bcollections\(first/.test(query)) {
-      return { collections: page(listed(c.collections).map((x) => { const ps = c.products.filter((p) => PUB(p) && x.products.includes(p.handle)); return { ...x, products: { nodes: ps.slice(0, 50).map((p) => ({ title: p.title })) }, productsCount: { count: ps.length } }; }), variables, st.pageSize || firstOf(query, 'collections')) };
+      // like Shopify's Collection.products: every member, drafts, archived and unpublished ones included (it takes no query)
+      return { collections: page(listed(c.collections).map((x) => { const ps = c.products.filter((p) => x.products.includes(p.handle)); return { ...x, products: { nodes: ps.slice(0, 50).map((p) => ({ id: p.id, title: p.title })) }, productsCount: { count: ps.length } }; }), variables, st.pageSize || firstOf(query, 'collections')) };
     }
     if (/\bproducts\(first/.test(query)) return { products: page(listed(c.products).map((p) => ({ ...p, variants: { nodes: p.variants } })), variables, st.pageSize || firstOf(query, 'products')) };
     if (/\bpages\(first/.test(query)) return { pages: page(listed(c.pages), variables, st.pageSize || firstOf(query, 'pages')) };

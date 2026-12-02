@@ -48,7 +48,8 @@ export const emptyProof = (floor) => ({ quotedLines: [], claims: [], verified: {
  * @param {number} o.floor           the relevance floor the answer is gated on (0: the retriever already applied its own)
  * @param {object} o.adapter         retrieval for one bot: { retrieve(q, {variant, signal}) → {vector, hybridOnly, top, receipt?},
  *                                   expandable?, evidence?(q, signal), resolveAtoms?(hits), sources(hits) → {sources, srcHit},
- *                                   fileName(id), searched() → {atoms, files}, products?({text, cites}), expected?(q), closeMiss?(top, q) }
+ *                                   fileName(id), searched() → {atoms, files}, products?({text, cites}), expected?(q), closeMiss?(top, q),
+ *                                   catalog?({question, standalone}) → {term, noun, products} (category asks) }
  * @param {Function} o.complete      (messages, settings) → string | {raw, model}: select, table interpretation, verdict
  * @param {Function} [o.rewrite]     the hidden query rewrite's model call (null: the deterministic rules)
  * @param {number} [o.variants]      alternative phrasings (0: off)
@@ -264,6 +265,19 @@ export async function runAnswer(o) {
       if (aborted()) return null;
       if (t.tabular) { fin = t; fin0 = { ...fin0, summary: t.summary, tabular: true }; }
     }
+    // a category ask ("Do you carry snowboards?"): the products whose type, tags, collections or name it names, from the
+    // bot's product index (only what the store sells), looked up beside the verdict
+    const productAsk = mode === 'select' && !fin0.tabular && (kbLib.isProductAsk(question) || kbLib.isProductAsk(standalone));
+    const catalogP = productAsk && A.catalog && o.cards !== false ? Promise.resolve(A.catalog({ question, standalone }))
+      .catch((e) => { log(`[answer] catalog failed: ${e.message}`); return null; }) : Promise.resolve(null);
+    // no quoted line answered "Do you carry snowboards?" (the store's pages never say "snowboards" on their own), but the
+    // store sells several: the answer is those products, every word from their own data
+    let catalogOnly = false;
+    if (fin.refused && productAsk && (await catalogP)?.products?.length >= 2) {
+      if (aborted()) return null;
+      fin = { text: '', citations: [], grounded: true, refused: false, fallback: false };
+      catalogOnly = true;
+    }
     if (fin.refused) {
       return hidden(done({ ...base, text: kbLib.NOT_IN_DATA, refused: true, status: 'refused', citations: [], proof: { ...emptyProof(floor), candidates: lines.length, ...(receipt ? { receipt } : {}) },
         why: { best: round4(top), floor, candidates: candidatesOf(), reason: 'no line answered the question' }, closeMiss: closeMiss(top), guard: null,
@@ -272,7 +286,7 @@ export async function runAnswer(o) {
     // the verdict (does it answer the core question?) only sets the closing follow-up: it runs beside the product cards
     // and the proof, capped; spoken and texted answers never wait for it
     const tV0 = performance.now();
-    const verdictP = mode === 'select' && kbLib.judgeAnswer && !NO_VERDICT_CHANNELS.has(channel)
+    const verdictP = mode === 'select' && !catalogOnly && kbLib.judgeAnswer && !NO_VERDICT_CHANNELS.has(channel)
       ? kbLib.judgeAnswer({ complete: (m, st) => complete(m, st), question: standalone, text: fin.text, timeoutMs: VERDICT_CAP_MS }).then((v) => { T.verdict = Math.round(performance.now() - tV0); return v; })
       : null;
     const quotes = [];
@@ -296,8 +310,36 @@ export async function runAnswer(o) {
     // "Do you have magnetic charts?": the answer leads with the product (its title, link, price and stock, from the
     // product's own data), not with whatever line of its page was quoted; a stock policy line ("return it within 30
     // nights…") the question didn't ask about is dropped. Product asks wait for the cards (already running) for this.
-    let productLeadLine = null, productLeadLines = [];
-    if (mode === 'select' && !fin0.tabular && (kbLib.isProductAsk(question) || kbLib.isProductAsk(standalone))) {
+    let productLeadLine = null, productLeadLines = [], listProducts = null;
+    const catalog = await catalogP;
+    if (aborted()) return null;
+    if (productAsk && catalog?.products?.length >= 2) {
+      // "Do you carry snowboards?": every product of that kind the store sells, none singled out. The answer is short: a
+      // lead in the visitor's words, one line per product from its own data (link, price with currency, stock), each
+      // citing its own product page, then the closer. The model's quotes (a collection's list of product titles, a
+      // product page's price/brand/type lines) would only repeat the cards above them, so none are kept.
+      const norm = (u) => String(u || '').replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
+      const items = [], cites = [], renum = new Map();
+      for (const p of catalog.products) {
+        const n = cites.length + 1;
+        const item = kbLib.productItem(p, n);
+        if (!item) continue;
+        const had = fin.citations.find((c) => (c.url && norm(c.url) === norm(p.url)) || (p.fileId && c.file_id === p.fileId));
+        if (had && !renum.has(had.n)) renum.set(had.n, n);
+        const snippet = item.replace(/^\[“(.*?)”\]\([^)]*\)\s*\[\d+\]/, '$1');
+        cites.push(had ? { ...had, n, url: had.url || p.url } : { n, file_id: p.fileId || null, filename: p.file || `${p.title}.md`, title: p.title, url: p.url, score: null, snippet });
+        items.push(item);
+      }
+      if (items.length >= 2) {
+        // the quotes behind the kept citations follow their new numbers; the rest no longer back any line
+        const kept = quotes.filter((q) => renum.has(q.n)).map((q) => ({ ...q, n: renum.get(q.n) }));
+        quotes.splice(0, quotes.length, ...kept);
+        productLeadLines = items.map((t) => `- ${t}`);
+        listProducts = catalog.products.filter((p) => cites.some((c) => norm(c.url) === norm(p.url))).map(({ fileId: _f, file: _n, ...c }) => c);
+        fin = { ...fin, citations: cites, text: [kbLib.productListLead(catalog.term, { noun: catalog.noun }), ...productLeadLines, kbLib.FOLLOW_UPS.product].join('\n') };
+      }
+    }
+    if (!listProducts && productAsk) {
       const cards = await productsP;
       if (aborted()) return null;
       const norm = (u) => String(u || '').replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
@@ -308,7 +350,7 @@ export async function runAnswer(o) {
       const lead = items.length > 1 ? null : pick && kbLib.productLead(pick.p, pick.c.n);
       if (items.length > 1) {
         // "What snowboards do you have?": several products match, so none is singled out. Each is one line from its own
-        // data (link, price, stock) and its card shows under the answer; the quotes from those products' pages would only
+        // data (link, price, stock) and its card shows above the answer; the quotes from those products' pages would only
         // repeat them, so only lines citing other sources stay.
         const listed = new Set(matches.map((x) => x.c.n));
         const parts = String(fin.text).split('\n').filter((l) => l.trim()).map((l) => quotedLineParts(l));
@@ -388,7 +430,7 @@ export async function runAnswer(o) {
     const quotedLines = quotes.map((q) => ({ n: q.n, L: q.L, text: q.text, file: q.file, fileId: q.fileId, atomId: q.atomId, offset: q.offset, ...(q.contentHash ? { contentHash: q.contentHash } : {}) }));
     // the Proof Run checks the answer says what was asked (sample questions carry expected substrings)
     const check = answerCheck(question, quotes.map((q) => q.text), A.expected ? await A.expected(question) : null);
-    const products = await productsP;
+    const products = listProducts || await productsP;
     const tQ = Math.round(performance.now() - tQ0);
     return hidden(done({ ...base, text: fin.text, refused: false, status: 'grounded', citations, check, ...(verdict ? { verdict } : {}), ...(products.length ? { products } : {}),
       proof: { quotedLines, claims, verified: { claims: claims.length, verified: claims.filter((c) => c.verified).length }, unsupported, candidates: lines.length, picked: fin0.selected || [], floor, ...(receipt ? { receipt } : {}) },

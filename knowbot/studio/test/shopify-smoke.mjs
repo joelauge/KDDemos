@@ -13,7 +13,8 @@
 //   4. The path switch (With the app / By hand) by arrow keys
 //   5. Phone width (no horizontal scroll), light and dark; screenshots of every state
 //   6. Set up's "Try the chat bubble" for the bot the app built (Admin API import): a price question shows the product's
-//      card (photo, price, compare-at price) under the answer, and the answer's links are links (no [..](..) or **)
+//      card (photo, price, compare-at price) above the answer, and the answer's links are links (no [..](..) or **);
+//      "Do you carry lamps?" shows a card for every lamp the store sells (each a link to its page), then a short list
 //
 //   npm run shopify:smoke                 # SHOTS=<dir> keeps the screenshots somewhere else (default: a temp dir)
 import path from 'node:path';
@@ -86,18 +87,20 @@ async function axeCard(page) {
 const shot = (page, name) => page.locator('#gl-shop').screenshot({ path: path.join(SHOTS, `${name}.png`) });
 
 /**
- * Set up's "Try the chat bubble" (studio/golive.js) for trial `t`: asks `q` and checks the answer's product card (photo,
- * price, compare-at price) and that the bubble shows no Markdown. The bot is asked through the API first until its
- * files are learned.
+ * Set up's "Try the chat bubble" (studio/golive.js) for trial `t`: asks `q` and checks the answer's product cards (photo,
+ * price, compare-at price), that they come first (above the answer's text, each one a link to its product page), and
+ * that the bubble shows no Markdown. `slugs`: the products whose cards must show, in order (a category ask lists
+ * several). The bot is asked through the API first until its files are learned. `copyTo`: a folder that also gets the
+ * screenshot.
  */
-async function bubbleCheck(dev, t, { q, slug, price, was, shot: name }) {
+async function bubbleCheck(dev, t, { q, slug, slugs = [slug], price = null, was = null, lead = null, never = null, shot: name, theme = 'light', viewport, copyTo = null }) {
   for (let i = 0; i < 60; i++) {
     const r = await T(dev, t, '/ask', { method: 'POST', body: JSON.stringify({ question: q, as: 'customer' }) });
     const sse = await r.text();
-    if (r.status === 200 && new RegExp(`"products":\\[\\{"url":"[^"]*/products/${slug}"`).test(sse)) break;
+    if (r.status === 200 && new RegExp(`"products":\\[\\{"url":"[^"]*/products/${slugs[0]}"`).test(sse)) break;
     await sleep(r.status === 429 ? 3000 : 400);
   }
-  const W = await studioPage(browser, dev, t);
+  const W = await studioPage(browser, dev, t, { theme, ...(viewport ? { viewport } : {}) });
   // the store's CDN (a photo per product), on loopback here
   await W.context.route('https://cdn.example/**', (r) => r.fulfill({ status: 200, contentType: 'image/svg+xml',
     body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120"><rect width="160" height="120" fill="#eef0f7"/><rect x="74" y="34" width="12" height="70" fill="#3b4a8c"/><path d="M56 18h48l10 22H46z" fill="#c7cdea"/></svg>' }));
@@ -114,19 +117,39 @@ async function bubbleCheck(dev, t, { q, slug, price, was, shot: name }) {
   const b = await W.page.evaluate(() => {
     const bots = [...document.querySelectorAll('.gl-widget .gl-wm.is-bot')];
     const last = bots[bots.length - 1];
-    const row = last?.nextElementSibling?.classList.contains('gl-wprods') ? last.nextElementSibling : null;
-    const card = row?.querySelector('a.gl-wprod');
-    return { text: last?.textContent || '', links: [...(last?.querySelectorAll('a[href]') || [])].map((a) => a.href), card: card ? { href: card.href, label: card.getAttribute('aria-label'),
-      img: card.querySelector('img')?.getAttribute('src') || null, loaded: !!card.querySelector('img')?.naturalWidth, price: card.querySelector('.gl-wprod-p b')?.textContent, was: card.querySelector('.gl-wprod-p s')?.textContent } : null };
+    const row = last?.previousElementSibling?.classList.contains('gl-wprods') ? last.previousElementSibling : null;
+    const cardOf = (card) => ({ href: card.href, label: card.getAttribute('aria-label'), title: card.querySelector('.gl-wprod-t')?.textContent || '', tab: card.tabIndex,
+      img: card.querySelector('img')?.getAttribute('src') || null, loaded: !!card.querySelector('img')?.naturalWidth, price: card.querySelector('.gl-wprod-p b')?.textContent, was: card.querySelector('.gl-wprod-p s')?.textContent });
+    const cards = [...(row?.querySelectorAll('li > a.gl-wprod') || [])].map(cardOf);
+    const rr = row?.getBoundingClientRect(), tr = last?.querySelector('p')?.getBoundingClientRect();
+    return { text: last?.textContent || '', links: [...(last?.querySelectorAll('a[href]') || [])].map((a) => a.href), cards, card: cards[0] || null,
+      above: !!rr && !!tr && rr.bottom <= tr.top + 1, rows: document.querySelectorAll('.gl-widget .gl-wprods').length,
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 };
   });
-  check(`a product card under the answer, with its photo (${name})`, !!b.card?.img && b.card.loaded && new RegExp(`/products/${slug}$`).test(b.card.href), JSON.stringify(b.card));
-  check(`the card: price and the compare-at price struck through (${name})`, price.test(b.card?.price || '') && was.test(b.card?.was || ''), JSON.stringify(b.card));
+  check(`the product cards come first, above the answer's text (${name})`, b.above, JSON.stringify({ above: b.above, rows: b.rows }));
+  check(`a card per product, each a link to its product page (${name})`, b.cards.length === slugs.length && slugs.every((s, i) => new RegExp(`/products/${s}$`).test(b.cards[i]?.href || '')),
+    b.cards.map((c) => c.href).join(' '));
+  check(`each card is named by its title and reachable by keyboard (${name})`, b.cards.every((c) => c.title && c.label?.startsWith(c.title) && c.tab === 0), JSON.stringify(b.cards.map((c) => c.label)));
+  check(`the cards have their photos (${name})`, b.cards.every((c) => c.img && c.loaded), JSON.stringify(b.cards.map((c) => c.img)));
+  if (price) check(`the card: price and the compare-at price struck through (${name})`, price.test(b.card?.price || '') && (!was || was.test(b.card?.was || '')), JSON.stringify(b.card));
+  if (lead) check(`the answer leads with "${lead}" (${name})`, b.text.trim().startsWith(lead), b.text.slice(0, 200));
+  if (never) check(`nothing the store does not sell (${name})`, !never.test(b.text) && !b.cards.some((c) => never.test(c.title)), b.text.slice(0, 300));
   check(`no Markdown in the bubble: no "](http", no "**" (${name})`, !/\]\(http/.test(b.text) && !/\*\*/.test(b.text), b.text.slice(0, 200));
-  check(`the answer's link to the product page is a link (${name})`, b.links.some((l) => new RegExp(`/products/${slug}$`).test(l)), b.links.join(' '));
+  check(`the answer's link to the product page is a link (${name})`, b.links.some((l) => new RegExp(`/products/${slugs[0]}$`).test(l)), b.links.join(' '));
   check(`the bot never says "my files" or "your files" (${name})`, !/\b(?:my|your) files\b/i.test(b.text));
+  if (viewport && viewport.width < 500) check(`phone width: no horizontal page scroll (${name})`, !b.overflow);
+  // keyboard: the cards are reached by Tab; the focused card shows a focus ring
+  await W.page.locator('.gl-widget .gl-wprods a.gl-wprod').first().focus();
+  await W.page.keyboard.press('Shift+Tab'); await W.page.keyboard.press('Tab'); // focus by keyboard (:focus-visible)
+  const ring = await W.page.evaluate(() => { const a = document.activeElement; const cs = a && getComputedStyle(a); return !!a?.classList.contains('gl-wprod') && cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0; });
+  check(`a focused card shows its focus ring (${name})`, ring);
   const ax = await injectAxe(W.page).then(() => W.page.evaluate(async () => (await window.axe.run(document.querySelector('.gl-widget'), { runOnly: ['wcag2a', 'wcag2aa'] })).violations.map((v) => `${v.id}: ${v.nodes.length}`))).catch((e) => [`axe did not run: ${e.message}`]);
   check(`axe: no violations in the chat bubble with product cards (${name})`, !ax.length, ax.join(', '));
+  await W.page.evaluate(() => document.activeElement?.blur());
+  // the keyboard check moved the conversation: show the answer from its start (the cards), as it was answered
+  await W.page.evaluate(() => { const m = document.querySelector('.gl-wmsgs'), r = [...m.querySelectorAll('.gl-wprods')].pop(); if (r) m.scrollTop += r.getBoundingClientRect().top - m.getBoundingClientRect().top - 8; });
   await W.page.locator('.gl-widget-stage').screenshot({ path: path.join(SHOTS, `${name}.png`) });
+  if (copyTo) { await fsp.mkdir(copyTo, { recursive: true }); await fsp.copyFile(path.join(SHOTS, `${name}.png`), path.join(copyTo, `studio-preview-${name}.png`)); }
   check(`no unexpected errors (${name})`, !W.errors.length, W.errors.join(' | '));
   await W.context.close();
 }
@@ -304,6 +327,12 @@ try {
     await P.context.close();
     console.log('6. Try the chat bubble (Set up): the product card and clean links for the app\'s bot (Admin API import)');
     await bubbleCheck(devB, t4, { q: 'How much is the Nimbus Floor Lamp?', slug: 'nimbus-floor-lamp', price: /149/, was: /179/, shot: 'chat-bubble-product-card-admin' });
+    // a category ask: every lamp the store sells (never the unpublished, archived or draft ones), cards first
+    const never = /Secret Prototype|Archived Lantern|Draft Halo|\]\(http/;
+    for (const [theme, viewport, sfx] of [['light', null, 'desktop'], ['dark', { width: 390, height: 844 }, 'phone-dark'], ['light', { width: 390, height: 844 }, 'phone']]) {
+      await bubbleCheck(devB, t4, { q: 'Do you carry lamps?', slugs: ['aurora-desk-lamp', 'nimbus-floor-lamp'], lead: 'Yes, we carry lamps:', never, shot: `chat-bubble-category-${sfx}`,
+        theme, viewport, copyTo: process.env.CARDS_SHOTS || null });
+    }
     // Launch: the KnowDrive step first (the files live in the owner's own store), and then it goes live: no checkout
     const L = await studioPage(browser, devB, t4);
     await L.page.evaluate(() => window.__studio.mods.checkout.open('header'));

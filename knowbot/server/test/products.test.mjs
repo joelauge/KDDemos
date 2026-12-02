@@ -177,7 +177,9 @@ describe('web chat cards (lib/widget.js)', () => {
     assert.match(html, /<s>\$12<\/s>/);
     assert.equal((html.match(/kb-prod-chip/g) || []).length, 1, 'only the sold-out product has a chip');
     assert.match(html, /<img src="https:\/\/c\.test\/q\.jpg" alt="Q" width="144" height="108" loading="lazy"/);
-    assert.equal((html.match(/<li>/g) || []).length, 4, 'at most 4 cards; unsafe links are skipped');
+    assert.equal((html.match(/<li>/g) || []).length, 5, 'unsafe links are skipped');
+    const many = productCardsHtml(Array.from({ length: 11 }, (_, i) => ({ url: `https://s.test/p/${i}`, title: `P${i}` })));
+    assert.equal((many.match(/<li>/g) || []).length, 8, 'at most 8 cards in a row (a category answer lists up to 8)');
     assert.doesNotMatch(html, /shopify|woocommerce|magento|squarespace|wix/i, 'no vendor names');
     assert.equal(productCardsHtml([]), '');
   });

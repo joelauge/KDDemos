@@ -7,10 +7,14 @@
 // behind its storefront password (every development store, and a store before launch) imports all the same.
 //
 // What is read (API version 2026-10, the app's read_products, read_content and read_legal_policies scopes):
-//   products     products(query: "published_status:published"): title, handle, descriptionHtml, vendor, productType,
-//                tags, options, variants (title, sku, price, compareAtPrice, availableForSale; inventoryPolicy and
-//                inventoryQuantity only with read_inventory), onlineStoreUrl, featured image (alt, URL)
-//   collections  collections(query: "published_status:published"): title, descriptionHtml, handle, product titles
+//   products     products(query: "published_status:published AND status:active"): title, handle, descriptionHtml, vendor,
+//                productType, tags, options, variants (title, sku, price, compareAtPrice, availableForSale; inventoryPolicy
+//                and inventoryQuantity only with read_inventory), onlineStoreUrl, featured image (alt, URL)
+//   collections  collections(query: "published_status:published"): title, descriptionHtml, handle, its products (id, title).
+//                Collection.products lists every member, drafts, archived and unpublished ones too (it takes no query),
+//                so a collection only names the products the import itself read (published to the online store and
+//                ACTIVE); each product's file and card also carry the collections it is in (category asks match them).
+//                onlineStoreUrl is no test: it is null for every product of a password-protected store.
 //   pages        pages(query: "published_status:published"): title, body, handle
 //   blog         articles(query: "published_status:published"): title, body, tags, handle, blog title and handle
 //   policies     shop.shopPolicies (with a body): type, title, body, url
@@ -34,6 +38,9 @@ export const ADMIN_KINDS = Object.freeze(['product', 'collection', 'page', 'blog
 export const KIND_SCOPE = Object.freeze({ product: 'read_products', collection: 'read_products', page: 'read_content', blog: 'read_content', policy: 'read_legal_policies' });
 export const ADMIN_CAPS = Object.freeze({ product: 10000, collection: 250, page: 250, blog: 250, policy: 20 });
 const PUBLISHED = 'published_status:published';
+// products: published to the online store (published_status) and ACTIVE (a draft or archived product is never sold,
+// "Shopify only displays products with an ACTIVE status in online stores": the products query docs)
+const LISTED = `${PUBLISHED} AND status:active`;
 
 export class AdminImportError extends Error {
   constructor(code, message, extra = {}) { super(message); this.code = code; Object.assign(this, extra); }
@@ -49,19 +56,20 @@ export const kindsAllowed = (scope) => { const can = scopeCheck(scope); return A
 
 // ---------------------------------------------------------------- queries
 const Q = {
-  productsCount: `query { productsCount(query: "${PUBLISHED}", limit: null) { count } }`,
+  productsCount: `query { productsCount(query: "${LISTED}", limit: null) { count } }`,
   variantsCount: '{ productVariantsCount { count } }',
   collectionsCount: `query { collectionsCount(query: "${PUBLISHED}", limit: null) { count } }`,
   pageIds: `query ($after: String) { pages(first: 250, after: $after, query: "${PUBLISHED}") { nodes { id } pageInfo { hasNextPage endCursor } } }`,
   articleIds: `query ($after: String) { articles(first: 250, after: $after, query: "${PUBLISHED}") { nodes { id } pageInfo { hasNextPage endCursor } } }`,
   policies: '{ shop { shopPolicies { type title body url } } }',
   currency: '{ shop { currencyCode } }',
-  products: (inv) => `query ($after: String) { products(first: 50, after: $after, query: "${PUBLISHED}", sortKey: ID) { nodes { id title handle descriptionHtml vendor productType tags onlineStoreUrl
+  productIds: `query ($after: String) { products(first: 250, after: $after, query: "${LISTED}", sortKey: ID) { nodes { id } pageInfo { hasNextPage endCursor } } }`,
+  products: (inv) => `query ($after: String) { products(first: 50, after: $after, query: "${LISTED}", sortKey: ID) { nodes { id title handle descriptionHtml vendor productType tags onlineStoreUrl
     options { name values } featuredMedia { alt preview { image { url altText } } }
     variants(first: 100) { nodes { title sku price compareAtPrice availableForSale${inv ? ' inventoryPolicy inventoryQuantity' : ''} } } }
     pageInfo { hasNextPage endCursor } } }`,
   collections: `query ($after: String) { collections(first: 50, after: $after, query: "${PUBLISHED}", sortKey: ID) { nodes { id title handle descriptionHtml
-    products(first: 50) { nodes { title } } productsCount { count } } pageInfo { hasNextPage endCursor } } }`,
+    products(first: 50) { nodes { id title } } productsCount { count } } pageInfo { hasNextPage endCursor } } }`,
   pages: `query ($after: String) { pages(first: 50, after: $after, query: "${PUBLISHED}", sortKey: ID) { nodes { id title handle body } pageInfo { hasNextPage endCursor } } }`,
   articles: `query ($after: String) { articles(first: 50, after: $after, query: "${PUBLISHED}", sortKey: ID) { nodes { id title handle body tags blog { title handle } } pageInfo { hasNextPage endCursor } } }`,
 };
@@ -128,7 +136,7 @@ export function productRecord(p, { base, currency = null, inventory = false } = 
     availability: vs.length ? (vs.some((v) => v.availableForSale !== false) ? 'in stock' : 'out of stock') : null,
     variants: vs.length > 1 ? vs.map((v) => ({ title: v.title, price: v.price, sku: v.sku, available: v.availableForSale !== false })) : [],
     options: (p.options || []).filter((o) => o?.name && Array.isArray(o.values) && o.values.length > 1).map((o) => ({ name: o.name, values: o.values })),
-    tags: Array.isArray(p.tags) ? p.tags : [], descriptionHtml: p.descriptionHtml || '',
+    tags: Array.isArray(p.tags) ? p.tags : [], collections: Array.isArray(p.collections) ? p.collections : [], descriptionHtml: p.descriptionHtml || '',
     image: img?.url || null, imageAlt: plain(p.featuredMedia?.alt || img?.altText || '') || null,
     stock: inventory ? vs.map((v) => ({ title: v.title, qty: num(v.inventoryQuantity), continues: String(v.inventoryPolicy || '').toUpperCase() === 'CONTINUE' })) : null,
   };
@@ -137,6 +145,7 @@ export function productDocOf(rec) {
   const d = productDoc(rec);
   const name = plain(rec.title) || 'Untitled product';
   const extra = [];
+  if (rec.collections?.length) extra.push(`- ${name} collections: ${rec.collections.slice(0, 20).map(plain).join(', ')}`);
   if (rec.imageAlt) extra.push(`- ${name} photo: ${clip(rec.imageAlt, 300)}`);
   if (extra.length) d.sections.push({ heading: 'Details', text: escapeText(extra.join('\n')) });
   if (rec.stock?.length) {
@@ -148,15 +157,21 @@ export function productDocOf(rec) {
   }
   return d;
 }
-export function collectionDoc(c, { base }) {
+/**
+ * A collection's page. listed(product node) → whether the store sells it (the import read it: published to the online
+ * store and ACTIVE); without it every member is named (Collection.products also lists drafts, archived and hidden ones).
+ */
+export function collectionDoc(c, { base, listed = null }) {
   const url = `${base}/collections/${encodeURIComponent(c.handle)}`;
   const sections = [];
   const desc = textOf(c.descriptionHtml);
   if (desc) sections.push({ heading: null, text: clip(desc, 12000) });
-  const titles = (c.products?.nodes || []).map((p) => plain(p.title)).filter(Boolean);
+  const nodes = c.products?.nodes || [];
+  const titles = nodes.filter((p) => !listed || listed(p)).map((p) => plain(p.title)).filter(Boolean);
   const total = num(c.productsCount?.count);
   if (titles.length) {
-    const more = total != null && total > titles.length ? `\n- …and ${total - titles.length} more` : '';
+    // the members past the first 50 were not checked, so they are only "more" (never a count that could include hidden ones)
+    const more = total != null && total > nodes.length ? '\n- …and more' : '';
     sections.push({ heading: 'Products in this collection', text: escapeText(`${titles.map((t) => `- ${t}`).join('\n')}${more}`) });
   }
   if (!sections.length) sections.push({ heading: null, text: escapeText(`${plain(c.title)} is a collection in this store.`) });
@@ -267,15 +282,32 @@ export async function importShopifyAdmin({ gql, base, name = null, currency = nu
       await flush('policy');
     }
     if (want('page')) { for await (const p of paged(gql, Q.pages, (d) => d?.pages, { max: ADMIN_CAPS.page, signal })) { progress('page'); await write(pageDoc(p, opts)); } await flush('page'); }
+    // collections are read first: each product's file and card say which collections it is in, and a collection's page
+    // only names the products this import reads (Collection.products also lists drafts, archived and unpublished ones)
+    const cols = want('collection') || want('product') ? [] : null;
+    if (cols) {
+      try { for await (const c of paged(gql, Q.collections, (d) => d?.collections, { max: ADMIN_CAPS.collection, signal })) cols.push(c); }
+      catch (e) { if (e?.code === 'aborted' || signal?.aborted || want('collection')) throw e; cols.length = 0; }
+    }
+    const inCols = new Map();   // product id → collection titles
+    for (const c of cols || []) for (const p of c.products?.nodes || []) if (p?.id && plain(c.title)) inCols.set(p.id, [...(inCols.get(p.id) || []), plain(c.title)]);
+    const listedIds = new Set();
     if (want('product')) {
       for await (const p of paged(gql, Q.products(inventory), (d) => d?.products, { max: ADMIN_CAPS.product, signal })) {
         progress('product');
-        const rec = productRecord(p, opts);
+        if (p?.id) listedIds.add(p.id);
+        const rec = productRecord({ ...p, collections: inCols.get(p.id) || [] }, opts);
         await write(productDocOf(rec), productCardOf(rec, rec.url));
       }
       await flush('product');
+    } else if (want('collection')) {
+      for await (const p of paged(gql, Q.productIds, (d) => d?.products, { signal })) if (p?.id) listedIds.add(p.id);
     }
-    if (want('collection')) { for await (const c of paged(gql, Q.collections, (d) => d?.collections, { max: ADMIN_CAPS.collection, signal })) { progress('collection'); await write(collectionDoc(c, opts)); } await flush('collection'); }
+    if (want('collection')) {
+      const listed = (p) => !!p?.id && listedIds.has(p.id);
+      for (const c of cols) { progress('collection'); await write(collectionDoc(c, { ...opts, listed })); }
+      await flush('collection');
+    }
     if (want('blog')) { for await (const a of paged(gql, Q.articles, (d) => d?.articles, { max: ADMIN_CAPS.blog, signal })) { progress('blog'); await write(articleDoc(a, opts)); } await flush('blog'); }
     if (signal?.aborted) throw new AdminImportError('aborted', 'aborted');
     report.bytes = used;

@@ -832,7 +832,8 @@ function cmpHolds(cmp, text, money) {
 const CAVEAT = /\b(?:not|isn't|aren't|doesn't|don't|cannot|can't|won't|void|voids|except|excluding)\b|^\s*(?:if|unless|however|but|note|only if)\b/i;
 // Intent words carry the answer type, not the topic: they never count as topic words.
 INTENTS.find((x) => x.kind === 'when').hit = new RegExp(`${INTENTS.find((x) => x.kind === 'time').hit.source}|${INTENTS.find((x) => x.kind === 'duration').hit.source}`, 'i');
-const INTENT_WORDS = /\bhow (?:long|much|many|far|soon|often)\b|\bwhat time\b|\b(?:cost|costs|costing|price|prices|priced|pricing)\b/gi;
+// "do you carry / sell / stock / offer …" only asks whether the store has it: the verb is never a topic word a line must cover
+const INTENT_WORDS = /\bhow (?:long|much|many|far|soon|often)\b|\bwhat time\b|\b(?:cost|costs|costing|price|prices|priced|pricing)\b|\b(?:do|does)\s+(?:you|y['’]?all|u|the (?:store|shop))\s+(?:guys\s+)?(?:carry|sell|stock|offer)\b/gi;
 const RSTOP = new Set([...STOPW, ...'how why where who whom whose does did doe is am be do i me my we us it a an of to in on at or if as by off out then than that would should could might must let make made like please ok okay tell much many long far soon often time last take takes took there here these those such also very really ever still yet else other another lot lots kind sort way thing things'.split(' ')]);
 // Words that mean the same thing for answer matching (after stemming).
 const RSYN = new Map(Object.entries({ cover: 'warranty', coverag: 'warranty', guarante: 'warranty', guarant: 'warranty', warrant: 'warranty',
@@ -1320,7 +1321,8 @@ const priceOf = (p) => {
   const n = Number(p?.price);
   if (!Number.isFinite(n) || n <= 0) return '';
   const cur = String(p.currency || '').toUpperCase();
-  const amt = n % 1 ? n.toFixed(2) : String(n);
+  // "$1,299" and "$729.95", as the product card shows it
+  const amt = n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
   return cur === 'USD' || cur === 'CAD' || cur === 'AUD' || !cur ? `$${amt}${cur && cur !== 'USD' ? ` ${cur}` : ''}` : `${amt} ${cur}`;
 };
 /**
@@ -1352,6 +1354,65 @@ export function productItem(p, n) {
 }
 /** The opener of an answer that lists the products a question asks for ("What snowboards do you have?"). */
 export const PRODUCT_LIST_LEAD = "Yes, here's what we have:";
+/**
+ * "Yes, we carry snowboards:" — the category in the visitor's own words (made plural); a collection or tag name
+ * (noun: false) → "Yes, here's what we have for “hydrogen”:"; PRODUCT_LIST_LEAD without one.
+ */
+export function productListLead(category, { noun = true } = {}) {
+  const w = String(category || '').replace(/[^\p{L}\p{N}' -]+/gu, ' ').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 60);
+  if (!w) return PRODUCT_LIST_LEAD;
+  if (!noun) return `Yes, here's what we have for “${w}”:`;
+  const plural = /s$/.test(w) ? w : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : /(?:x|ch|sh)$/.test(w) ? `${w}es` : `${w}s`;
+  return `Yes, we carry ${plural}:`;
+}
+
+/* ---------- category asks: "Do you carry snowboards?" ---------- */
+// Words of a product ask that never name a category ("do you have any", "what kinds of", "in stock").
+const ASK_STOP = new Set(('a an the any some of for to in on at with and or me us we you your our i im am is are was be do does did have has had got get sell sells carry carries '
+  + 'stock stocks offer offers make makes buy order purchase find looking look show list tell what which kind kinds type types sort sorts there these this those it they them '
+  + 'available sale store shop products product items item things thing stuff anything something everything other else more all new range selection options option guys yall u '
+  + 'can could would where how much many like want need please hi hello hey').split(' '));
+// singular of a category word: snowboards → snowboard, accessories → accessory, boxes → box, shoes → shoe
+const cstem = (w) => { const x = String(w).toLowerCase(); return x.length < 4 ? x : /ies$/.test(x) ? `${x.slice(0, -3)}y` : /(?:ches|shes|sses|xes|zes)$/.test(x) ? x.slice(0, -2) : /[^su]s$/.test(x) ? x.slice(0, -1) : x; };
+const askWords = (q) => (String(q || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter((w) => w.length > 1 && !ASK_STOP.has(w));
+/** A product's head noun (the last word of its name before " - …", "(", ":" or "|"): "The Collection Snowboard: Liquid" → "snowboard". */
+const headOf = (title) => { const w = String(title || '').split(/\s+[-–—|:]\s+|\s*[(:|]/)[0].match(/[\p{L}\p{N}]+/gu) || []; return w.length ? cstem(w[w.length - 1]) : ''; };
+/**
+ * The products a category ask names (pure): "Do you carry snowboards?" → every card whose product type, tag, collection
+ * (card.cats) or head noun is a word of the question; the cards matching the most of the question's words win
+ * ("premium snowboards": the premium ones). [] when the question names one product by its full name ("Do you have the
+ * Complete Snowboard?": that product is the answer, not the category), or nothing matches. Order: the index's own.
+ * → [{ card, term }] where term is the question's own words that matched ("snowboards").
+ */
+export function catalogMatches(cards, question, { max = 8 } = {}) {
+  const words = askWords(question);
+  if (!words.length) return [];
+  const qs = new Map();
+  for (const w of words) if (!qs.has(cstem(w))) qs.set(cstem(w), w);
+  const list = (Array.isArray(cards) ? cards : []).filter((c) => c && c.url && c.title);
+  // the question names a product by its whole name (beyond the category word): leave it to the single-product answer
+  for (const c of list) {
+    const tw = askWords(c.title).map(cstem);
+    if (tw.length >= 2 && tw.every((w) => qs.has(w))) return [];
+  }
+  const scored = list.map((c) => {
+    const hit = new Set();
+    const phrases = [...(Array.isArray(c.cats) ? c.cats : []), headOf(c.title)];
+    for (const ph of phrases) {
+      const pw = askWords(ph).map(cstem);
+      if (pw.length && pw.every((w) => qs.has(w))) for (const w of pw) hit.add(w);
+    }
+    return { card: c, hit };
+  }).filter((x) => x.hit.size);
+  if (!scored.length) return [];
+  const best = Math.max(...scored.map((x) => x.hit.size));
+  const top = scored.filter((x) => x.hit.size === best);
+  const term = [...qs.entries()].filter(([s]) => top[0].hit.has(s)).map(([, w]) => w).join(' ');
+  // a kind of product ("snowboards", "accessories"): said as a plural; a collection or tag name ("Hydrogen") is quoted
+  const last = term.split(' ').pop();
+  const noun = /s$/.test(last) || top.some((x) => headOf(x.card.title) === cstem(last));
+  return top.slice(0, max).map((x) => ({ card: x.card, term, noun }));
+}
 
 export function guideText(items, sources, seed = '') {
   const h = voiceHash(seed);
@@ -1947,7 +2008,9 @@ export function productCard(p) {
   if (price == null || compareAt == null || !(compareAt > price)) compareAt = null;
   const currency = /^[A-Z]{3}$/.test(String(p.currency || '')) ? String(p.currency) : null;
   const availability = p.availability == null ? null : String(p.availability).replace(/\s+/g, ' ').trim().slice(0, 80) || null;
-  return { url, title, price, compareAt, currency, availability, image: safeHttpUrl(p.image) };
+  // cats: the product's type, tags and collections (an index only: category asks match them; never shown)
+  const cats = Array.isArray(p.cats) ? [...new Set(p.cats.map((x) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)).filter(Boolean))].slice(0, 30) : [];
+  return { url, title, price, compareAt, currency, availability, image: safeHttpUrl(p.image), ...(cats.length ? { cats } : {}) };
 }
 /**
  * A product read from page text (pure): the "# Title · URL" head (or `url`/`title` given), its price line (with the
@@ -1998,7 +2061,7 @@ export function productCards({ text = '', citations = [], sources = [], lookup =
       const joined = texts.map((s) => String(s.text || '')).join('\n');
       card = productFromText(joined, { url: texts[0]?.url || url, title: texts.find((s) => s.title)?.title || null });
     }
-    if (card) out.push({ ...card, url: card.url || url });
+    if (card) { const { cats: _c, ...shown } = card; out.push({ ...shown, url: card.url || url }); }
   }
   return out;
 }
