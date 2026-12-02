@@ -3,28 +3,88 @@
 Fill the Partner Dashboard listing form from this page. Plain words; no prices outside the Pricing section, no
 statistics, no superlatives, no links in the text (App Store requirements 4.2-4.4).
 
+## Rules this copy follows
+
+No statistics or numbers as claims, no "best", "first" or "only", no testimonials, no app pricing outside Pricing
+details, no links in text, no Shopify logo in images, the subtitle is not repeated in images (App Store requirements
+4.1 to 4.4). Character counts below were checked.
+
 ## Name and card
 
-- **App name:** KnowBot (the same name in the Dev Dashboard and the listing, 4.1.1)
-- **App card subtitle (tagline):** A store chat that answers only from your own products, pages and policies.
-- **App icon:** the KnowBot mark on a plain background, 1200 x 1200, no text, no price, no Shopify logo.
+| Field | Text | Chars |
+|---|---|---|
+| App name (matches the Dev Dashboard name "KnowBot", 4.1.1) | KnowBot: AI Product Answers | 27 / 30 |
+| App card subtitle | Turn shopper questions into sales with answers from your store | 62 / 62 |
+| App icon | The KnowBot mark on a solid background, 1200 x 1200, no text, no price | |
 
-## Description
+## App introduction (100)
 
-KnowBot reads your store's products, pages and policies and turns them into a chat for your storefront. Shoppers ask
-in their own words and get answers that quote your own pages, with links to the products. When your files don't
-cover a question, KnowBot says so instead of guessing.
+Shoppers ask in their own words. KnowBot answers from your store and links to the right product.
 
-Install the app, choose a plan, and press Build your bot. Turn on the KnowBot embed in your theme editor and the chat
-appears on your store. Orders that follow a chat are counted for you, so you can see which answers lead to sales.
+(96 characters)
 
-Your bot's files stay in your own KnowDrive account, where only you control them.
+## App details (500)
 
-## Key benefits
+KnowBot learns your store straight from Shopify: every product with its variants, prices and stock, plus collections,
+pages, blog posts and policies. Shoppers ask in plain words and get a short answer, product cards and a link to each
+source. When your store doesn't cover a question, KnowBot says so instead of guessing, then drafts an answer for you
+to approve. It checks itself against common shopper questions, stays private until your store opens, and re-imports
+whenever you want.
 
-1. **Answers from your store only.** Every answer comes from your products, pages and policies, and shows where.
-2. **Product links that sell.** Answers link straight to the right product, and orders after a chat are counted.
-3. **Set up in minutes.** Build your bot from your store, then switch the chat on in your theme editor.
+(486 characters)
+
+## Feature list (80 each)
+
+1. Answers come only from your products, pages and policies, with sources (70)
+2. Product cards with photo, price and stock, linked straight to the page (70)
+3. Checks your bot against common shopper questions; you approve every fix (71)
+4. Chat, voice and homepage search, switched on from your theme editor (67)
+5. See which chats lead to orders, counted for you at checkout (59)
+
+## Search terms (5, one idea each)
+
+ai chatbot · product questions · shopping assistant · faq · live chat
+
+## Categories and requirements
+
+- Primary category: Customer support > Chat. Secondary: Selling products > Product discovery (pick the closest tags
+  the form offers; tags must describe what the app does, 4.3.5).
+- Sales channel: "Merchant must have online store" (the chat is an Online Store theme app embed, 4.3.1).
+- Languages: English (the app's UI is English only, 4.3.2).
+- Integrations: none to list (KnowBot's own Studio and KnowDrive are not third-party integrations, and 4.4 asks
+  listings not to promote the developer's other services).
+
+## Feature media and screenshots (1600 x 900)
+
+Made from the real app by `listing/make-images.mjs` (alt text in `listing/alt-text.json`):
+
+| # | Image | Headline on the image |
+|---|---|---|
+| Feature | The store chat answering a product question, cards first | Your store, answering every shopper. |
+| 1 | Cards, a short list and numbered sources | Answers from your store, with proof. |
+| 2 | An honest "not in our files" next to a real answer | When it doesn't know, it says so. |
+| 3 | What KnowBot found in the store, or learning live | Learns your whole catalog from Shopify. |
+| 4 | The questions check: a draft with a blank to fill | Find the gaps. You approve every fix. |
+| 5 | Go live on your store | Live on your store from the theme editor. |
+| 6 | Homepage search and voice on the storefront | Chat, voice and search on your storefront. |
+| 7 | Orders after a chat in Stats & Leads | See which chats lead to orders. |
+
+Retake 3 to 5 on the development store before submitting, so the listing shows a real catalog.
+
+## Feature video (2 to 3 minutes, promotional, screencast at most a quarter of it)
+
+1. **0:00 The problem.** A shopper on a phone, late at night, with a question: "Will this fit my kid?" No one answers;
+   the tab closes. Line: "Every unanswered question is a sale walking out."
+2. **0:20 The turn.** The same shopper asks the KnowBot bubble. Product cards appear first, then a short answer with
+   numbered sources. Line: "KnowBot answers from your store. Nothing made up."
+3. **0:50 Honest by design.** Ask something the store doesn't cover. "Looks like we don't have that in our files."
+   Line: "When it doesn't know, it says so."
+4. **1:10 Set up.** Install, Build your bot, watch it learn the catalog, open the theme editor, switch on Chat and
+   search. (Screencast, kept short.)
+5. **1:40 You stay in charge.** The questions check finds gaps; the merchant fills a blank and approves. Line: "Your
+   words, your approval, every time."
+6. **2:10 The payoff.** A chat click becomes an order in Stats & Leads. Line: "See which answers sell."
+7. **2:30 Close.** Logo, "KnowBot. Your store, answering every shopper." No prices, no numbers as claims.
 
 ## Pricing (Pricing details section only)
 
@@ -48,18 +108,6 @@ bot and its files in the merchant's KnowDrive account, leads visitors choose to 
 order id, total, currency, item names), that no buyer name, email or address is collected by the pixel, how long it
 is kept (leads 90 days by default), and how customers/redact, customers/data_request and shop/redact are handled.
 
-## Screenshots (1600 x 900, the real app UI, no browser frames, each one different)
-
-1. The app home with "Build your bot".
-2. The app home after building: plan, bot, chat on your store, sale tracking.
-3. The storefront with the KnowBot chat open, answering a product question with a product card.
-4. The theme editor's App embeds panel with KnowBot switched on.
-5. KnowBot Studio, Set up, the Shopify card all Done.
-6. Stats & Leads: clicks and orders after a chat.
-
-The repo's smoke (`npm run shopify:smoke`) produces reference shots of 1, 2 and 5 against the fakes; retake them on
-the development store for the listing.
-
 ## Demo store and review notes
 
 - A development store with the app installed on a test plan, products imported, the embed on, and one test order
@@ -82,7 +130,7 @@ the development store for the listing.
 | 2.3.1-2.3.4 Install only from Shopify, auth at once, reinstall | Shopify-managed installation (scopes in the TOML) and token exchange on the first open; no myshopify URL is asked for. |
 | 3.1.1 TLS | agent.knowbot.app is served by Cloudflare over HTTPS. |
 | 3.1.2 Expiring offline tokens | Token exchange with `expiring=1`; refreshed before expiry (`server/shopify.mjs`). |
-| 3.2 Minimal scopes | `write_pixels`, `read_customer_events` (the pixel), and `read_products`, `read_content`, `read_legal_policies`, used only to count the store's products, collections, pages, blog posts and policies before the import, so the merchant picks what the bot learns. The pages themselves are read from the public storefront. |
+| 3.2 Minimal scopes | `write_pixels`, `read_customer_events` (the pixel), and `read_products`, `read_content`, `read_legal_policies`: read-only access to the published products, collections, pages, blog posts and policies the bot learns from (the storefront password does not block it). |
 | Iframe protection | `Content-Security-Policy: frame-ancestors https://<shop> https://admin.shopify.com` on the app page. |
 | Mandatory compliance webhooks, 401 on a bad HMAC | Declared in the TOML; HMAC-verified (`server/test/shopify.test.mjs`). |
 | 5.1.1 Themes only through theme app extensions | The app adds the chat only through the `knowbot-embed` app embed; it never edits theme code. |
