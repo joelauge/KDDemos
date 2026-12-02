@@ -327,3 +327,5 @@ textarea:focus-visible, .kb-input:focus-visible, .kb-tab:focus-visible, .kb-link
   .kb-row-sm .kb-btn { width: auto; }
   .kb-bulk .kb-btn { width: 100%; }
 }
+
+.kb-offer { margin: 0 0 8px; font-size: 18px; font-weight: 700; color: var(--strong, inherit); }

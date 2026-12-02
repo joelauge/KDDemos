@@ -103,7 +103,12 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
   const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 
   function admin(shop, st, query, variables) {
-    if (/currentAppInstallation\s*{\s*activeSubscriptions/.test(query)) return { currentAppInstallation: { activeSubscriptions: st.adminSubs } };
+    // the Admin API's view of the plan: the admin subscriptions given, else the Partner subscription with its price
+    if (/currentAppInstallation\s*{\s*activeSubscriptions/.test(query)) {
+      const fromPartner = st.subscription ? [{ id: 'gid://shopify/AppSubscription/1', name: st.subscription.items?.[0]?.description || 'Plan', status: 'ACTIVE', trialDays: 0, createdAt: new Date().toISOString(), currentPeriodEnd: st.subscription.currentBillingCycle?.endTime, test: true,
+        lineItems: st.subscription.price == null ? [] : [{ plan: { pricingDetails: { __typename: 'AppRecurringPricing', interval: 'EVERY_30_DAYS', price: { amount: String(st.subscription.price), currencyCode: st.subscription.currency || 'USD' } } } }] }] : [];
+      return { currentAppInstallation: { activeSubscriptions: st.adminSubs.length ? st.adminSubs : fromPartner } };
+    }
     if (/currentAppInstallation\s*{\s*id\s+metafield/.test(query)) { const k = /namespace:\s*"([^"]+)",\s*key:\s*"([^"]+)"/.exec(query); const v = k ? st.metafields[`${k[1]}.${k[2]}`] : undefined; return { currentAppInstallation: { id: st.installationId, metafield: v == null ? null : { value: v } } }; }
     if (/currentAppInstallation\s*{\s*id/.test(query)) return { currentAppInstallation: { id: st.installationId } };
     const has = (s) => st.scope.split(',').includes(s) || st.scope.split(',').includes(s.replace(/^read_/, 'write_'));
@@ -203,7 +208,7 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
       KNOWBOT_SHOPIFY_PARTNER_BASE: `${url}/partners`, KNOWBOT_SHOPIFY_PARTNER_ORG_ID: '1234', KNOWBOT_SHOPIFY_PARTNER_TOKEN: partnerToken, KNOWBOT_SHOPIFY_APP_GID: appGid,
       KNOWBOT_SHOPIFY_INSTALL_URL: 'https://apps.shopify.com/knowbot', ...extra }),
     /** An active Partner API subscription (Shopify App Pricing). */
-    activeSub: ({ trialDays = 0, name = 'Pro', cancelAtEnd = false } = {}) => ({ billingPeriod: 'MONTHLY', cancelAtEndOfCycle: cancelAtEnd,
+    activeSub: ({ trialDays = 0, name = 'Pro', cancelAtEnd = false, price = 549, currency = 'USD' } = {}) => ({ billingPeriod: 'MONTHLY', cancelAtEndOfCycle: cancelAtEnd, price, currency,
       trialEndsAt: trialDays ? new Date(Date.now() + trialDays * 86400000).toISOString() : null, currentBillingCycle: { startTime: new Date().toISOString(), endTime: new Date(Date.now() + 30 * 86400000).toISOString() },
       items: [{ handle: name.toLowerCase(), description: name }] }),
     close: () => { server.closeAllConnections?.(); return new Promise((r) => server.close(r)); },

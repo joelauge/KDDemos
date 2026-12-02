@@ -72,11 +72,26 @@ function header(s) {
   $('kb-shop').hidden = !name;
   $('kb-lede').textContent = `A chat bot for ${name} that answers only from your own products, pages and policies, and shows where each answer came from.`;
 }
+/** "$549" (whole amounts without cents), in the plan's own currency. */
+function priceText(amount, currency = 'USD') {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return '';
+  const d = Math.abs(n - Math.round(n)) < 0.005 ? 0 : 2;
+  try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: d, maximumFractionDigits: d }).format(n); } catch { return `${n} ${currency}`; }
+}
+/** The plan on offer: "KnowBot: $549 per month or $5,490 per year, with a 30-day free trial." */
+function offerText(o) {
+  if (!o) return '';
+  const opts = [o.monthly != null && `${priceText(o.monthly, o.currency)} per month`, o.yearly != null && `${priceText(o.yearly, o.currency)} per year`].filter(Boolean);
+  if (!opts.length) return '';
+  return `${o.name ? `${o.name}: ` : ''}${opts.join(' or ')}${o.trialDays ? `, with a ${o.trialDays}-day free trial` : ''}.`;
+}
 function planText(p) {
   if (!p?.active) return 'No plan';
   const name = p.name ? `${p.name}, ` : '';
-  if (p.status === 'trialing' && p.trialEndsAt) return `${name}free trial until ${new Date(p.trialEndsAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}`;
-  return `${name}active${p.cancelAtEnd && p.periodEnd ? `, ends ${new Date(p.periodEnd).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}` : ''}`;
+  const price = p.price ? `${priceText(p.price.amount, p.price.currency)} per ${p.price.interval === 'year' ? 'year' : 'month'}, ` : '';
+  if (p.status === 'trialing' && p.trialEndsAt) return `${name}${price}free trial until ${new Date(p.trialEndsAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}`;
+  return `${name}${price}active${p.cancelAtEnd && p.periodEnd ? `, ends ${new Date(p.periodEnd).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}` : ''}`;
 }
 
 // ---------------------------------------------------------------- 1. what KnowBot found
@@ -247,6 +262,8 @@ function render(s) {
   document.querySelector('main').setAttribute('aria-busy', 'false');
   header(s);
   $('kb-plan-go').href = s.planUrl;
+  $('kb-plan-offer').textContent = offerText(s.offer);
+  $('kb-plan-offer').hidden = !offerText(s.offer);
   $('kb-locked-prefs').href = s.prefsUrl || '#';
   if (!s.plan?.active && !s.bot) { show(['kb-plan']); return; }
   if (!s.bot) { show(['kb-scan']); if (!plan) loadPlan(); return; }

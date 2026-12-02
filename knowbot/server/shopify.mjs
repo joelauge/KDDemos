@@ -98,6 +98,21 @@ export const PRIVACY_URL = 'https://knowbot.knowdrive.ai/privacy/';
 /** An https URL from the environment, else the fallback (unset, or not a plain https URL). */
 const httpsUrlOr = (v, fallback) => (/^https:\/\/[^\s"'<>]+$/.test(String(v || '').trim()) ? String(v).trim() : fallback);
 
+/**
+ * The plan merchants choose on Shopify's plan page (defined in the Partner Dashboard's Shopify App Pricing), shown
+ * on the app home before and after they choose. KNOWBOT_SHOPIFY_PLAN (JSON, same shape) overrides it.
+ */
+export const PLAN_OFFER = Object.freeze({ name: 'KnowBot', currency: 'USD', monthly: 549, yearly: 5490, trialDays: 30 });
+export function planOfferOf(env = {}) {
+  try {
+    const o = env.KNOWBOT_SHOPIFY_PLAN ? JSON.parse(env.KNOWBOT_SHOPIFY_PLAN) : null;
+    const num = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : null);
+    if (o && typeof o === 'object') return { name: String(o.name || PLAN_OFFER.name).slice(0, 80), currency: /^[A-Z]{3}$/.test(String(o.currency || '')) ? o.currency : PLAN_OFFER.currency,
+      monthly: num(o.monthly), yearly: num(o.yearly), trialDays: num(o.trialDays) ?? 0 };
+  } catch { /* a malformed value: the default */ }
+  return { ...PLAN_OFFER };
+}
+
 /** What this server is configured for (environment). `on` = the app's client id and secret are both set. */
 export function shopifyConfigOf(env = {}) {
   const clientId = String(env.KNOWBOT_SHOPIFY_CLIENT_ID || '').trim();
@@ -108,6 +123,7 @@ export function shopifyConfigOf(env = {}) {
     appHandle: String(env.KNOWBOT_SHOPIFY_APP_HANDLE || 'knowbot').trim(),
     embedHandle: String(env.KNOWBOT_SHOPIFY_EMBED_HANDLE || 'knowbot-embed').trim(),
     installUrl: /^https:\/\/[^\s"'<>]+$/.test(installUrl) ? installUrl : '',
+    offer: planOfferOf(env),
     // the app home's Support and Privacy links: the site's pages unless the environment names others
     supportUrl: httpsUrlOr(env.KNOWBOT_SHOPIFY_SUPPORT_URL, SUPPORT_URL),
     privacyUrl: httpsUrlOr(env.KNOWBOT_SHOPIFY_PRIVACY_URL, PRIVACY_URL),
@@ -444,11 +460,34 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
         signal: AbortSignal.timeout(15000) });
       const j = await res.json().catch(() => null);
       if (!res.ok || !j || j.errors) throw new Error(`Partner API HTTP ${res.status}`);
-      return planStateOf(j.data?.activeSubscription || null, { nowMs: now(), source: 'partner' });
+      const p = planStateOf(j.data?.activeSubscription || null, { nowMs: now(), source: 'partner' });
+      if (p.active) p.price = await readPrice(rec);
+      return p;
     }
-    const d = await admin(rec, '{ currentAppInstallation { activeSubscriptions { id name status trialDays createdAt currentPeriodEnd test } } }');
+    const d = await admin(rec, `{ currentAppInstallation { activeSubscriptions { id name status trialDays createdAt currentPeriodEnd test ${PRICE_FIELDS} } } }`);
     const subs = d?.currentAppInstallation?.activeSubscriptions || [];
-    return planStateOf(subs.find((s) => String(s.status).toUpperCase() === 'ACTIVE') || null, { nowMs: now(), source: 'admin' });
+    const sub = subs.find((s) => String(s.status).toUpperCase() === 'ACTIVE') || null;
+    const p = planStateOf(sub, { nowMs: now(), source: 'admin' });
+    if (p.active) p.price = priceOf(sub);
+    return p;
+  }
+  /** The recurring price of the shop's active subscription, as Shopify bills it: { amount, currency, interval } or null. */
+  const PRICE_FIELDS = 'lineItems { plan { pricingDetails { __typename ... on AppRecurringPricing { interval price { amount currencyCode } } } } }';
+  function priceOf(sub) {
+    for (const li of sub?.lineItems || []) {
+      const pd = li?.plan?.pricingDetails;
+      const amount = Number(pd?.price?.amount);
+      if (pd?.__typename === 'AppRecurringPricing' && Number.isFinite(amount)) {
+        return { amount, currency: /^[A-Z]{3}$/.test(String(pd.price.currencyCode || '')) ? pd.price.currencyCode : 'USD', interval: String(pd.interval || '').toUpperCase() === 'ANNUAL' ? 'year' : 'month' };
+      }
+    }
+    return null;
+  }
+  async function readPrice(rec) {
+    try {
+      const d = await admin(rec, `{ currentAppInstallation { activeSubscriptions { status ${PRICE_FIELDS} } } }`);
+      return priceOf((d?.currentAppInstallation?.activeSubscriptions || []).find((s) => String(s.status).toUpperCase() === 'ACTIVE'));
+    } catch (e) { log(`[shopify] ${rec.shop}: plan price not read: ${e.message}`); return null; }
   }
   /** Reads the plan and records it (on the shop and its bot). A failed read keeps the last known plan. */
   async function checkPlan(rec) {
@@ -536,7 +575,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const seen = info?.seenHost && hosts.includes(String(info.seenHost).toLowerCase()) ? info.seenHost : null;
     return {
       shop: rec.shop, name: rec.name || null, storefront: rec.storefront || rec.shop,
-      plan: rec.plan ? { active: !!rec.plan.active, status: rec.plan.status, name: rec.plan.name, trialEndsAt: rec.plan.trialEndsAt, periodEnd: rec.plan.periodEnd, cancelAtEnd: !!rec.plan.cancelAtEnd } : { active: false, status: 'none' },
+      plan: rec.plan ? { active: !!rec.plan.active, status: rec.plan.status, name: rec.plan.name, trialEndsAt: rec.plan.trialEndsAt, periodEnd: rec.plan.periodEnd, cancelAtEnd: !!rec.plan.cancelAtEnd, price: rec.plan.price || null } : { active: false, status: 'none' },
+      offer: cfg.offer,
       planUrl: planPageUrl(rec.shop, cfg.appHandle),
       bot: info ? { id: rec.botId, name: info.name, launched: !!info.launched, products: info.products || 0, paused: !!info.paused } : null,
       embed: { on: !!seen, seenOn: seen, editorUrl: themeEditorUrl(rec.shop, cfg), linked: !!(rec.metafieldBot === rec.botId && !rec.metafieldError), linkError: rec.metafieldError ? 'KnowBot could not save its settings to your store, so the theme embed has nothing to show yet. It tries again each time you open this page.' : null },
@@ -765,7 +805,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const a = authed(req);
     limitHit(`status ${a.shop}`, 120, 60000);
     const rec = await state.get(a.shop);
-    if (!rec || rec.uninstalledAt) return { shop: a.shop, plan: { active: false, status: 'none' }, planUrl: planPageUrl(a.shop, cfg.appHandle), bot: null, import: null };
+    if (!rec || rec.uninstalledAt) return { shop: a.shop, plan: { active: false, status: 'none' }, offer: cfg.offer, planUrl: planPageUrl(a.shop, cfg.appHandle), bot: null, import: null };
     await ensureMetafields(rec);
     const s = await statusOf(rec);
     if (!s.bot) return { ...s, import: null };

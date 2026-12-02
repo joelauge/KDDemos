@@ -91,10 +91,13 @@ Retake 3 to 5 on the development store before submitting, so the listing shows a
 
 ## Pricing (Pricing details section only)
 
-- Billed through Shopify (Shopify App Pricing). Plan name and price: **TBD by the owner** (higher than the Studio's
-  own plan). Free trial: **TBD**.
-- Text placeholder: "<Plan name>: <price> per month. Includes the chat, voice and homepage search on your store, sale
-  tracking, and the KnowBot Studio. <N>-day free trial."
+Billed through Shopify (Shopify App Pricing), one plan:
+
+- **KnowBot: $549 per month, or $5,490 per year. 30-day free trial.**
+- Includes the chat, voice and homepage search on your store, sale tracking, the questions check, and KnowBot Studio.
+
+The app home shows the same offer before a plan is chosen, and the price Shopify bills after (read from the shop's
+subscription). `KNOWBOT_SHOPIFY_PLAN` on the API overrides the offer if the plan changes.
 
 ## Required URLs
 
