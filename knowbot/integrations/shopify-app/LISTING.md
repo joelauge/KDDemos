@@ -6,16 +6,19 @@ statistics, no superlatives, no links in the text (App Store requirements 4.2-4.
 ## Rules this copy follows
 
 No statistics or numbers as claims, no "best", "first" or "only", no testimonials, no app pricing outside Pricing
-details, no links in text, no Shopify logo in images, the subtitle is not repeated in images (App Store requirements
+details, no links in text, no Shopify logo in images, the subtitle is not repeated in images (the feature image headline differs from it) (App Store requirements
 4.1 to 4.4). Character counts below were checked.
 
 ## Name and card
 
+The full product name is **KnowBot: by KnowDrive.ai - AI Product Answers you can Trust and Control.** Shopify caps the
+app name at 30 characters, so the name carries the brand and the card subtitle carries the promise.
+
 | Field | Text | Chars |
 |---|---|---|
-| App name (matches the Dev Dashboard name "KnowBot", 4.1.1) | KnowBot: AI Product Answers | 27 / 30 |
-| App card subtitle | Turn shopper questions into sales with answers from your store | 62 / 62 |
-| App icon | The KnowBot mark on a solid background, 1200 x 1200, no text, no price | |
+| App name (contains the Dev Dashboard name "KnowBot", 4.1.1) | KnowBot: by KnowDrive.ai | 24 / 30 |
+| App card subtitle | AI product answers you can trust and control, from your store | 61 / 62 |
+| App icon | `listing/assets/app-icon-1200.png`: the official KnowDrive mark (from knowdrive.ai) on KnowDrive purple #4b3fc4, 1200 x 1200, no text, no price | |
 
 ## App introduction (100)
 
