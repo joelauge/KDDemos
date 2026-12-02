@@ -297,6 +297,36 @@ function richText(t) {
   if (at < t.length) p.append(plain(t.slice(at)));
   return p;
 }
+/** The products an answer links or cites (answer.products, at most 4), as the store's chat bubble shows them. */
+function money(v, cur) {
+  const n = Number(v);
+  if (v == null || v === '' || !Number.isFinite(n)) return '';
+  const d = Math.abs(n - Math.round(n)) < 0.005 ? 0 : 2;
+  try { if (cur) return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, minimumFractionDigits: d, maximumFractionDigits: d }).format(n); } catch { /* an unknown code */ }
+  return n.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: 2 });
+}
+const httpUrl = (u) => { try { const x = new URL(String(u || '')); return x.protocol === 'http:' || x.protocol === 'https:' ? x.href : null; } catch { return null; } };
+function productRow(products) {
+  const cards = (Array.isArray(products) ? products : []).slice(0, 12).map((p) => {
+    const url = httpUrl(p?.url), title = String(p?.title ?? '').trim();
+    if (!url || !title) return null;
+    const price = money(p.price, p.currency), was = p.compareAt != null && Number(p.compareAt) > Number(p.price) ? money(p.compareAt, p.currency) : '';
+    const out = /\b(?:out of stock|sold out|unavailable|discontinued)\b/i.test(String(p.availability || ''));
+    const media = el('span', { class: 'kb-prod-media', 'aria-hidden': 'true' });
+    const src = httpUrl(p.image);
+    if (src) {
+      const img = el('img', { src, alt: '', width: '144', height: '108', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+      img.addEventListener('error', () => img.remove(), { once: true });
+      media.append(img);
+    }
+    const name = [title, price && (was ? `${price}, was ${was}` : price), out && 'out of stock'].filter(Boolean).join(', ');
+    return el('li', {}, el('a', { class: `kb-prod${out ? ' is-out' : ''}`, href: url, target: '_blank', rel: 'noopener', 'aria-label': `${name} (opens in a new tab)` }, media,
+      el('span', { class: 'kb-prod-t', text: title }),
+      price ? el('span', { class: 'kb-prod-p' }, el('b', { text: price }), was ? el('s', { text: was }) : null) : null,
+      out ? el('span', { class: 'kb-prod-chip', text: 'Out of stock' }) : null));
+  }).filter(Boolean).slice(0, 4);
+  return cards.length ? el('ul', { class: 'kb-prods', 'aria-label': cards.length === 1 ? 'Product' : 'Products' }, ...cards) : null;
+}
 let tryFor = null;
 function renderTry(s) {
   if (tryFor === s.bot?.id) return;
@@ -336,6 +366,7 @@ async function ask(question) {
       el('p', { class: 'kb-a-q', text: q }),
       el('span', { class: `kb-chip ${refused ? '' : 'is-done'}`, text: refused ? 'Not in your store, so it says so' : `Answered from ${cites.length} ${cites.length === 1 ? 'source' : 'sources'}` }),
       richText(String(j.answer || '')),
+      refused ? null : productRow(j.products),
       ...(cites.length ? [el('ol', { class: 'kb-srcs', 'aria-label': 'Sources' }, ...cites.slice(0, 6).map((c, i) => {
         const t = `${c.title || c.file || 'Source'}${c.section ? `, "${c.section}"` : ''}`;
         return el('li', {}, el('span', { class: 'kb-n', text: String(c.n || i + 1) }), c.url ? el('a', { href: c.url, target: '_blank', rel: 'noopener', text: t }) : el('span', { class: 'kb-s-t', text: t }));

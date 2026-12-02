@@ -47,7 +47,8 @@ function bikeContent() {
     options: variants.length > 1 ? [{ name: 'Size', values: variants.map((x) => x.title) }] : [], featuredMedia: null, onlineStoreUrl: null, variants, ...extra });
   return {
     products: [
-      p(1, 'Trail Pro', 'trail-pro', 'A carbon trail bike with a lifetime frame warranty.', [v('M', 1299), v('L', 1299)]),
+      p(1, 'Trail Pro', 'trail-pro', 'A carbon trail bike with a lifetime frame warranty.', [v('M', 1299), v('L', 1299)],
+        { featuredMedia: { alt: 'Trail Pro in teal', preview: { image: { url: 'https://cdn.shopify.com/s/files/1/0001/files/trail-pro.svg?v=1', altText: null } } } }),
       p(2, 'Commuter Lite', 'commuter-lite', 'An aluminium city bike with mudguards and a rack.', [v('M', 799), v('L', 799)]),
       p(3, 'E-City', 'e-city', 'An electric city bike with a 60 km range.', [v('Default Title', 2199)]),
       p(4, 'Kids 16', 'kids-16', 'A light 16 inch bike for ages 4 to 6.', [v('Default Title', 249)]),
@@ -72,6 +73,9 @@ function bikeContent() {
   };
 }
 
+/** A product photo from the store's CDN (a stand-in drawing). */
+const photo = (r) => r.fulfill({ status: 200, contentType: 'image/svg+xml',
+  body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120"><rect width="160" height="120" fill="#e8f1ee"/><g fill="none" stroke="#0f766e" stroke-width="5"><circle cx="48" cy="80" r="22"/><circle cx="112" cy="80" r="22"/><path d="M48 80l22-34h28l14 34M70 46l12 34"/></g></svg>' });
 let browser, dev;
 const contexts = [];
 async function open(shop, { theme = 'light', viewport = DESKTOP, stay = false, wait = true } = {}) {
@@ -80,6 +84,7 @@ async function open(shop, { theme = 'light', viewport = DESKTOP, stay = false, w
   const page = await context.newPage();
   const errors = watchErrors(page, { allow: [/admin\.shopify\.com|myshopify\.com|cdn\.shopify\.com|lumen-bikes\.example/] });
   await page.route('https://cdn.shopify.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: '/* App Bridge stand-in */' }));
+  await page.route('https://cdn.shopify.com/s/files/**', photo); // product photos (Shopify's CDN)
   await page.route('https://admin.shopify.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<h1>Shopify admin</h1>' }));
   const go = async () => {
     const tok = signSessionToken({ shop, clientId: dev.shopify.clientId, secret: dev.shopify.clientSecret });
@@ -229,6 +234,9 @@ try {
     const a1 = await A.page.evaluate(() => ({ chip: document.querySelector('#kb-answer .kb-chip')?.textContent, text: document.querySelector('#kb-answer .kb-a-text')?.textContent, srcs: [...document.querySelectorAll('#kb-answer .kb-srcs li')].map((l) => l.textContent) }));
     check('an answer from the store, with its sources', /Answered from \d+ source/.test(a1.chip || '') && a1.srcs.length > 0 && a1.text.length > 10, JSON.stringify(a1));
     check('the answer\'s links are links (no Markdown shown)', !/\]\(http/.test(a1.text) && !/\*\*/.test(a1.text), a1.text.slice(0, 160));
+    await waitFor(A.page, () => [...document.querySelectorAll('#kb-answer .kb-prods img')].some((i) => i.complete && i.naturalWidth > 0), null, 10000);
+    const p1 = await A.page.evaluate(() => { const c = document.querySelector('#kb-answer .kb-prods a.kb-prod'); return c ? { href: c.href, label: c.getAttribute('aria-label'), img: !!c.querySelector('img')?.naturalWidth, price: c.querySelector('.kb-prod-p b')?.textContent } : null; });
+    check('Try your bot: the product\'s card under the answer, with its photo and price', !!p1?.img && /\/products\/trail-pro$/.test(p1.href) && /1,?299/.test(p1.price || ''), JSON.stringify(p1));
     await axe(A.page, 'try your bot');
     await A.page.locator('#kb-try').screenshot({ path: path.join(SHOTS, '3-try-answer-desktop.png') });
     await A.page.locator('#kb-sugs .kb-sug.is-off').click();
@@ -298,6 +306,7 @@ try {
       const context = await browser.newContext({ viewport, deviceScaleFactor: 2, colorScheme: theme });
       contexts.push(context);
       const page = await context.newPage();
+      await page.route('https://cdn.shopify.com/s/files/**', photo);
       await page.goto(homeUrl, { waitUntil: 'load' });
       await page.waitForSelector('.kb-launcher', { timeout: 15000 });
       await page.click('.kb-launcher');
@@ -337,6 +346,10 @@ try {
     const W = await storePage('light', DESKTOP);
     const said = await W.page.evaluate(() => [...document.querySelectorAll('.kb-msg.kb-bot:not(.kb-greet)')].pop()?.innerText || '');
     check('the chat bubble answers once the store is open', !/Chat opens when the store opens/.test(said) && said.length > 10, said.slice(0, 160));
+    await W.page.waitForFunction(() => [...document.querySelectorAll('.kb-prod-media img')].some((i) => i.complete && i.naturalWidth > 0), null, { timeout: 10000 }).catch(() => {});
+    const card = await W.page.evaluate(() => { const c = [...document.querySelectorAll('.kb-msg.kb-bot a.kb-prod')].pop(); return c ? { href: c.href, img: !!c.querySelector('img')?.naturalWidth } : null; });
+    check('the store\'s chat bubble: the product card with its photo', !!card?.img && /\/products\/trail-pro(?:\?|$)/.test(card.href), JSON.stringify(card));
+    check('the store\'s chat bubble: no Markdown shown', !/\]\(http/.test(said) && !/\*\*/.test(said), said.slice(0, 160));
     await W.page.screenshot({ path: path.join(SHOTS, '5-widget-live-desktop.png') });
     await W.context.close();
     home.closeAllConnections?.(); home.close();

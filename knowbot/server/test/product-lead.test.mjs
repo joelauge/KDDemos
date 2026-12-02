@@ -4,7 +4,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { runAnswer } from '../answer.mjs';
-import { isProductAsk, isPolicyLine, productLead, productMatchesAsk } from '../../lib/knowbot.js';
+import { isProductAsk, isPolicyLine, productLead, productItem, productMatchesAsk } from '../../lib/knowbot.js';
 
 const URL = 'https://theultimategamemaster.com/products/blank-magnetic-charts';
 const TITLE = 'Blank Magnetic Charts - Custom DM Reference Sheets for TTRPG Game Master Screens';
@@ -80,5 +80,40 @@ describe('product asks lead with the product', () => {
     const ask = bot('Write your own tables on dry-erase magnetic charts.', []);
     const a = await ask('Do you have magnetic charts?');
     assert.ok(!/^Yes, we have/.test(a.text) && /dry-erase/.test(a.text), a.text);
+  });
+});
+
+describe('"What snowboards do you have?": every matching product, none singled out, no quote lines repeating them', () => {
+  const BASE = 'https://knowbot-dev.myshopify.com/products/';
+  const boards = [['the-multi-location-snowboard', 'The Multi-location Snowboard', 729.95], ['the-complete-snowboard', 'The Complete Snowboard', 699.95],
+    ['the-videographer-snowboard', 'The Videographer Snowboard', 885.95]].map(([h, title, price]) => ({ url: BASE + h, title, price, compareAt: null, currency: 'USD', availability: 'in stock', image: `https://cdn.shopify.com/${h}.png` }));
+  const pages = boards.map((b, i) => ({ fileId: `f${i + 1}`, title: b.title, url: b.url, text: `- ${b.title} price: ${b.price} USD\n- ${b.title} availability: in stock` }));
+  pages.push({ fileId: 'f9', title: 'Shipping policy', url: 'https://knowbot-dev.myshopify.com/policies/shipping-policy', text: 'Snowboards ship in 2 business days.' });
+  const adapter = {
+    retrieve: async () => ({ vector: pages.map((p, i) => ({ fileId: p.fileId, atomId: `a${i}`, seq: 0, text: p.text, similarity: 0.9 - i * 0.01 })), hybridOnly: [], top: 0.9 }),
+    sources: async (hits) => ({ sources: hits.map((h) => { const p = pages.find((x) => x.fileId === h.fileId); return { file_id: h.fileId, filename: `${p.title}.md`, title: p.title, url: p.url, text: h.text, score: h.similarity }; }), srcHit: hits }),
+    fileName: (id) => `${pages.find((x) => x.fileId === id)?.title}.md`,
+    products: async ({ cites }) => boards.filter((b) => cites.some((c) => c.url === b.url)),
+  };
+  const ask = (question, pick) => runAnswer({ question, persona: { name: 'Bot', org: 'Snow' }, floor: 0.5, adapter, channel: 'web',
+    complete: async (m) => (/grade one answer/i.test(String(m[0]?.content || '')) ? '{"verdict":"yes"}' : pick) });
+
+  test('one line per product from its own data', () => {
+    assert.equal(productItem(boards[0], 1), `[“The Multi-location Snowboard”](${BASE}the-multi-location-snowboard) [1]: $729.95, in stock`);
+    assert.equal(productItem({ ...boards[0], price: null, availability: '' }, 2), `[“The Multi-location Snowboard”](${BASE}the-multi-location-snowboard) [2]`);
+    assert.equal(productItem({ ...boards[0], url: '' }, 1), null);
+  });
+
+  test('the products are listed, each with its card; their quote lines are not repeated', async () => {
+    const a = await ask('What snowboards do you have?', 'L1, L3, L5, L7');
+    assert.equal(a.refused, false);
+    const lines = a.text.split('\n');
+    assert.ok(!/^Yes, we have \[/.test(lines[0]), `no single product is singled out: ${a.text}`);
+    for (const b of boards) assert.ok(lines.some((l) => l.includes(`[“${b.title}”](${b.url})`) && l.includes(`$${b.price}`)), `${b.title} listed: ${a.text}`);
+    assert.ok(!/From \[|price: \d/.test(a.text), `no per-product quote lines: ${a.text}`);
+    assert.equal(a.products.length, 3);
+    const leads = a.proof.claims.filter((c) => c.product);
+    assert.ok(leads.length >= 3 && leads.every((c) => c.verified), JSON.stringify(a.proof.claims));
+    assert.ok(!/\b(?:my|your) files\b/i.test(a.text));
   });
 });

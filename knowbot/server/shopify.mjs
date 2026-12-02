@@ -589,6 +589,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
         const again = rec.lastBotId && (await bots.exists(rec.lastBotId)) ? rec.lastBotId : null;
         // private from the start while the store has its password (read before the import begins)
         await checkPrivate(rec, { force: true });
+        // on record before the import starts: it reads this record (the primary domain it cites, the store's currency)
+        await state.put(rec);
         rec.botId = again || await bots.create({ shop: rec.shop, url: storefrontUrl(rec.storefront || rec.shop), name: rec.name || null, kinds, source: sourceFor(rec, kinds), private: rec.private });
         if (!again) rec.types = body?.types ?? null;
         created = !again;

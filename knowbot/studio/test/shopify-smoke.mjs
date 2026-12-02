@@ -12,6 +12,8 @@
 //      app shows the app steps Done, the theme editor deep link with activateAppId, and "Billed through Shopify"
 //   4. The path switch (With the app / By hand) by arrow keys
 //   5. Phone width (no horizontal scroll), light and dark; screenshots of every state
+//   6. Set up's "Try the chat bubble" for the bot the app built (Admin API import): a price question shows the product's
+//      card (photo, price, compare-at price) under the answer, and the answer's links are links (no [..](..) or **)
 //
 //   npm run shopify:smoke                 # SHOTS=<dir> keeps the screenshots somewhere else (default: a temp dir)
 import path from 'node:path';
@@ -82,6 +84,52 @@ async function axeCard(page) {
     .catch((e) => [`axe did not run: ${e.message}`]);
 }
 const shot = (page, name) => page.locator('#gl-shop').screenshot({ path: path.join(SHOTS, `${name}.png`) });
+
+/**
+ * Set up's "Try the chat bubble" (studio/golive.js) for trial `t`: asks `q` and checks the answer's product card (photo,
+ * price, compare-at price) and that the bubble shows no Markdown. The bot is asked through the API first until its
+ * files are learned.
+ */
+async function bubbleCheck(dev, t, { q, slug, price, was, shot: name }) {
+  for (let i = 0; i < 60; i++) {
+    const r = await T(dev, t, '/ask', { method: 'POST', body: JSON.stringify({ question: q, as: 'customer' }) });
+    const sse = await r.text();
+    if (r.status === 200 && new RegExp(`"products":\\[\\{"url":"[^"]*/products/${slug}"`).test(sse)) break;
+    await sleep(r.status === 429 ? 3000 : 400);
+  }
+  const W = await studioPage(browser, dev, t);
+  // the store's CDN (a photo per product), on loopback here
+  await W.context.route('https://cdn.example/**', (r) => r.fulfill({ status: 200, contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120"><rect width="160" height="120" fill="#eef0f7"/><rect x="74" y="34" width="12" height="70" fill="#3b4a8c"/><path d="M56 18h48l10 22H46z" fill="#c7cdea"/></svg>' }));
+  await W.page.evaluate(() => document.dispatchEvent(new CustomEvent('knowbot:open-sale-setup')));
+  await W.page.getByRole('button', { name: 'Set up Chat bubble' }).click();
+  await W.page.waitForSelector('.gl-widget .gl-askform input', { timeout: 20000 });
+  await W.page.locator('.gl-widget-stage').scrollIntoViewIfNeeded(); // the photos load lazily, once in view
+  await W.page.locator('.gl-widget .gl-askform input').fill(q);
+  await W.page.locator('.gl-widget .gl-askform input').press('Enter');
+  const done = await W.page.waitForFunction(() => !document.querySelector('.gl-widget .gl-askform.is-busy') && document.querySelectorAll('.gl-widget .gl-wm.is-user').length > 0
+    && !document.querySelector('.gl-widget .gl-wm.is-typing'), null, { timeout: 30000 }).then(() => true, () => false);
+  check(`the chat bubble answers (${name})`, done);
+  await W.page.waitForFunction(() => [...document.querySelectorAll('.gl-widget .gl-wprods img')].some((i) => i.complete && i.naturalWidth > 0), null, { timeout: 10000 }).catch(() => {});
+  const b = await W.page.evaluate(() => {
+    const bots = [...document.querySelectorAll('.gl-widget .gl-wm.is-bot')];
+    const last = bots[bots.length - 1];
+    const row = last?.nextElementSibling?.classList.contains('gl-wprods') ? last.nextElementSibling : null;
+    const card = row?.querySelector('a.gl-wprod');
+    return { text: last?.textContent || '', links: [...(last?.querySelectorAll('a[href]') || [])].map((a) => a.href), card: card ? { href: card.href, label: card.getAttribute('aria-label'),
+      img: card.querySelector('img')?.getAttribute('src') || null, loaded: !!card.querySelector('img')?.naturalWidth, price: card.querySelector('.gl-wprod-p b')?.textContent, was: card.querySelector('.gl-wprod-p s')?.textContent } : null };
+  });
+  check(`a product card under the answer, with its photo (${name})`, !!b.card?.img && b.card.loaded && new RegExp(`/products/${slug}$`).test(b.card.href), JSON.stringify(b.card));
+  check(`the card: price and the compare-at price struck through (${name})`, price.test(b.card?.price || '') && was.test(b.card?.was || ''), JSON.stringify(b.card));
+  check(`no Markdown in the bubble: no "](http", no "**" (${name})`, !/\]\(http/.test(b.text) && !/\*\*/.test(b.text), b.text.slice(0, 200));
+  check(`the answer's link to the product page is a link (${name})`, b.links.some((l) => new RegExp(`/products/${slug}$`).test(l)), b.links.join(' '));
+  check(`the bot never says "my files" or "your files" (${name})`, !/\b(?:my|your) files\b/i.test(b.text));
+  const ax = await injectAxe(W.page).then(() => W.page.evaluate(async () => (await window.axe.run(document.querySelector('.gl-widget'), { runOnly: ['wcag2a', 'wcag2aa'] })).violations.map((v) => `${v.id}: ${v.nodes.length}`))).catch((e) => [`axe did not run: ${e.message}`]);
+  check(`axe: no violations in the chat bubble with product cards (${name})`, !ax.length, ax.join(', '));
+  await W.page.locator('.gl-widget-stage').screenshot({ path: path.join(SHOTS, `${name}.png`) });
+  check(`no unexpected errors (${name})`, !W.errors.length, W.errors.join(' | '));
+  await W.context.close();
+}
 
 let browser;
 const devs = [];
@@ -193,6 +241,8 @@ try {
     check('the embed deep link activates the app embed', c.links.some((l) => l === `https://${STORE}/admin/themes/current/editor?context=apps&template=index&activateAppId=${F.clientId}/knowbot-embed`), c.links.join(' '));
     check('steps: add, embed, sales, products, check', c.steps.map((s) => s.key).join(',') === 'add,embed,sales,products,check');
     await shot(A.page, 'card-app-unlinked-light');
+    console.log('3a. Try the chat bubble for a storefront-imported Shopify bot: the product card and clean links');
+    await bubbleCheck(devB, t3, { q: 'How much is the Commuter Lite?', slug: 'commuter-lite', price: /799/, was: /899/, shot: 'chat-bubble-product-card-storefront' });
     console.log('4. The path switch by arrow keys');
     await A.page.locator('.gl-shop-path[data-path="app"]').focus();
     await A.page.keyboard.press('ArrowRight');
@@ -212,6 +262,12 @@ try {
   const SHOP = 'lumen-bikes.myshopify.com';
   F.shop(SHOP).primaryDomain = 'lumen-bikes.example';
   F.shop(SHOP).subscription = F.activeSub({ trialDays: 14, name: 'Pro' });
+  // the read scopes: the app imports the store from the Admin API (the storefront import has its own check in 3)
+  F.shop(SHOP).scope = 'write_pixels,read_customer_events,read_products,read_content,read_legal_policies';
+  // one product on sale, with a photo from the store's CDN (Shopify's featuredMedia): its card shows both
+  const nimbus = F.shop(SHOP).content.products.find((x) => x.handle === 'nimbus-floor-lamp');
+  nimbus.variants[0].compareAtPrice = '179.00';
+  nimbus.featuredMedia = { alt: 'Floor lamp with a linen shade', preview: { image: { url: 'https://cdn.example/files/nimbus.svg?v=1', altText: null } } };
   // the bot is built through the app's own route (the app home itself has its own smoke: shopify-home-smoke.mjs)
   let studioUrl = null;
   {
@@ -246,6 +302,8 @@ try {
     check('phone width (app): no horizontal page scroll', !(await cardState(P.page)).overflow);
     await shot(P.page, 'card-app-linked-phone');
     await P.context.close();
+    console.log('6. Try the chat bubble (Set up): the product card and clean links for the app\'s bot (Admin API import)');
+    await bubbleCheck(devB, t4, { q: 'How much is the Nimbus Floor Lamp?', slug: 'nimbus-floor-lamp', price: /149/, was: /179/, shot: 'chat-bubble-product-card-admin' });
     // Launch: the KnowDrive step first (the files live in the owner's own store), and then it goes live: no checkout
     const L = await studioPage(browser, devB, t4);
     await L.page.evaluate(() => window.__studio.mods.checkout.open('header'));

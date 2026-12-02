@@ -1337,6 +1337,22 @@ export function productLead(p, n) {
   return `Yes, we have [“${title}”](${p.url})${n ? ` [${n}]` : ''}.${tail}`;
 }
 
+/**
+ * One product of a "what … do you have?" answer: "[“Title”](url) [n]: $729.95, in stock" — every word from the product's
+ * own data (title, link, price, stock), never from the model. null without a title or link.
+ */
+export function productItem(p, n) {
+  const title = cleanLine(String(p?.title || '')).replace(/[[\]“”"]/g, '').slice(0, 120).trim();
+  if (!title || !p?.url) return null;
+  const price = priceOf(p);
+  const av = String(p.availability || '').toLowerCase();
+  const stock = /out of stock|sold out|unavailable/.test(av) ? 'out of stock right now' : /in stock|available/.test(av) ? 'in stock' : '';
+  const tail = [price, stock].filter(Boolean).join(', ');
+  return `[“${title}”](${p.url})${n ? ` [${n}]` : ''}${tail ? `: ${tail}` : ''}`;
+}
+/** The opener of an answer that lists the products a question asks for ("What snowboards do you have?"). */
+export const PRODUCT_LIST_LEAD = "Yes, here's what we have:";
+
 export function guideText(items, sources, seed = '') {
   const h = voiceHash(seed);
   const links = [...new Set(items.map((x) => linkOf(sources[x.si])).filter(Boolean))];

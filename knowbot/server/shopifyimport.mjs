@@ -14,6 +14,7 @@
 //   pages        pages(query: "published_status:published"): title, body, handle
 //   blog         articles(query: "published_status:published"): title, body, tags, handle, blog title and handle
 //   policies     shop.shopPolicies (with a body): type, title, body, url
+//   currency     shop.currencyCode, when the caller does not know it (every price is said with it)
 // Every item cites its storefront page: https://<primary domain>/products/<handle>, /collections/<handle>,
 // /pages/<handle>, /blogs/<blog>/<handle>, /policies/<…>.
 //
@@ -54,6 +55,7 @@ const Q = {
   pageIds: `query ($after: String) { pages(first: 250, after: $after, query: "${PUBLISHED}") { nodes { id } pageInfo { hasNextPage endCursor } } }`,
   articleIds: `query ($after: String) { articles(first: 250, after: $after, query: "${PUBLISHED}") { nodes { id } pageInfo { hasNextPage endCursor } } }`,
   policies: '{ shop { shopPolicies { type title body url } } }',
+  currency: '{ shop { currencyCode } }',
   products: (inv) => `query ($after: String) { products(first: 50, after: $after, query: "${PUBLISHED}", sortKey: ID) { nodes { id title handle descriptionHtml vendor productType tags onlineStoreUrl
     options { name values } featuredMedia { alt preview { image { url altText } } }
     variants(first: 100) { nodes { title sku price compareAtPrice availableForSale${inv ? ' inventoryPolicy inventoryQuantity' : ''} } } }
@@ -208,6 +210,10 @@ export async function importShopifyAdmin({ gql, base, name = null, currency = nu
   const inc = (o, k, n = 1) => { o[k] = (o[k] || 0) + n; };
   try {
     emit('detect', { platform: 'shopify', api: 'admin', base, name });
+    // prices carry the store's currency ("949.95 USD", and the card's "$949.95"): read it when the caller has none
+    if (!/^[A-Z]{3}$/.test(String(currency || ''))) {
+      try { const c = (await gql(Q.currency))?.shop?.currencyCode; currency = /^[A-Z]{3}$/.test(String(c || '')) ? c : null; } catch (e) { if (e?.code === 'aborted') throw e; currency = null; }
+    }
     const counts = await countAll(gql, { scope, signal });
     const plan = Object.fromEntries(ADMIN_KINDS.map((k) => [k, Number(counts[k]) || 0]));
     for (const k of ['faq', 'help', 'pdf']) plan[k] = 0;

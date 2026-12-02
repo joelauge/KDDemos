@@ -77,6 +77,61 @@ const rid = (n = 6) => Math.random().toString(36).slice(2, 2 + n);
 const stripMarkers = (s) => String(s || '').replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/g, '').replace(/[ \t]+/g, ' ').trim();
 const humanFile = (f) => String(f || 'our files').replace(/\.[a-z0-9]{1,5}$/i, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
 const lines = (text) => String(text || '').split('\n').map((l) => l.replace(/^\s*[-*•]\s+/, '').trim()).filter(Boolean);
+// Answer Markdown (the answer pipeline's text, as the website widget gets it): [label](http(s)://…) links and **bold**.
+const MD_LINK = /\[([^\]\n]{1,200})\]\(([^)\s]{1,2000})\)/g;
+const httpUrl = (u) => { try { const x = new URL(String(u || '')); return x.protocol === 'http:' || x.protocol === 'https:' ? x.href : null; } catch { return null; } };
+/** Answer text without its Markdown: a link shows its label, ** markers go (the streamed preview, plain text). */
+const plainMd = (s) => String(s || '').replace(MD_LINK, '$1').replace(/\*\*/g, '');
+/** Answer text → text nodes, <strong> and new-tab links (http and https only; any other target stays its label). */
+function mdNodes(text) {
+  const out = [];
+  const str = String(text || '');
+  const bold = (t) => t.split(/\*\*([^*\n]+)\*\*/g).map((x, i) => (i % 2 ? h('strong', null, x) : x.replace(/\*\*/g, ''))).filter((x) => x !== '');
+  let at = 0;
+  for (const m of str.matchAll(MD_LINK)) {
+    if (m.index > at) out.push(...bold(str.slice(at, m.index)));
+    const url = httpUrl(m[2]);
+    const label = m[1].replace(/\*\*/g, '');
+    out.push(url ? h('a', { class: 'gl-wlink', href: url, target: '_blank', rel: 'noopener noreferrer' }, label, h('span', { class: 'co-sr' }, ' (opens in a new tab)')) : label);
+    at = m.index + m[0].length;
+  }
+  if (at < str.length) out.push(...bold(str.slice(at)));
+  return out;
+}
+// Product cards under a chat bubble answer (final.products: the products it links or cites, at most 4), like the
+// website widget's: photo, two-line title, price with the compare-at price struck through, "Out of stock" only when it is.
+const SOLD_OUT = /\b(?:out of stock|sold out|unavailable|discontinued|not available|no longer available)\b/i;
+function money(v, cur) {
+  const n = Number(v);
+  if (v == null || v === '' || !Number.isFinite(n)) return '';
+  const d = Math.abs(n - Math.round(n)) < 0.005 ? 0 : 2;
+  try { if (cur) return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, minimumFractionDigits: d, maximumFractionDigits: d }).format(n); } catch { /* an unknown code */ }
+  return n.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: 2 });
+}
+const BAG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>';
+function productRow(products) {
+  const cards = (Array.isArray(products) ? products : []).slice(0, 12).map((p) => {
+    const url = httpUrl(p?.url), title = String(p?.title ?? '').trim();
+    if (!url || !title) return null;
+    const price = money(p.price, p.currency), was = p.compareAt != null && Number(p.compareAt) > Number(p.price) ? money(p.compareAt, p.currency) : '';
+    const out = SOLD_OUT.test(String(p.availability || '')) && !/\bonly some\b/i.test(String(p.availability || ''));
+    const media = h('span', { class: 'gl-wprod-media' });
+    const src = httpUrl(p.image);
+    if (src) {
+      const img = h('img', { src, alt: title, width: '144', height: '108', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+      img.addEventListener('error', () => { media.innerHTML = BAG; }, { once: true });
+      media.append(img);
+    } else media.innerHTML = BAG;
+    const name = [title, price && (was ? `${price}, was ${was}` : price), out && 'out of stock'].filter(Boolean).join(', ');
+    return h('li', null, h('a', { class: `gl-wprod${out ? ' is-out' : ''}`, href: url, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `${name} (opens in a new tab)` },
+      media,
+      h('span', { class: 'gl-wprod-body' },
+        h('span', { class: 'gl-wprod-t' }, title),
+        price ? h('span', { class: 'gl-wprod-p' }, h('b', null, price), was ? h('s', null, was) : null) : null,
+        out ? h('span', { class: 'gl-wprod-chip' }, 'Out of stock') : null)));
+  }).filter(Boolean).slice(0, 4);
+  return cards.length ? h('ul', { class: 'gl-wprods', 'aria-label': cards.length === 1 ? 'Product' : 'Products' }, cards) : null;
+}
 
 // small inline glyphs for channels the shared icon set doesn't carry
 const GLYPH = {
@@ -101,7 +156,7 @@ async function askBot(ctx, question, { onDelta, signal } = {}) {
       if (type === 'delta' && data && data.text) { text += (text ? '\n' : '') + data.text; onDelta && onDelta(text, data); }
     },
   });
-  return { text: final?.text ?? text, refused: !!final?.refused, citations: final?.citations || [], final, retrieval, ms: Math.round(performance.now() - t0) };
+  return { text: final?.text ?? text, refused: !!final?.refused, citations: final?.citations || [], products: final?.refused ? [] : final?.products || [], final, retrieval, ms: Math.round(performance.now() - t0) };
 }
 
 // ------------------------------------------------------------------ syntax highlight (tiny, per language)
@@ -1416,7 +1471,8 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
           const j = await res.json();
           if (j && typeof j.answer === 'string') {
             return { text: j.answer, refused: !!j.refused, proofUrl: j.refused ? null : (j.proofUrl || null), ms: Math.round(performance.now() - t0), live: true, req: { method: 'POST', path: pub(path), status: res.status },
-              citations: (j.citations || []).map((c, i) => ({ n: c.n ?? i + 1, file: c.file, title: c.title, locator: c.locator, excerpt: c.excerpt })) };
+              citations: (j.citations || []).map((c, i) => ({ n: c.n ?? i + 1, file: c.file, title: c.title, locator: c.locator, excerpt: c.excerpt })),
+              products: j.refused ? [] : j.products || [] };
           }
         }
       } catch (err) { if (err && err.status === 429) throw err; /* fall back to /ask */ }
@@ -1550,7 +1606,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
     const a = [...th].reverse().find((x) => ok(x) && x.by !== 'proof') || [...th].reverse().find(ok);
     if (!a) return null;
     return { question: a.question, r: { text: a.final.text, refused: false, proofUrl: null, live: false, ms: Number(a.ms || a.final.ms || a.final.latencyMs) || 0,
-      citations: a.final.citations.map((c, i) => ({ n: c.n ?? i + 1, file: c.file, title: c.title, locator: c.locator, excerpt: c.excerpt })) } };
+      citations: a.final.citations.map((c, i) => ({ n: c.n ?? i + 1, file: c.file, title: c.title, locator: c.locator, excerpt: c.excerpt })), products: a.final.products || [] } };
   }
 
   // Text chatbot: a working widget (streams deltas, [n] chips open the quoted excerpt inline).
@@ -1707,7 +1763,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       msgs.append(out);
       msgs.scrollTop = msgs.scrollHeight;
       try {
-        const r = await askBot(ctx, q, { onDelta: (t) => { out.classList.remove('is-typing'); out.textContent = stripMarkers(t); msgs.scrollTop = msgs.scrollHeight; } });
+        const r = await askBot(ctx, q, { onDelta: (t) => { out.classList.remove('is-typing'); out.textContent = plainMd(stripMarkers(t)); msgs.scrollTop = msgs.scrollHeight; } });
         renderWidgetAnswer(out, r);
       } catch (err) {
         out.classList.remove('is-typing'); out.classList.add('is-err');
@@ -1717,17 +1773,22 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
     }
   }
 
-  /** A widget answer: lines with [n] chips that open the quoted excerpt in place, then the source list. */
+  /**
+   * A widget answer, as the website widget shows it: its Markdown rendered (links open the page, never shown as
+   * [..](..)), [n] chips that open the quoted excerpt in place, the source list, then the product cards it links or cites.
+   */
   function renderWidgetAnswer(out, r) {
     out.classList.remove('is-typing');
     out.innerHTML = '';
+    out.nextElementSibling?.classList.contains('gl-wprods') && out.nextElementSibling.remove();
     if (r.refused) { out.classList.add('is-refused'); out.textContent = r.text; return; }
     for (const l of lines(r.text)) {
       const p = h('p');
-      const parts = l.split(/(\[\d+(?:\s*,\s*\d+)*\])/);
+      // a chip never splits a link: the link's label is not a citation
+      const parts = l.split(/(\[[^\]\n]{1,200}\]\([^)\s]{1,2000}\)|\[\d+(?:\s*,\s*\d+)*\])/);
       for (const part of parts) {
         const m = /^\[(\d+(?:\s*,\s*\d+)*)\]$/.exec(part);
-        if (!m) { p.append(part); continue; }
+        if (!m) { p.append(...mdNodes(part)); continue; }
         for (const n of m[1].split(/\s*,\s*/).map(Number)) {
           const c = (r.citations || []).find((x) => x.n === n);
           const b = h('button', { type: 'button', class: 'gl-wcite', 'aria-expanded': 'false', 'aria-label': `Citation ${n}${c ? `: ${c.file}` : ''}` }, String(n));
@@ -1739,6 +1800,8 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       out.append(p);
     }
     if ((r.citations || []).length) out.append(h('p', { class: 'gl-wsrc' }, `Sources: ${r.citations.map((c) => `[${c.n}] ${c.file}`).join(' · ')}`));
+    const row = productRow(r.products);
+    if (row) out.after(row);
   }
 
   // ------------------------------------------------------------ Web voice assistant preview (the real embeddable widget)

@@ -296,14 +296,29 @@ export async function runAnswer(o) {
     // "Do you have magnetic charts?": the answer leads with the product (its title, link, price and stock, from the
     // product's own data), not with whatever line of its page was quoted; a stock policy line ("return it within 30
     // nights…") the question didn't ask about is dropped. Product asks wait for the cards (already running) for this.
-    let productLeadLine = null;
+    let productLeadLine = null, productLeadLines = [];
     if (mode === 'select' && !fin0.tabular && (kbLib.isProductAsk(question) || kbLib.isProductAsk(standalone))) {
       const cards = await productsP;
       if (aborted()) return null;
       const norm = (u) => String(u || '').replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
-      const pick = fin.citations.map((c) => ({ c, p: cards.find((p) => c.url && norm(p.url) === norm(c.url) && (kbLib.productMatchesAsk(p.title, question) || kbLib.productMatchesAsk(p.title, standalone))) })).find((x) => x.p);
-      const lead = pick && kbLib.productLead(pick.p, pick.c.n);
-      if (lead) {
+      const matches = fin.citations.map((c) => ({ c, p: cards.find((p) => c.url && norm(p.url) === norm(c.url) && (kbLib.productMatchesAsk(p.title, question) || kbLib.productMatchesAsk(p.title, standalone))) }))
+        .filter((x, i, all) => x.p && all.findIndex((y) => y.p && norm(y.p.url) === norm(x.p.url)) === i);
+      const pick = matches[0];
+      const items = matches.length > 1 ? matches.map((x) => kbLib.productItem(x.p, x.c.n)).filter(Boolean) : [];
+      const lead = items.length > 1 ? null : pick && kbLib.productLead(pick.p, pick.c.n);
+      if (items.length > 1) {
+        // "What snowboards do you have?": several products match, so none is singled out. Each is one line from its own
+        // data (link, price, stock) and its card shows under the answer; the quotes from those products' pages would only
+        // repeat them, so only lines citing other sources stay.
+        const listed = new Set(matches.map((x) => x.c.n));
+        const parts = String(fin.text).split('\n').filter((l) => l.trim()).map((l) => quotedLineParts(l));
+        const closer = [...parts].reverse().find((x) => x.closer)?.closer || parts.filter((x) => x.courtesyOnly).map((x) => x.body).pop() || '';
+        const facts = parts.filter((x) => !x.courtesyOnly && x.body && /\[\d{1,3}\]/.test(x.body) && !/\[\d{1,3}\]:\s*$/.test(x.body)
+          && [...x.body.matchAll(/\[(\d{1,3})\]/g)].some((m) => !listed.has(Number(m[1]))));
+        const useful = facts.filter((x) => !kbLib.isPolicyLine(x.body));
+        productLeadLines = items.map((t) => `- ${t}`);
+        fin = { ...fin, text: [kbLib.PRODUCT_LIST_LEAD, ...productLeadLines, ...useful.map((x) => x.body), closer || kbLib.FOLLOW_UPS.product].filter(Boolean).join('\n') };
+      } else if (lead) {
         const parts = String(fin.text).split('\n').filter((l) => l.trim()).map((l) => quotedLineParts(l));
         const closer = [...parts].reverse().find((x) => x.closer)?.closer || parts.filter((x) => x.courtesyOnly).map((x) => x.body).pop() || '';
         const facts = parts.filter((x) => !x.courtesyOnly && x.body && /\[\d{1,3}\]/.test(x.body) && !/\[\d{1,3}\]:\s*$/.test(x.body));
@@ -346,7 +361,9 @@ export async function runAnswer(o) {
     const summaryText = fin0.summary ? String(fin0.summary).trim() : null;
     const claims = claimLines.map((x) => {
       const l = x.body;
-      if (productLeadLine && l.startsWith(productLeadLine.split(' [')[0].slice(0, 40))) {
+      const isLead = (productLeadLine && l.startsWith(productLeadLine.split(' [')[0].slice(0, 40)))
+        || productLeadLines.some((t) => l.replace(/^\s*-\s+/, '').startsWith(t.replace(/^\s*-\s+/, '').split(' [')[0].slice(0, 40)));
+      if (isLead) {
         return { sentence: l.replace(/\s*\[\d{1,3}\]/g, '').trim(), n: Number(/\[(\d{1,3})\]/.exec(l)?.[1] ?? 0) || null, quote: null, file: null, locator: null, product: true,
           verified: true, check: "the product's own page data: its title, link, price and stock" };
       }

@@ -554,6 +554,10 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
       const st = F.shop(shop);
       st.primaryDomain = domain; st.scope = ALL; st.subscription = F.activeSub({ name: 'Pro' });
     }
+    // a product with one variant on sale and a photo: its card carries the photo, the price and the compare-at price
+    const nimbus = F.shop(SHOP).content.products.find((p) => p.handle === 'nimbus-floor-lamp');
+    nimbus.variants[0].compareAtPrice = '179.00';
+    nimbus.featuredMedia = { alt: null, preview: { image: { url: 'https://cdn.example/nimbus.jpg?v=2', altText: null } } };
     F.shop(SHOP).pageSize = 2;          // pages and blog posts come two at a time: cursors are followed
     F.shop(SHOP).throttleOnce = true;   // the first content read is THROTTLED once
   });
@@ -659,6 +663,35 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
     assert.equal((await ask(botId, 'Hi')).status, 200);
   });
 
+  test('product cards come with answers on every surface: the chat bubble, Try your bot, the Studio; photo, price, compare-at, currency', async () => {
+    const want = { url: 'https://lumen.example/products/nimbus-floor-lamp', title: 'Nimbus Floor Lamp', price: 149, compareAt: 179, currency: 'USD', availability: 'in stock', image: 'https://cdn.example/nimbus.jpg?v=2' };
+    const Q = 'How much is the Nimbus Floor Lamp?';
+    // the store's chat bubble (lib/widget.js asks /web for Markdown, streamed or not)
+    let web;
+    for (let i = 0; i < 200; i++) { // the files are still being learned right after the import
+      web = await (await S.api(`/v1/bots/${botId}/web`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': nextIp() }, body: JSON.stringify({ question: Q, format: 'markdown' }) })).json();
+      if (!web.refused) break;
+      await sleep(50);
+    }
+    assert.equal(web.refused, false, web.answer);
+    assert.deepEqual(web.products?.[0], want, JSON.stringify(web.products));
+    assert.ok(web.citations.some((c) => c.url === want.url), 'the answer cites the product page the card opens');
+    // the app home's Try your bot
+    const tryA = await (await post('try', tok(), { question: Q })).json();
+    assert.deepEqual(tryA.products?.[0], want, JSON.stringify(tryA.products));
+    // the Studio (Set up's "Try the chat bubble" asks the Studio's own /ask)
+    const restore = new URL((await (await post('studio', tok())).json()).studioUrl);
+    const t = await (await S.api(`/api/studio/trials/${botId}/restore`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': nextIp() }, body: JSON.stringify({ k: restore.searchParams.get('k') }) })).json();
+    const sse = await (await S.api(`/api/studio/trials/${botId}/ask`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${t.token}` }, body: JSON.stringify({ question: Q, as: 'customer' }) })).text();
+    const final = JSON.parse(/event: final\ndata: (.*)/.exec(sse)?.[1] || 'null');
+    assert.deepEqual(final?.products?.[0], want, JSON.stringify(final?.products));
+    // after a restart the cards come from the stored product index (knowDrive), not from memory
+    const T = S.kb.studio.trials.get(botId);
+    T.storeProducts = null; T.storeProductsLoading = null;
+    const again = await (await post('try', tok(), { question: Q })).json();
+    assert.deepEqual(again.products?.[0], want, JSON.stringify(again.products));
+  });
+
   test('Import again re-reads the Admin API and replaces changed and removed items', async () => {
     const st = F.shop(SHOP);
     st.content.products[0].descriptionHtml = '<p>Now with a USB-C port.</p>';
@@ -723,5 +756,47 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
     assert.ok(store.hits.get('/products.json') > 0, 'the storefront was read');
     const files = storeFiles(s.bot.id);
     assert.ok(files.some((f) => /trail-pro/.test(f.filename)), 'the storefront\'s products');
+  });
+});
+
+describe('Shopify app: a first Build (no app open before it) imports with the store\'s primary domain and currency', () => {
+  let F, store, S;
+  const SHOP = 'first-build.myshopify.com';
+  const tok = () => signSessionToken({ shop: SHOP, clientId: CID, secret: SECRET });
+  const call = (p, method = 'POST') => S.api(`/api/shopify/${p}`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${tok()}`, 'x-forwarded-for': nextIp() }, ...(method === 'POST' ? { body: '{}' } : {}) });
+  before(async () => {
+    F = await startFakeShopify({ clientId: CID, clientSecret: SECRET });
+    store = await fakeShop();
+    S = await boot({ env: F.env(), studio: { kdAccount: { required: true, client: () => null, forget: () => {}, prime: () => {} }, storeNet: { allowAddresses: ['127.0.0.1'], allowPorts: 'any', paceMs: 0 }, storeRetryMs: 20, productImageMissMs: 0,
+      shopifyStorefrontUrl: () => store.base } });
+    const st = F.shop(SHOP);
+    st.primaryDomain = 'snow.example'; st.currency = 'CAD'; st.password = false;
+    st.scope = 'write_pixels,read_customer_events,read_products,read_content,read_legal_policies'; st.subscription = F.activeSub({ name: 'Pro' });
+  });
+  after(async () => { await S.close(); await store.close(); await F.close(); });
+
+  test('Build straight away: files cite https://<primary domain>/…, prices and cards carry the currency', async () => {
+    const b = await call('build');
+    assert.equal(b.status, 200);
+    const botId = (await b.json()).bot.id;
+    let s;
+    for (let i = 0; i < 300; i++) { s = await (await call('status', 'GET')).json(); if (s.import && s.import.state !== 'running') break; await sleep(50); }
+    assert.equal(s.import.state, 'done', JSON.stringify(s.import.error));
+    const lamp = [...S.kd.files.values()].find((f) => f.filename.startsWith(`knowbot/trials/${botId}/site/`) && /\/product\/aurora-desk-lamp\.md$/.test(f.filename));
+    assert.ok(lamp);
+    assert.match(lamp.text, /^# Aurora Desk Lamp · https:\/\/snow\.example\/products\/aurora-desk-lamp/, 'the primary domain, not the myshopify address');
+    assert.match(lamp.text, /Aurora Desk Lamp price: 79\.00 CAD to 89\.00 CAD/);
+    let a;
+    for (let i = 0; i < 200; i++) { // the files are still being learned right after the import
+      a = await (await S.api(`/v1/bots/${botId}/web`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': nextIp() }, body: JSON.stringify({ question: 'How much is the Aurora Desk Lamp?', format: 'markdown' }) })).json();
+      if (!a.refused) break;
+      await sleep(50);
+    }
+    assert.equal(a.refused, false, a.answer);
+    const card = a.products?.find((p) => /aurora-desk-lamp/.test(p.url));
+    assert.ok(card, JSON.stringify(a.products));
+    assert.equal(card.url, 'https://snow.example/products/aurora-desk-lamp');
+    assert.equal(card.currency, 'CAD');
+    assert.equal(card.image, 'https://cdn.example/aurora.jpg');
   });
 });
