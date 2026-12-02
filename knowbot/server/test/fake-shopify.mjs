@@ -208,7 +208,7 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
       KNOWBOT_SHOPIFY_PARTNER_BASE: `${url}/partners`, KNOWBOT_SHOPIFY_PARTNER_ORG_ID: '1234', KNOWBOT_SHOPIFY_PARTNER_TOKEN: partnerToken, KNOWBOT_SHOPIFY_APP_GID: appGid,
       KNOWBOT_SHOPIFY_INSTALL_URL: 'https://apps.shopify.com/knowbot', ...extra }),
     /** An active Partner API subscription (Shopify App Pricing). */
-    activeSub: ({ trialDays = 0, name = 'Pro', cancelAtEnd = false, price = 549, currency = 'USD' } = {}) => ({ billingPeriod: 'MONTHLY', cancelAtEndOfCycle: cancelAtEnd, price, currency,
+    activeSub: ({ trialDays = 0, name = 'Pro', cancelAtEnd = false, price = 649, currency = 'USD' } = {}) => ({ billingPeriod: 'MONTHLY', cancelAtEndOfCycle: cancelAtEnd, price, currency,
       trialEndsAt: trialDays ? new Date(Date.now() + trialDays * 86400000).toISOString() : null, currentBillingCycle: { startTime: new Date().toISOString(), endTime: new Date(Date.now() + 30 * 86400000).toISOString() },
       items: [{ handle: name.toLowerCase(), description: name }] }),
     close: () => { server.closeAllConnections?.(); return new Promise((r) => server.close(r)); },

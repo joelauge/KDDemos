@@ -102,7 +102,7 @@ const httpsUrlOr = (v, fallback) => (/^https:\/\/[^\s"'<>]+$/.test(String(v || '
  * The plan merchants choose on Shopify's plan page (defined in the Partner Dashboard's Shopify App Pricing), shown
  * on the app home before and after they choose. KNOWBOT_SHOPIFY_PLAN (JSON, same shape) overrides it.
  */
-export const PLAN_OFFER = Object.freeze({ name: 'KnowBot', currency: 'USD', monthly: 549, yearly: 5490, trialDays: 30 });
+export const PLAN_OFFER = Object.freeze({ name: 'KnowBot', currency: 'USD', monthly: 649, yearly: 6490, trialDays: 30 });
 export function planOfferOf(env = {}) {
   try {
     const o = env.KNOWBOT_SHOPIFY_PLAN ? JSON.parse(env.KNOWBOT_SHOPIFY_PLAN) : null;

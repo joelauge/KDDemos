@@ -176,7 +176,7 @@ try {
     const B = await open(NOPLAN, { stay: true });
     check('kb_stay: the plan card', await visible(B.page, '#kb-plan'));
     const offer = await text(B.page, '#kb-plan-offer');
-    check('the plan card shows the plan, its prices and its free trial', /^KnowBot: \$549 per month or \$5,490 per year, with a 30-day free trial\.$/.test(offer), offer);
+    check('the plan card shows the plan, its prices and its free trial', /^KnowBot: \$649 per month or \$6,490 per year, with a 30-day free trial\.$/.test(offer), offer);
     check('the shop is named in the header', /No Plan Shop/.test(await text(B.page, '#kb-shop')));
     await shot(B.page, '0-no-plan-desktop');
   }
@@ -260,7 +260,7 @@ try {
     check('the legend: ingested items per type', d.legend.length >= 3 && d.legend.some((l) => /^Products\d+$/.test(l)) && !d.legend.some((l) => /\D0$/.test(l)), d.legend.join(' | '));
     check('Try your bot: questions about the store\'s own products and policies, and an off-topic test', d.sugs.some((s) => /Trail Pro|Commuter|E-City|Kids|Gravel/.test(s)) && d.sugs.some((s) => /return policy/.test(s)) && d.sugs.some((s) => /^Off-topic test/.test(s)), d.sugs.join(' | '));
     check('every item imported: as many as step 1 counted', Number(d.read) === 18, d.read);
-    check('Go live: the store\'s state, theme, plan and billing, sale tracking, your bot', d.steps.length === 5 && /Turn on in your theme/.test(d.steps[1]) && /Chat and search/.test(d.steps[1]) && /Plan and billing.*Pro, \$549 per month, free trial until .*Billed through Shopify/.test(d.steps[2]) && /Sale tracking.*Done/.test(d.steps[3]), d.steps.join(' | '));
+    check('Go live: the store\'s state, theme, plan and billing, sale tracking, your bot', d.steps.length === 5 && /Turn on in your theme/.test(d.steps[1]) && /Chat and search/.test(d.steps[1]) && /Plan and billing.*Pro, \$649 per month, free trial until .*Billed through Shopify/.test(d.steps[2]) && /Sale tracking.*Done/.test(d.steps[3]), d.steps.join(' | '));
     check('"Waiting for your store to open", Private', /^Waiting for your store to open Your bot goes live when you remove the password\. Private$/.test(d.steps[0]), d.steps[0]);
     check('no password banner and no Check again on the normal path', !(await visible(A.page, '#kb-locked')));
     check('the theme editor deep link (app embed on)', d.links.some((h) => /lumen-bikes\.myshopify\.com\/admin\/themes\/current\/editor\?context=apps.*activateAppId=/.test(h)), d.links.join(' '));

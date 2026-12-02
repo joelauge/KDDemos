@@ -72,14 +72,14 @@ function header(s) {
   $('kb-shop').hidden = !name;
   $('kb-lede').textContent = `A chat bot for ${name} that answers only from your own products, pages and policies, and shows where each answer came from.`;
 }
-/** "$549" (whole amounts without cents), in the plan's own currency. */
+/** "$649" (whole amounts without cents), in the plan's own currency. */
 function priceText(amount, currency = 'USD') {
   const n = Number(amount);
   if (!Number.isFinite(n)) return '';
   const d = Math.abs(n - Math.round(n)) < 0.005 ? 0 : 2;
   try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: d, maximumFractionDigits: d }).format(n); } catch { return `${n} ${currency}`; }
 }
-/** The plan on offer: "KnowBot: $549 per month or $5,490 per year, with a 30-day free trial." */
+/** The plan on offer: "KnowBot: $649 per month or $6,490 per year, with a 30-day free trial." */
 function offerText(o) {
   if (!o) return '';
   const opts = [o.monthly != null && `${priceText(o.monthly, o.currency)} per month`, o.yearly != null && `${priceText(o.yearly, o.currency)} per year`].filter(Boolean);

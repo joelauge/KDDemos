@@ -164,8 +164,8 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     botId = s.bot.id; studioUrl = s.studioUrl;
     assert.match(studioUrl, new RegExp(`^https://studio\\.example\\.test/\\?t=${botId}&k=`), 'a signed Studio link (a restore key)');
     assert.equal(s.plan.status, 'trialing');
-    assert.deepEqual(s.plan.price, { amount: 549, currency: 'USD', interval: 'month' }, 'the price Shopify bills, read from the subscription');
-    assert.deepEqual(s.offer, { name: 'KnowBot', currency: 'USD', monthly: 549, yearly: 5490, trialDays: 30 });
+    assert.deepEqual(s.plan.price, { amount: 649, currency: 'USD', interval: 'month' }, 'the price Shopify bills, read from the subscription');
+    assert.deepEqual(s.offer, { name: 'KnowBot', currency: 'USD', monthly: 649, yearly: 6490, trialDays: 30 });
     assert.equal(s.pixel.connected, true);
     const st = F.shop(SHOP);
     assert.equal(st.metafields['knowbot.bot_id'], botId);
@@ -823,7 +823,7 @@ describe('Shopify app: a first Build (no app open before it) imports with the st
 
 test('the plan on offer: the default, an override, and a malformed override', async () => {
   const { planOfferOf } = await import('../shopify.mjs');
-  assert.deepEqual(planOfferOf({}), { name: 'KnowBot', currency: 'USD', monthly: 549, yearly: 5490, trialDays: 30 });
+  assert.deepEqual(planOfferOf({}), { name: 'KnowBot', currency: 'USD', monthly: 649, yearly: 6490, trialDays: 30 });
   assert.deepEqual(planOfferOf({ KNOWBOT_SHOPIFY_PLAN: '{"name":"Pro","currency":"CAD","monthly":699,"trialDays":14}' }), { name: 'Pro', currency: 'CAD', monthly: 699, yearly: null, trialDays: 14 });
-  assert.equal(planOfferOf({ KNOWBOT_SHOPIFY_PLAN: 'not json' }).monthly, 549);
+  assert.equal(planOfferOf({ KNOWBOT_SHOPIFY_PLAN: 'not json' }).monthly, 649);
 });

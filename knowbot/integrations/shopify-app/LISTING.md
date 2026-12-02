@@ -93,7 +93,7 @@ Retake 3 to 5 on the development store before submitting, so the listing shows a
 
 Billed through Shopify (Shopify App Pricing), one plan:
 
-- **KnowBot: $549 per month, or $5,490 per year. 30-day free trial.**
+- **KnowBot: $649 per month, or $6,490 per year. 30-day free trial.**
 - Includes the chat, voice and homepage search on your store, sale tracking, the questions check, and KnowBot Studio.
 
 The app home shows the same offer before a plan is chosen, and the price Shopify bills after (read from the shop's
