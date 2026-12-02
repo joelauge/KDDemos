@@ -27,11 +27,11 @@ Shoppers ask in their own words. KnowBot answers from your store and links to th
 
 KnowBot learns your store straight from Shopify: every product with its variants, prices and stock, plus collections,
 pages, blog posts and policies. Shoppers ask in plain words and get a short answer, product cards and a link to each
-source. When your store doesn't cover a question, KnowBot says so instead of guessing, then drafts an answer for you
-to approve. It checks itself against common shopper questions, stays private until your store opens, and re-imports
-whenever you want.
+source. When your store doesn't cover a question, KnowBot says so and drafts an answer for you to approve. It trains on
+your visitors' questions too, collecting the ones it missed so you can fill each gap. It stays private until your
+store opens.
 
-(486 characters)
+(481 characters)
 
 ## Feature list (80 each)
 
