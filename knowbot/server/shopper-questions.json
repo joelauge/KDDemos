@@ -1,0 +1,581 @@
+{
+ "v": 1,
+ "about": "The 100 questions online-store shoppers ask most, grouped. Each has a fill-in template used when nothing in the store grounds a draft. t: a tailored wording ({type}: one of the store's biggest product types, plural; {store}: the store name).",
+ "categories": [
+  {
+   "id": "orders",
+   "label": "Orders & tracking",
+   "questions": [
+    {
+     "id": "order-track",
+     "q": "How can I track my order?",
+     "template": "You can track your order [how shoppers track orders, e.g. the link in the shipping confirmation email]."
+    },
+    {
+     "id": "order-status",
+     "q": "Where is my order?",
+     "template": "Orders arrive [how long delivery takes after an order ships]. To check on yours, [how shoppers check an order, e.g. the tracking link in the shipping email]."
+    },
+    {
+     "id": "order-confirm",
+     "q": "I didn't get an order confirmation email. What should I do?",
+     "template": "If you cannot find it, [what to do, e.g. check the spam folder, then contact us at your email address]."
+    },
+    {
+     "id": "order-change",
+     "q": "Can I change my order after I place it?",
+     "template": "You can change an order [when changes are possible, e.g. within a set time before it ships]. To ask, [how to contact us]."
+    },
+    {
+     "id": "order-cancel",
+     "q": "Can I cancel my order?",
+     "template": "You can cancel an order [when cancelling is possible]. To cancel, [how to contact us]."
+    },
+    {
+     "id": "order-address",
+     "q": "Can I change my shipping address after ordering?",
+     "template": "To change the shipping address, [how to ask and until when it is possible]."
+    },
+    {
+     "id": "order-missing-item",
+     "q": "An item is missing from my order. What should I do?",
+     "template": "If an item is missing, [what to do and how soon to tell us, e.g. contact us within a set number of days]."
+    },
+    {
+     "id": "order-wrong-item",
+     "q": "I received the wrong item. What do I do?",
+     "template": "If you received the wrong item, [what to do, e.g. contact us with your order number and a photo]."
+    },
+    {
+     "id": "order-damaged",
+     "q": "My order arrived damaged. What can I do?",
+     "template": "If your order arrived damaged, [what to do and what we offer, e.g. a replacement or refund]."
+    },
+    {
+     "id": "order-number",
+     "q": "Where can I find my order number?",
+     "template": "Your order number is [where shoppers find it, e.g. the confirmation email]."
+    }
+   ]
+  },
+  {
+   "id": "shipping",
+   "label": "Shipping & delivery",
+   "questions": [
+    {
+     "id": "ship-time",
+     "q": "How long does shipping take?",
+     "template": "Orders ship [how soon orders ship]. Delivery takes [how long delivery takes]."
+    },
+    {
+     "id": "ship-cost",
+     "q": "How much does shipping cost?",
+     "template": "Shipping costs [shipping rates]."
+    },
+    {
+     "id": "ship-free",
+     "q": "Do you offer free shipping?",
+     "template": "[Whether shipping is free, and on which orders.]"
+    },
+    {
+     "id": "ship-express",
+     "q": "Do you offer express or overnight shipping?",
+     "template": "[Whether faster shipping is offered, what it costs and how fast it is.]"
+    },
+    {
+     "id": "ship-carrier",
+     "q": "Which carrier do you ship with?",
+     "template": "We ship with [carriers]."
+    },
+    {
+     "id": "ship-days",
+     "q": "When will my order ship?",
+     "template": "Orders ship [how soon orders ship]."
+    },
+    {
+     "id": "ship-weekend",
+     "q": "Do you ship on weekends or holidays?",
+     "template": "[Which days orders ship, and what happens on weekends and holidays.]"
+    },
+    {
+     "id": "ship-po-box",
+     "q": "Do you ship to PO boxes?",
+     "template": "[Whether we ship to PO boxes, and any conditions.]"
+    },
+    {
+     "id": "ship-pickup",
+     "q": "Can I pick up my order in person?",
+     "template": "[Whether pickup is offered, and where and when.]"
+    },
+    {
+     "id": "ship-split",
+     "q": "Why did my order arrive in more than one package?",
+     "template": "[Why an order can arrive in more than one package, and how tracking works.]"
+    },
+    {
+     "id": "ship-lost",
+     "q": "My tracking says delivered but I do not have my package. What should I do?",
+     "template": "If your package shows as delivered but you do not have it, [what to do and when to contact us]."
+    },
+    {
+     "id": "ship-signature",
+     "q": "Do I need to sign for my delivery?",
+     "template": "[Whether a signature is needed, and for which orders.]"
+    }
+   ]
+  },
+  {
+   "id": "returns",
+   "label": "Returns & exchanges",
+   "questions": [
+    {
+     "id": "ret-policy",
+     "q": "What is your return policy?",
+     "template": "You can return items [the return window and the condition items must be in]."
+    },
+    {
+     "id": "ret-how",
+     "q": "How do I return an item?",
+     "template": "To start a return, [how to start a return and send the item back]."
+    },
+    {
+     "id": "ret-window",
+     "q": "How long do I have to return something?",
+     "template": "You have [the return window] to return an item."
+    },
+    {
+     "id": "ret-cost",
+     "q": "Do I have to pay for return shipping?",
+     "template": "Return shipping is [who pays for return shipping, and any exceptions]."
+    },
+    {
+     "id": "ret-refund-time",
+     "q": "How long does it take to get my refund?",
+     "template": "Refunds are issued [how soon refunds are issued once a return arrives]."
+    },
+    {
+     "id": "ret-exchange",
+     "q": "Can I exchange an item for a different size or color?",
+     "template": "[Whether exchanges are offered, and how to ask for one.]"
+    },
+    {
+     "id": "ret-sale",
+     "q": "Can I return sale items?",
+     "template": "Sale items [whether sale items can be returned, and any conditions]."
+    },
+    {
+     "id": "ret-condition",
+     "q": "What condition does an item need to be in to return it?",
+     "template": "Items must be [the condition returns must be in]."
+    },
+    {
+     "id": "ret-no-receipt",
+     "q": "Can I return an item without a receipt?",
+     "template": "[Whether a return needs a receipt, and what we need to find the order.]"
+    },
+    {
+     "id": "ret-gift",
+     "q": "Can I return a gift?",
+     "template": "[Whether gifts can be returned, and how they are refunded.]"
+    },
+    {
+     "id": "ret-refund-method",
+     "q": "Will I get my money back or store credit?",
+     "template": "Returns are refunded [how refunds are paid, e.g. to the original payment or as store credit]."
+    },
+    {
+     "id": "ret-final-sale",
+     "q": "Are any items final sale?",
+     "template": "[Which items cannot be returned.]"
+    }
+   ]
+  },
+  {
+   "id": "payments",
+   "label": "Payments & pricing",
+   "questions": [
+    {
+     "id": "pay-methods",
+     "q": "What payment methods do you accept?",
+     "template": "We accept [payment methods]."
+    },
+    {
+     "id": "pay-installments",
+     "q": "Can I pay in installments?",
+     "template": "[Whether shoppers can pay in installments, and how.]"
+    },
+    {
+     "id": "pay-currency",
+     "q": "What currency are your prices in?",
+     "template": "Our prices are in [currency]."
+    },
+    {
+     "id": "pay-tax",
+     "q": "Are taxes included in the price?",
+     "template": "Prices [whether taxes are included, and how they are shown]."
+    },
+    {
+     "id": "pay-secure",
+     "q": "Is it safe to pay on your website?",
+     "template": "Payments are [how payments are processed and kept secure]."
+    },
+    {
+     "id": "pay-declined",
+     "q": "Why was my payment declined?",
+     "template": "If a payment is declined, [what to try, and who to contact]."
+    },
+    {
+     "id": "pay-when",
+     "q": "When will I be charged for my order?",
+     "template": "Your payment is taken [when payment is taken]."
+    },
+    {
+     "id": "pay-price-match",
+     "q": "Do you price match?",
+     "template": "[Whether we price match, and how.]"
+    },
+    {
+     "id": "pay-price-drop",
+     "q": "The price dropped after I bought. Can I get the difference?",
+     "template": "[Whether shoppers get the difference after a price drop, and how to ask.]"
+    },
+    {
+     "id": "pay-invoice",
+     "q": "Can I get an invoice or receipt for my order?",
+     "template": "For a receipt or invoice, [where to find one or how to ask]."
+    }
+   ]
+  },
+  {
+   "id": "discounts",
+   "label": "Discounts & gift cards",
+   "questions": [
+    {
+     "id": "disc-code",
+     "q": "Do you have any discount codes right now?",
+     "template": "[Current offers, or where shoppers can find them.]"
+    },
+    {
+     "id": "disc-not-working",
+     "q": "My discount code is not working. Why?",
+     "template": "If a code does not work, [what to check, e.g. the expiry date and any conditions]."
+    },
+    {
+     "id": "disc-combine",
+     "q": "Can I use more than one discount code?",
+     "template": "[How many discount codes can be used on one order.]"
+    },
+    {
+     "id": "disc-student",
+     "q": "Do you offer student, military or first-responder discounts?",
+     "template": "[Whether we offer student, military or first-responder discounts, and how to get them.]"
+    },
+    {
+     "id": "disc-newsletter",
+     "q": "Do I get a discount for signing up to your newsletter?",
+     "template": "[Whether signing up gives a discount, and what it is.]"
+    },
+    {
+     "id": "gift-card-buy",
+     "q": "Do you sell gift cards?",
+     "template": "[Whether we sell gift cards, how to buy one and the amounts.]"
+    },
+    {
+     "id": "gift-card-balance",
+     "q": "How do I check my gift card balance?",
+     "template": "To check a gift card balance, [how to check it]."
+    },
+    {
+     "id": "gift-card-expire",
+     "q": "Do gift cards expire?",
+     "template": "Gift cards [whether and when gift cards expire]."
+    }
+   ]
+  },
+  {
+   "id": "products",
+   "label": "Products",
+   "questions": [
+    {
+     "id": "prod-size",
+     "q": "What size should I get?",
+     "template": "[Sizing advice, e.g. where the size guide is.]",
+     "t": "What size {type} should I get?"
+    },
+    {
+     "id": "prod-size-guide",
+     "q": "Do you have a size chart?",
+     "template": "[Whether there is a size chart, and where it is.]"
+    },
+    {
+     "id": "prod-fit",
+     "q": "Do your products run true to size?",
+     "template": "[How the sizes run.]",
+     "t": "Do your {type} run true to size?"
+    },
+    {
+     "id": "prod-material",
+     "q": "What are your products made of?",
+     "template": "[What the products are made of.]",
+     "t": "What are your {type} made of?"
+    },
+    {
+     "id": "prod-care",
+     "q": "How do I care for my order?",
+     "template": "[Care instructions.]",
+     "t": "How do I care for my {type}?"
+    },
+    {
+     "id": "prod-clean",
+     "q": "How do I clean it?",
+     "template": "[Cleaning instructions.]",
+     "t": "How do I clean my {type}?"
+    },
+    {
+     "id": "prod-compat",
+     "q": "Will this work with what I already have?",
+     "template": "[What the products work with.]",
+     "t": "What are your {type} compatible with?"
+    },
+    {
+     "id": "prod-included",
+     "q": "What's included in the box?",
+     "template": "[What comes in the box.]",
+     "t": "What comes with your {type}?"
+    },
+    {
+     "id": "prod-warranty",
+     "q": "Do your products come with a warranty?",
+     "template": "[Whether there is a warranty, how long it lasts and what it covers.]",
+     "t": "Do your {type} come with a warranty?"
+    },
+    {
+     "id": "prod-warranty-claim",
+     "q": "How do I make a warranty claim?",
+     "template": "To make a warranty claim, [how to make a claim and what to send]."
+    },
+    {
+     "id": "prod-dimensions",
+     "q": "What are the dimensions and weight?",
+     "template": "[Where shoppers can find dimensions and weight.]",
+     "t": "What are the dimensions of your {type}?"
+    },
+    {
+     "id": "prod-difference",
+     "q": "What's the difference between your models?",
+     "template": "[How the products differ.]",
+     "t": "What's the difference between your {type}?"
+    },
+    {
+     "id": "prod-recommend",
+     "q": "Which product would you recommend for me?",
+     "template": "[How shoppers can get advice on choosing.]",
+     "t": "Which of your {type} would you recommend?"
+    },
+    {
+     "id": "prod-origin",
+     "q": "Where are your products made?",
+     "template": "Our products are made [where the products are made]."
+    },
+    {
+     "id": "prod-sustain",
+     "q": "Are your products sustainable or eco-friendly?",
+     "template": "[What makes the products sustainable, if anything.]"
+    },
+    {
+     "id": "prod-allergen",
+     "q": "Do your products contain any allergens or harmful materials?",
+     "template": "[Allergens or materials shoppers ask about.]"
+    }
+   ]
+  },
+  {
+   "id": "stock",
+   "label": "Stock & restocks",
+   "questions": [
+    {
+     "id": "stock-in",
+     "q": "Is this item in stock?",
+     "template": "[How shoppers can check stock.]"
+    },
+    {
+     "id": "stock-restock",
+     "q": "When will an out-of-stock item be back?",
+     "template": "[When restocks usually happen.]"
+    },
+    {
+     "id": "stock-notify",
+     "q": "Can I get notified when an item is back in stock?",
+     "template": "[Whether shoppers can get a restock alert, and how.]"
+    },
+    {
+     "id": "stock-preorder",
+     "q": "Can I preorder an item?",
+     "template": "[Whether preorders are offered, and when they ship.]"
+    },
+    {
+     "id": "stock-backorder",
+     "q": "What happens if I order something that is out of stock?",
+     "template": "[What happens when an out-of-stock item is ordered.]"
+    },
+    {
+     "id": "stock-discontinued",
+     "q": "Is this product discontinued?",
+     "template": "[How shoppers can tell if a product is discontinued.]"
+    },
+    {
+     "id": "stock-limited",
+     "q": "Is there a limit on how many I can buy?",
+     "template": "[Any limit on how many can be bought per order.]"
+    }
+   ]
+  },
+  {
+   "id": "account",
+   "label": "Account",
+   "questions": [
+    {
+     "id": "acct-need",
+     "q": "Do I need an account to place an order?",
+     "template": "[Whether an account is needed to order, or shoppers can order as a guest.]"
+    },
+    {
+     "id": "acct-create",
+     "q": "How do I create an account?",
+     "template": "To create an account, [how to create one]."
+    },
+    {
+     "id": "acct-password",
+     "q": "I forgot my password. How do I reset it?",
+     "template": "To reset your password, [how to reset it]."
+    },
+    {
+     "id": "acct-history",
+     "q": "Where can I see my past orders?",
+     "template": "[Where shoppers can see past orders.]"
+    },
+    {
+     "id": "acct-update",
+     "q": "How do I change my email address or details?",
+     "template": "To change your details, [how to update them]."
+    },
+    {
+     "id": "acct-delete",
+     "q": "How do I delete my account?",
+     "template": "To delete your account, [how to ask]."
+    },
+    {
+     "id": "acct-unsubscribe",
+     "q": "How do I unsubscribe from your emails?",
+     "template": "[How to unsubscribe from our emails.]"
+    }
+   ]
+  },
+  {
+   "id": "international",
+   "label": "International & customs",
+   "questions": [
+    {
+     "id": "intl-ship",
+     "q": "Do you ship internationally?",
+     "template": "We ship to [countries or regions]."
+    },
+    {
+     "id": "intl-countries",
+     "q": "Which countries do you ship to?",
+     "template": "We ship to [countries or regions]."
+    },
+    {
+     "id": "intl-duties",
+     "q": "Will I have to pay customs or import duties?",
+     "template": "Duties and taxes are [who pays duties and taxes, and when]."
+    },
+    {
+     "id": "intl-cost",
+     "q": "How much is international shipping?",
+     "template": "International shipping costs [international rates]."
+    },
+    {
+     "id": "intl-time",
+     "q": "How long does international delivery take?",
+     "template": "International orders arrive [how long international delivery takes]."
+    },
+    {
+     "id": "intl-returns",
+     "q": "Can I return an international order?",
+     "template": "[Whether international orders can be returned, how, and who pays.]"
+    },
+    {
+     "id": "intl-currency",
+     "q": "Can I pay in my own currency?",
+     "template": "[Whether shoppers can pay in their own currency.]"
+    },
+    {
+     "id": "intl-customs-held",
+     "q": "My order is held in customs. What should I do?",
+     "template": "If your order is held in customs, [what to do and how we can help]."
+    }
+   ]
+  },
+  {
+   "id": "contact",
+   "label": "Contact & business info",
+   "questions": [
+    {
+     "id": "contact-how",
+     "q": "How can I contact you?",
+     "template": "You can reach us [how to contact us].",
+     "t": "How can I contact {store}?"
+    },
+    {
+     "id": "contact-phone",
+     "q": "Do you have a phone number?",
+     "template": "[Whether there is a phone number, and the hours.]"
+    },
+    {
+     "id": "contact-hours",
+     "q": "What are your customer service hours?",
+     "template": "We answer messages [the days and hours we answer]."
+    },
+    {
+     "id": "contact-response",
+     "q": "How long does it take to get a reply?",
+     "template": "We reply [how soon we reply]."
+    },
+    {
+     "id": "contact-store",
+     "q": "Do you have a physical store I can visit?",
+     "template": "[Whether there is a shop to visit, its address and opening hours.]",
+     "t": "Can I visit {store} in person?"
+    },
+    {
+     "id": "contact-location",
+     "q": "Where are you based?",
+     "template": "We are based [where we are based].",
+     "t": "Where is {store} based?"
+    },
+    {
+     "id": "contact-wholesale",
+     "q": "Do you offer wholesale or bulk orders?",
+     "template": "[Whether we take wholesale or bulk orders, and how to ask.]"
+    },
+    {
+     "id": "contact-custom",
+     "q": "Do you take custom orders?",
+     "template": "[Whether we take custom orders, and how to ask.]"
+    },
+    {
+     "id": "contact-privacy",
+     "q": "How do you use my personal information?",
+     "template": "We use your information [how personal information is used, or a link to the privacy policy]."
+    },
+    {
+     "id": "contact-about",
+     "q": "Who is behind your store?",
+     "template": "[A short line about the business.]",
+     "t": "Who is behind {store}?"
+    }
+   ]
+  }
+ ]
+}

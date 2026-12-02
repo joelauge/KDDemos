@@ -65,6 +65,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sealKey, openKey } from './providers.mjs';
 import { importShopifyAdmin, countAll, kindsAllowed, ADMIN_KINDS, AdminImportError } from './shopifyimport.mjs';
+import { createQuestionsCheck } from './shopifyqs.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WEB_DIR = path.resolve(__dirname, '..', 'integrations', 'shopify-app', 'web');
@@ -209,7 +210,7 @@ export function planStateOf(sub, { nowMs = Date.now(), source = 'partner' } = {}
  * @param {object} o.bots                    the Studio's side (server/trials.mjs shopifyBots)
  * @param {Function} [o.fetch]               fetch (tests: a fake Shopify)
  */
-export function createShopify({ env = {}, log = () => {}, now = () => Date.now(), secret = 'knowbot-local-dev', state, bots, fetch: fetchImpl = globalThis.fetch,
+export function createShopify({ env = {}, log = () => {}, now = () => Date.now(), secret = 'knowbot-local-dev', state, questionsState = null, questionsOpts = {}, bots, fetch: fetchImpl = globalThis.fetch,
   storefrontUrl = (host) => `https://${host}`, sleep = (ms, signal) => new Promise((resolve) => { const t = setTimeout(resolve, ms); signal?.addEventListener?.('abort', () => { clearTimeout(t); resolve(); }, { once: true }); }) } = {}) {
   const cfg = shopifyConfigOf(env);
   const adminUrl = (shop, p) => `${cfg.adminBase ? `${cfg.adminBase}/${shop}` : `https://${shop}`}${p}`;
@@ -619,6 +620,38 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     list.push(t); hits.set(key, list);
     if (hits.size > 5000) for (const k of [...hits.keys()].slice(0, 1000)) hits.delete(k);
   }
+  // ---- "Check your bot against the questions shoppers ask most" (server/shopifyqs.mjs)
+  const memQs = new Map();
+  const questions = createQuestionsCheck({ state: questionsState || { get: async (k) => memQs.get(k) || null, put: async (d) => { memQs.set(d.shop, JSON.parse(JSON.stringify(d))); }, del: async (k) => { memQs.delete(k); }, list: async () => [...memQs.keys()] },
+    bots, fail, now, log, opts: questionsOpts });
+  /** The Studio's own errors (a quota, a KnowDrive sign-in to reconnect) keep their status and code on these routes. */
+  const asShopify = (e) => { if (!(e instanceof ShopifyError) && e?.code && Number(e?.status) >= 400 && Number(e?.status) < 500) throw new ShopifyError(e.status, e.code, e.message, e.extra || {}); throw e; };
+  async function botOf(a) {
+    const rec = await state.get(a.shop);
+    if (!rec?.botId || rec.uninstalledAt || !(await bots.exists(rec.botId))) fail(404, 'no_bot', 'Build your bot first.');
+    return rec;
+  }
+  /**
+   * /api/shopify/questions*: the onboarding check, per shop (the ID token names the shop; no other shop's review can be
+   * read or written). Limits per shop: reads 120 a minute; setup 30 a minute; runs 6 a day (and the check's own daily
+   * budget of questions and drafts); item actions 60 a minute; bulk actions 10 a minute; undo 30 a minute.
+   */
+  async function questionsRoute(req, m, rest, url, bodyOf) {
+    const a = authed(req);
+    const rec = await botOf(a);
+    const by = a.sub ? `user ${a.sub}` : 'store owner';
+    try {
+      if (!rest && m === 'GET') { limitHit(`qs ${a.shop}`, 120, 60000); return await questions.get(a.shop, { brief: url.searchParams.get('brief') === '1', botId: rec.botId, store: rec.name || null }); }
+      if (rest === 'setup' && m === 'PUT') { limitHit(`qsset ${a.shop}`, 30, 60000); return await questions.setup(a.shop, await bodyOf(req)); }
+      if (rest === 'run' && m === 'POST') { limitHit(`qsrun ${a.shop}`, 6, 60000); return await questions.start(a.shop, rec.botId, { by, store: rec.name || null }); }
+      if (rest === 'run' && m === 'DELETE') { limitHit(`qsrun ${a.shop}`, 6, 60000); return await questions.cancel(a.shop); }
+      if (rest === 'item' && m === 'POST') { limitHit(`qsitem ${a.shop}`, 60, 60000, 'Too many changes at once. Try again in a minute.'); return await questions.act(a.shop, rec.botId, await bodyOf(req), by); }
+      if (rest === 'bulk' && m === 'POST') { limitHit(`qsbulk ${a.shop}`, 10, 60000); return await questions.bulk(a.shop, rec.botId, await bodyOf(req), by); }
+      if (rest === 'undo' && m === 'POST') { limitHit(`qsundo ${a.shop}`, 30, 60000); return await questions.undo(a.shop, rec.botId, by); }
+    } catch (e) { asShopify(e); }
+    fail(404, 'not_found', 'no such endpoint');
+  }
+
   /** The shop's record with its storefront known (read from Shopify once, like the session does). */
   async function recordWithStorefront(a) {
     let rec = await state.get(a.shop);
@@ -804,6 +837,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       if (topic === 'shop/redact') {
         let r = { deletedBot: false };
         if (bot) r = await bots.forgetShop(bot, { shop });
+        await questions.forget(shop);
         await state.del(shop);
         log(`[shopify] ${shop}: shop redact: shop record deleted${bot ? `, bot ${bot} ${r.deletedBot ? 'deleted' : 'kept in its owner\'s KnowDrive account, paused'}` : ''}`);
         return { received: true, ...r };
@@ -848,6 +882,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
 
   async function route(req, res, url, p, m, { readRaw }) {
     const json = (status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers }); res.end(JSON.stringify(body)); };
+    const bigBodyOf = async (r) => { const raw = await readRaw(r, 65536); if (!raw?.length) return {}; try { const j = JSON.parse(Buffer.from(raw).toString('utf8')); return j && typeof j === 'object' ? j : {}; } catch { fail(400, 'bad_request', 'invalid JSON'); } };
     const bodyOf = async (r) => { const raw = await readRaw(r, 8192); if (!raw?.length) return {}; try { const j = JSON.parse(Buffer.from(raw).toString('utf8')); return j && typeof j === 'object' ? j : {}; } catch { fail(400, 'bad_request', 'invalid JSON'); } };
     try {
       const sub = p.replace(/^\/api\/shopify\/?/, '');
@@ -871,6 +906,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       if (m === 'GET' && sub === 'plan') return json(200, await plan(req, url));
       if (m === 'GET' && sub === 'status') return json(200, await status(req));
       if (m === 'POST' && sub === 'try') return json(200, await tryBot(req, await bodyOf(req)));
+      if (sub === 'questions' || sub.startsWith('questions/')) return json(200, await questionsRoute(req, m, sub.slice('questions'.length).replace(/^\//, ''), url, bigBodyOf));
       fail(404, 'not_found', `no such endpoint ${p}`);
     } catch (e) {
       if (res.headersSent) { try { res.end(); } catch { /* gone */ } return; }
@@ -881,7 +917,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     }
   }
 
-  return { config: cfg, configured: () => cfg.on, route, webhook, session, build, sweep, checkPlan, statusOf, accessToken, adminReader, refreshPrivate, privateSweep, PRIVATE_TTL,
+  return { config: cfg, configured: () => cfg.on, route, webhook, questions, session, build, sweep, checkPlan, statusOf, accessToken, adminReader, refreshPrivate, privateSweep, PRIVATE_TTL,
     /** What the Studio's Set up card needs about the app (public values only). */
     publicConfig: () => ({ app: cfg.on && !!cfg.installUrl, installUrl: cfg.on ? cfg.installUrl || null : null, clientId: cfg.on ? cfg.clientId : null, embedHandle: cfg.embedHandle, appHandle: cfg.appHandle }) };
 }

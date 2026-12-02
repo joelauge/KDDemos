@@ -3308,6 +3308,8 @@ export function createStudio(o = {}) {
     // this import's product cards (a resumed job goes on with the index its earlier run saved); it becomes the bot's
     // index once the import replaces the one before it
     const productIdx = new Map(resume ? await loadProducts(T).catch(() => new Map()) : []);
+    // the store's product types, counted as products come in (the Shopify app's question check tailors questions with the biggest)
+    const typeCount = new Map(resume ? Object.entries(T.flags.storeTypes || {}) : []);
     const rowsBytes = () => (T.rows || []).reduce((n, r) => n + (Number(r.bytes) || 0), 0);
     async function replacePrevious() {
       if (replaced) return;
@@ -3372,7 +3374,11 @@ export function createStudio(o = {}) {
           if (!id) continue;
           T.keys.set(id, key);
           T.storeManifest.set(id, { url: x.f.url, title: x.f.title, kind, name: x.f.name, path: x.rel });
-          if (x.f.card && indexAdd(productIdx, x.f.card)) saveProductsSoon(T);
+          if (x.f.card && indexAdd(productIdx, x.f.card)) {
+            saveProductsSoon(T);
+            const ty = oneLine(x.f.card.type || '').slice(0, 60);
+            if (ty) { typeCount.set(ty, (Number(typeCount.get(ty)) || 0) + 1); T.flags.storeTypes = Object.fromEntries([...typeCount].sort((p1, p2) => p2[1] - p1[1]).slice(0, 20)); }
+          }
           if (kind === 'pdf') { T.flags.storePdfUrls = { ...(T.flags.storePdfUrls || {}) }; if (Object.keys(T.flags.storePdfUrls).length < 300) T.flags.storePdfUrls[id] = x.f.url; }
           const row = { id, filename: path, bytes: x.bytes.length, mime_type: mime, status: g.status || 'in_progress', phase: g.phase || 'pending',
             atom_count: g.atom_count ?? 0, atoms_vectorized: g.atoms_vectorized ?? 0, chunk_count: g.chunk_count ?? 0, tags, created_at: g.created_at || Math.floor(now() / 1000) };
@@ -6563,6 +6569,16 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     del: async (shop) => { for (const r of await listRows({ tags_all: `kind:shopify-shop,shopify:${shop}` })) await deleteRow(r.id); },
     list: async () => (await listRows({ tags_all: 'kind:shopify-shop' })).map((r) => /^knowbot\/shopify\/([a-z0-9.-]+)\.json$/.exec(String(r.filename || ''))?.[1]).filter(Boolean),
   };
+  // "Check your bot against the questions shoppers ask most" (server/shopifyqs.mjs): one review doc per shop beside its
+  // record, knowbot/shopify/<shop>.questions.json (never searched: no trial tag)
+  const qsPath = (shop) => `knowbot/shopify/${shop}.questions.json`;
+  const qsState = {
+    get: async (shop) => { const t = await readSide(qsPath(shop)); if (!t) return null; try { return JSON.parse(t); } catch { return null; } },
+    put: async (doc) => { await ingest({ storePath: qsPath(doc.shop), tags: ['knowbot', 'kind:shopify-qs', `shopify:${doc.shop}`], mime: 'application/json', side: true,
+      bytes: Buffer.from(JSON.stringify({ ...doc, savedAt: new Date(now()).toISOString() })) }); },
+    del: async (shop) => { for (const r of await listRows({ tags_all: `kind:shopify-qs,shopify:${shop}` })) await deleteRow(r.id); },
+    list: async () => (await listRows({ tags_all: 'kind:shopify-qs' })).map((r) => /^knowbot\/shopify\/([a-z0-9.-]+)\.questions\.json$/.exec(String(r.filename || ''))?.[1]).filter(Boolean),
+  };
   const liveBot = async (id) => {
     if (!enabled || !TRIAL_ID_RE.test(String(id || '')) || deletedTrials.has(id)) return null;
     const had = trials.has(id);
@@ -6623,7 +6639,13 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       const total = Math.max(Number(plan?.[k]) || 0, done);
       if (total || done) kinds[k] = { total, done: running ? Math.min(done, total) : done };
     }
-    const files = (await filesOf(T, { maxAgeMs: 3000 }).catch(() => [])).filter((f) => f.origin === 'store');
+    const allFiles = await filesOf(T, { maxAgeMs: 3000 }).catch(() => []);
+    const files = allFiles.filter((f) => f.origin === 'store');
+    // the answers the merchant approved in "Check your bot" (server/shopifyqs.mjs): learned like every other file
+    const answerIds = new Set((T.rows || []).filter((r) => (r.tags || []).includes('source:shopify-faq')).map((r) => r.id));
+    const answerFiles = allFiles.filter((f) => answerIds.has(f.id));
+    const ac = { total: answerFiles.length, ready: 0, reading: 0, waiting: 0, failed: 0 };
+    for (const f of answerFiles) ac[SHOPIFY_STAGE(f.stage)]++;
     const byId = new Map(files.map((f) => [f.id, f]));
     const fc = { total: files.length, ready: 0, reading: 0, waiting: 0, failed: 0 };
     let atomsReady = 0, atomsFound = 0;
@@ -6656,7 +6678,8 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       files: fc, atoms: { ready: atomsReady, found: atomsFound }, products: Number(T.storeProducts?.size ?? T.flags.storeProducts?.n) || 0,
       recent, failures, leftOut, error, sample: { product: firstPage('product'), policy: firstPage('policy') },
       only, via: pj?.source?.type === 'shopify-admin' ? 'admin' : 'storefront',
-      map: files.slice(0, SHOPIFY_MAP).map((f) => [KIDX[f.page] ?? KIDX.page, SHOPIFY_STAGE(f.stage)]), kindOrder: STORE_KINDS,
+      map: [...files.slice(0, SHOPIFY_MAP).map((f) => [KIDX[f.page] ?? KIDX.page, SHOPIFY_STAGE(f.stage)]), ...answerFiles.slice(0, 150).map((f) => [STORE_KINDS.length, SHOPIFY_STAGE(f.stage)])],
+      kindOrder: [...STORE_KINDS, 'answer'], answers: ac,
     };
   }
   const SHOPIFY_EXTEND_DAYS = 30;
@@ -6746,6 +6769,92 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       if (typeof o.shopifyTry !== 'function') throw new StudioError(503, 'unavailable', 'Try your bot is not available on this server.');
       return o.shopifyTry(id, question);
     },
+    // ---- "Check your bot against the questions shoppers ask most" (server/shopifyqs.mjs)
+    /** The store's product types by number of products (the import's product cards), biggest first. → [{type, n}] */
+    async productTypes(id) {
+      const T = await liveBot(id);
+      if (!T) return [];
+      const n = new Map(Object.entries(T.flags.storeTypes || {}).map(([t, k]) => [t, Number(k) || 0]));
+      // a bot imported before the types were counted: each card's first category is its type when it has one
+      if (!n.size) for (const c of (await loadProducts(T).catch(() => new Map())).values()) { const t = oneLine(c?.cats?.[0] || ''); if (t && t.length <= 40) n.set(t, (n.get(t) || 0) + 1); }
+      return [...n].map(([type, k]) => ({ type, n: k })).sort((a, b) => b.n - a.n || a.type.localeCompare(b.type));
+    },
+    /**
+     * What the store's own files say about a question (retrieval only: no answer, nothing logged), for a drafted answer.
+     * → [{text, title, url, file}] (at most k passages, each from an enabled file of this bot)
+     */
+    async factsFor(id, question, { k = 6 } = {}) {
+      const T = await liveBot(id);
+      if (!T) return [];
+      const files = await filesOf(T);
+      const byId = new Map(files.map((f) => [f.id, f]));
+      const r = await retrieve(T, question, { files });
+      const out = [], seen = new Set();
+      for (const h of r.vector || []) {
+        if (out.length >= k) break;
+        const f = byId.get(h.fileId);
+        // the passage's own words: an imported page's "# Title · URL" head and "Source: URL" line are not facts
+        const text = clip(oneLine(String(h.text || '').replace(/^#{1,6} [^\n]*·\s*https?:\/\/\S+\s*$/gm, '').replace(/^Source:\s*https?:\/\/\S+\s*$/gim, '')), 700);
+        if (!f || f.enabled === false || !text || seen.has(text)) continue;
+        seen.add(text);
+        const man = T.storeManifest?.get(f.id);
+        out.push({ text, title: clip(String(man?.title || titleFromName(f.name)).replace(/^.*? · /, ''), 120), url: man?.url || f.url || null, file: f.name });
+      }
+      return out;
+    },
+    /** One model call for a drafted answer: the Studio's hosted provider, else the hosted answer model, else the local model. → text */
+    async draftComplete(messages, settings = {}) {
+      const pick = studioProvider && (studioProvider === 'local' || providerKey()) ? (m, st) => studioComplete(m, st)
+        : o.haiku?.available?.() ? (m, st) => o.haiku.complete(m, st) : (m, st) => o.llmComplete(m, st);
+      const r = await withTimeout(pick(messages, settings), 25000);
+      return typeof r === 'string' ? r : String(r?.raw ?? r?.text ?? r?.content ?? r?.choices?.[0]?.message?.content ?? '');
+    },
+    /**
+     * An approved answer becomes one Markdown file in the bot, written like the Studio's own notes (uploadInto: the
+     * bot's tags, the launched bot's KnowDrive store through its owner's sign-in, learned like any upload), tagged
+     * faq, source:shopify-faq and kbq:<question id>. → { fileId, name }
+     */
+    async addAnswer(id, { qid, markdown }) {
+      const T = await liveBot(id);
+      if (!T) throw new StudioError(404, 'no_bot', 'Build your bot first.');
+      writeViaOf(T); // a launched bot whose KnowDrive sign-in lapsed: reconnect first (never KnowBot's own store)
+      const bytes = Buffer.from(markdown, 'utf8');
+      const files = await filesOf(T);
+      if (usageOf(T, files).bytes + bytes.length > QUOTA_BYTES) fail(413, 'quota', 'Your bot is at its 100 MB limit. Remove a file first.');
+      const title = /^# (.*)$/m.exec(markdown)?.[1] || qid;
+      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'answer';
+      const file = await uploadInto(T, { name: `answers/${slug}.md`, bytes, mime: 'text/markdown', extraTags: ['src:note', 'faq', 'topic:faq', 'source:shopify-faq', `kbq:${String(qid).toLowerCase()}`] });
+      kickPoller(T);
+      log(`[shopify] ${T.id}: answer added (${qid})`);
+      return { fileId: file.id, name: file.name };
+    },
+    /** An approved answer edited: a new version of its file in place (Manage files' replaceRow). Gone → added again. */
+    async replaceAnswer(id, fileId, { qid, markdown }) {
+      const T = await liveBot(id);
+      if (!T) throw new StudioError(404, 'no_bot', 'Build your bot first.');
+      const via = writeViaOf(T);
+      let R;
+      try { R = await ownedRow(T, fileId, via); } catch (e) { if (e?.status === 404) return shopifyBots.addAnswer(id, { qid, markdown }); throw e; }
+      if (!(R.row.tags || []).includes('source:shopify-faq')) fail(409, 'not_answer', 'This file is not one of the answers you added.');
+      const file = await replaceRow(T, R, Buffer.from(markdown, 'utf8'), { via, mime: 'text/markdown' });
+      return { fileId: file.id, name: file.name };
+    },
+    /** An approved answer removed: its file is deleted from the bot (like Manage files' delete). → { removed } */
+    async removeAnswer(id, fileId) {
+      const T = await liveBot(id);
+      if (!T) throw new StudioError(404, 'no_bot', 'Build your bot first.');
+      const via = writeViaOf(T);
+      let R;
+      try { R = await ownedRow(T, fileId, via); } catch (e) { if (e?.status === 404) return { removed: false }; throw e; }
+      if (!(R.row.tags || []).includes('source:shopify-faq')) fail(409, 'not_answer', 'This file is not one of the answers you added.');
+      await deleteRow(R.row.id, via || viaOf(T));
+      T.rows = (T.rows || []).filter((r) => r.id !== R.row.id);
+      const sources = { ...T.spec.sources }; delete sources[R.row.id];
+      T.spec = { ...T.spec, sources };
+      T.summaries.delete(R.row.id); T.atomCache.delete(R.row.id); T.questionsCache = null;
+      saveSpecSoon(T); kickPoller(T);
+      return { removed: true };
+    },
     findContact: async (id, contact) => (typeof o.leads?.findContact === 'function' ? o.leads.findContact(id, contact) : []),
     redactContact: async (id, contact) => (typeof o.leads?.redactContact === 'function' ? o.leads.redactContact(id, contact) : 0),
     /** shop/redact: the shop's data goes. An unlaunched bot (its files in KnowBot's store) is deleted with it; a launched
@@ -6761,7 +6870,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       return { deletedBot: false };
     },
   };
-  const shopify = createShopify({ env, log, now, secret, state: shopState, bots: shopifyBots, fetch: o.shopifyFetch || globalThis.fetch,
+  const shopify = createShopify({ env, log, now, secret, state: shopState, questionsState: qsState, questionsOpts: o.shopifyQuestions || {}, bots: shopifyBots, fetch: o.shopifyFetch || globalThis.fetch,
     ...(typeof o.shopifyStorefrontUrl === 'function' ? { storefrontUrl: o.shopifyStorefrontUrl } : {}) }); // tests: a local fake storefront
   // a store that still has its password is read again every 5 minutes: when it opens, its bot goes live by itself
   const privateTimer = enabled && o.sweep !== false && shopify.configured() ? setInterval(() => { shopify.privateSweep().catch((e) => log(`[shopify] password sweep: ${e.message}`)); }, Number(o.shopifyPrivateMs ?? shopify.PRIVATE_TTL)) : null;
@@ -6819,6 +6928,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     closed = true;
     clearInterval(sweepTimer); clearTimeout(firstSweep); clearInterval(winSweep); clearInterval(privateTimer);
     // a running website import is interrupted, not cancelled: its doc still says running, so the next server resumes it
+    shopify.questions.close();
     for (const T of trials.values()) { clearTimeout(T.poller); T.poller = null; clearTimeout(T.productsTimer); if (T.specDirty) clearTimeout(T.specTimer); clearTimeout(T.jobSaveTimer); if (T.storeJob?.state === 'running') { T.storeJob.shutdown = true; T.storeJob.ac.abort(); } if (T.refreshJob?.state === 'running') { T.refreshJob.shutdown = true; T.refreshJob.ac.abort(); } }
     clearTimeout(resumeTimer);
     crm?.close();
@@ -6830,6 +6940,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
   const resumeTimer = enabled && o.resumeStoreJobs !== false ? setTimeout(() => {
     resumingAll = resumeAllStoreJobs().finally(() => { resumingAll = null; });
     crm?.resume(); // lead deliveries a restart interrupted carry on
+    if (shopify.configured()) shopify.questions.resumeAll().catch((e) => log(`[shopify] questions resume: ${e.message}`)); // question checks a restart interrupted
     warmLeads();
   }, Number(o.resumeDelayMs ?? 1000)) : null;
   resumeTimer?.unref?.();

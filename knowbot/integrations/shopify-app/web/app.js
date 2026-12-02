@@ -10,6 +10,10 @@
 //   3. Done: the summary and a small knowledge map, Try your bot (POST try: the app's own route, with the ID token, so
 //      it answers while the store is private), then Go live on your store (whether the store is open or still has its
 //      password, the theme's "Chat and search" app embed, the plan, sale tracking)
+//   4. Check your bot against the questions shoppers ask most (server/shopifyqs.mjs, GET/PUT/POST questions*): choose
+//      the questions, run them (live, cancellable, resumable), then review: Not found items with a suggested answer to
+//      complete (every [blank] filled before Approve), Answered items (Looks right, or Write a better answer), bulk
+//      approve with a confirmed count, Skip, Edit question, the audit trail, Undo; "Answers you added" below it
 //   The store is read through Shopify (the Admin API), so a storefront password never stops it: the bot is built, stays
 //   private while the password is on, and goes live by itself when the store opens.
 //   Errors: a failed import (Try again); an install without the read access falls back to reading the storefront, and
@@ -17,8 +21,8 @@
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
-const KIND_TYPE = { product: 'products', collection: 'collections', page: 'pages', faq: 'pages', help: 'pages', pdf: 'pages', blog: 'blog', policy: 'policies' };
-const TYPE_COLOR = { products: 'var(--k-product)', collections: 'var(--k-collection)', pages: 'var(--k-page)', blog: 'var(--k-blog)', policies: 'var(--k-policy)' };
+const KIND_TYPE = { product: 'products', collection: 'collections', page: 'pages', faq: 'pages', help: 'pages', pdf: 'pages', blog: 'blog', policy: 'policies', answer: 'answers' };
+const TYPE_COLOR = { products: 'var(--k-product)', collections: 'var(--k-collection)', pages: 'var(--k-page)', blog: 'var(--k-blog)', policies: 'var(--k-policy)', answers: 'var(--k-answer)' };
 const KIND_LABEL = { product: 'Product', collection: 'Collection', page: 'Page', faq: 'FAQ', help: 'Help', pdf: 'PDF', blog: 'Blog post', policy: 'Policy' };
 const STAGE_LABEL = { waiting: 'Waiting', reading: 'Learning', ready: 'Ready', failed: 'Failed' };
 const STAGE_CHIP = { waiting: '', reading: 'is-live', ready: 'is-done', failed: 'is-bad' };
@@ -48,7 +52,7 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const k of kids) if (k != null) n.append(k);
   return n;
 };
-const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-status']) $(id).hidden = !ids.includes(id); };
+const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-status']) $(id).hidden = !ids.includes(id); if (!ids.includes('kb-qs')) $('kb-added').hidden = true; };
 const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
 function bar(node, done, total) {
   const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
@@ -176,8 +180,10 @@ function renderDone(s) {
   const order = imp.kindOrder || [];
   $('kb-map').replaceChildren(...(imp.map || []).map(([k, st]) => el('i', { class: `is-${st}`, style: `--k:${TYPE_COLOR[KIND_TYPE[order[k]] || 'pages']}` })));
   const types = typesOf(s);
-  $('kb-map').setAttribute('aria-label', `Knowledge map: ${types.map((t) => `${fmt(t.done)} ${t.label.toLowerCase()}`).join(', ')}`);
-  $('kb-legend').replaceChildren(...types.map((t) => el('li', {}, el('span', { class: 'kb-swatch', style: `--k:${TYPE_COLOR[t.type]}`, 'aria-hidden': 'true' }), t.label, el('span', { class: 'kb-mono', text: fmt(t.done) }))));
+  // the answers the merchant added in "Check your bot" are on the map too
+  const added = imp.answers?.total ? [{ type: 'answers', label: 'Answers you added', done: imp.answers.total }] : [];
+  $('kb-map').setAttribute('aria-label', `Knowledge map: ${[...types, ...added].map((t) => `${fmt(t.done)} ${t.label.toLowerCase()}`).join(', ')}`);
+  $('kb-legend').replaceChildren(...[...types, ...added].map((t) => el('li', {}, el('span', { class: 'kb-swatch', style: `--k:${TYPE_COLOR[t.type]}`, 'aria-hidden': 'true' }), t.label, el('span', { class: 'kb-mono', text: fmt(t.done) }))));
   const notes = [];
   if (imp.leftOut?.time) notes.push(`${fmt(imp.leftOut.time)} items were left out because the time ran out. Run the import again from KnowBot Studio to add them.`);
   if (imp.leftOut?.quota) notes.push(`${fmt(imp.leftOut.quota)} items did not fit in your bot's space.`);
@@ -269,8 +275,10 @@ function render(s) {
     return;
   }
   // done: keep the numbers fresh while the last items are still learning
-  show(['kb-done', 'kb-try', 'kb-status']);
+  show(['kb-done', 'kb-try', 'kb-qs', 'kb-status']);
   renderDone(s);
+  // the review keeps what the merchant is typing: the status polls never rebuild it
+  if (!qs) qsLoad(); else $('kb-added').hidden = !qs.added?.length;
   if ((imp.files?.reading || 0) + (imp.files?.waiting || 0) > 0) poll(2000);
 }
 function poll(ms) {
@@ -383,6 +391,395 @@ async function ask(question) {
   } finally { go.disabled = false; }
 }
 $('kb-ask').addEventListener('submit', (ev) => { ev.preventDefault(); ask($('kb-q').value); });
+
+// ---------------------------------------------------------------- 4. Check your bot against the questions shoppers ask most
+const QS_FILTERS = [['not_found', 'Not found'], ['answered', 'Answered'], ['approved', 'Approved'], ['skipped', 'Skipped']];
+const QS_STATUS = { not_found: ['Not found', 'is-todo'], answered: ['Answered', 'is-done'], approved: ['In your bot', 'is-live'], skipped: ['Skipped', ''], pending: ['Not asked yet', ''] };
+const BLANK_RE = /\[(?!\d{1,3}\])([^[\]\n]{1,120})\](?!\()/g;
+const blanksOf = (t) => [...String(t || '').matchAll(BLANK_RE)].map((m) => m[0]);
+const plain = (t) => String(t || '').replace(/\s*\[\d{1,3}\]/g, '').replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g, '$1').replace(/\*\*/g, '').trim();
+const when = (iso) => { try { return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch { return ''; } };
+let qsFocusNext = null;
+let qs = null, qsFilter = null, qsSearch = '', qsShown = 25, qsTimer = null, qsBusy = false, qsLoaded = false;
+const qsEdits = new Map();    // item id -> the text in its editor (kept across re-renders)
+const qsOpen = new Set();     // item ids whose editor is open (Write a better answer, Edit)
+const qsAskOpen = new Set();  // item ids whose question editor is open
+function qsSummaryText(sm) {
+  const parts = [`${fmt(sm.answered)} answered`, `${fmt(sm.notFound)} to review`];
+  if (sm.approved) parts.push(`${fmt(sm.approved)} added`);
+  if (sm.skipped) parts.push(`${fmt(sm.skipped)} skipped`);
+  return parts.join(' · ');
+}
+async function qsLoad(force = false) {
+  if (qsLoaded && !force) return;
+  qsLoaded = true;
+  try { qsApply(await call('questions', { method: 'GET' })); }
+  catch (e) { qsLoaded = false; if (e.code !== 'no_bot') say("Couldn't load the question check. Reload the page to try again.", true); }
+}
+function qsApply(v, { full = true } = {}) {
+  if (full) qs = v; else qs = { ...qs, ...v, items: qs?.items, categories: qs?.categories, setup: qs?.setup };
+  qsRender();
+  clearTimeout(qsTimer);
+  if (qs.state === 'running') qsTimer = setTimeout(qsPoll, 2000);
+}
+async function qsPoll() {
+  if (document.hidden) { qsTimer = setTimeout(qsPoll, 2000); return; }
+  try {
+    const v = await call('questions?brief=1', { method: 'GET' });
+    if (v.state === 'running') qsApply(v, { full: false });
+    else qsApply(await call('questions', { method: 'GET' }));
+  } catch { qsTimer = setTimeout(qsPoll, 5000); }
+}
+function qsRender() {
+  if (!qs) return;
+  const running = qs.state === 'running';
+  const ran = qs.state !== 'none' && !!qs.items?.length;
+  $('kb-qs-intro').hidden = running || ran;
+  $('kb-qs-running').hidden = !running;
+  $('kb-qs-review').hidden = running || !ran;
+  const chip = $('kb-qs-chip');
+  chip.hidden = !ran && !running;
+  chip.className = `kb-chip ${running ? 'is-live' : qs.summary.notFound ? 'is-todo' : 'is-done'}`;
+  chip.textContent = running ? 'Checking' : qs.summary.notFound ? `${fmt(qs.summary.notFound)} to review` : 'Checked';
+  if (!running && !ran) qsRenderPick();
+  if (running) qsRenderRun();
+  if (ran && !running) qsRenderReview();
+  qsRenderUndo();
+  qsRenderAdded();
+}
+// ---- choose the questions
+function qsRenderPick() {
+  const box = $('kb-qs-cats');
+  if (box.dataset.ready === '1' || !qs.categories) return qsCount();
+  box.dataset.ready = '1';
+  const offCats = new Set(qs.setup?.offCats || []), off = new Set(qs.setup?.off || []);
+  box.replaceChildren(...qs.categories.filter((c) => c.id !== 'custom').map((c) => {
+    const all = el('input', { type: 'checkbox', id: `kb-qc-${c.id}`, 'data-cat': c.id, checked: !offCats.has(c.id) });
+    const list = el('ul', { class: 'kb-qlist' }, ...c.questions.map((q) => el('li', {}, el('label', { class: 'kb-qpick' },
+      el('input', { type: 'checkbox', 'data-q': q.id, 'data-of': c.id, checked: !offCats.has(c.id) && !off.has(q.id) }), el('span', { text: q.q })))));
+    all.addEventListener('change', () => { for (const i of list.querySelectorAll('input')) i.checked = all.checked; all.indeterminate = false; qsCount(); });
+    list.addEventListener('change', () => { const ins = [...list.querySelectorAll('input')]; const on = ins.filter((i) => i.checked).length; all.checked = on > 0; all.indeterminate = on > 0 && on < ins.length; qsCount(); });
+    return el('li', { class: 'kb-cat' }, el('div', { class: 'kb-cat-top' }, el('label', { class: 'kb-qpick kb-qpick-cat', for: `kb-qc-${c.id}` }, all, el('b', { text: c.label })),
+      el('span', { class: 'kb-mono kb-small', id: `kb-qc-${c.id}-n`, text: `${c.questions.length}` })),
+    el('details', { class: 'kb-cat-more' }, el('summary', { text: `See the ${c.questions.length} questions`, 'aria-label': `See the ${c.label} questions` }), list));
+  }));
+  $('kb-qs-custom').value = (qs.setup?.custom || []).map((c) => c.q).join('\n');
+  qsCount();
+}
+const customQs = () => [...new Set($('kb-qs-custom').value.split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+function qsCount() {
+  const n = document.querySelectorAll('#kb-qs-cats input[data-q]:checked').length + Math.min(50, customQs().length);
+  $('kb-qs-pick-n').textContent = fmt(n);
+  const c = customQs().length;
+  $('kb-qs-custom-n').textContent = c > 50 ? `${c} of 50: remove ${c - 50} to start` : `${c} of 50`;
+  $('kb-qs-custom-n').classList.toggle('is-bad', c > 50);
+  for (const cat of document.querySelectorAll('#kb-qs-cats input[data-cat]')) {
+    const ins = [...document.querySelectorAll(`#kb-qs-cats input[data-of="${cat.dataset.cat}"]`)];
+    const k = $(`kb-qc-${cat.dataset.cat}-n`); if (k) k.textContent = `${ins.filter((i) => i.checked).length} of ${ins.length}`;
+  }
+  $('kb-qs-start').disabled = !n || c > 50 || qsBusy;
+  $('kb-qs-start').textContent = n ? `Start with ${fmt(n)} ${n === 1 ? 'question' : 'questions'}` : 'Start';
+}
+$('kb-qs-custom').addEventListener('input', qsCount);
+async function qsStart(btn, { again = false } = {}) {
+  qsBusy = true; btn.disabled = true; const label = btn.textContent; btn.textContent = 'Starting…';
+  try {
+    if (!again) {
+      const cats = [...document.querySelectorAll('#kb-qs-cats input[data-cat]')];
+      const offCats = cats.filter((c) => !c.checked && !c.indeterminate).map((c) => c.dataset.cat);
+      const off = [...document.querySelectorAll('#kb-qs-cats input[data-q]:not(:checked)')].filter((i) => !offCats.includes(i.dataset.of)).map((i) => i.dataset.q);
+      await call('questions/setup', { method: 'PUT', body: { offCats, off, custom: customQs() } });
+    }
+    const v = await call('questions/run', { body: {} });
+    announce('Checking your bot. You can leave this page.');
+    qsApply(v, { full: false });
+  } catch (e) {
+    say(e.status === 429 || e.code === 'running' || e.code === 'too_many' ? e.message : "Couldn't start the check. Try again in a minute.", true);
+  } finally { qsBusy = false; btn.disabled = false; btn.textContent = label; if (!again) qsCount(); }
+}
+$('kb-qs-start').addEventListener('click', (ev) => qsStart(ev.currentTarget));
+$('kb-qs-again').addEventListener('click', (ev) => qsStart(ev.currentTarget, { again: true }));
+// ---- running
+function qsRenderRun() {
+  const r = qs.run || {};
+  $('kb-qs-run-t').textContent = r.again ? 'Asking your bot again' : 'Asking your bot';
+  $('kb-qs-run-n').textContent = `${fmt(r.done)} / ${fmt(r.total)}`;
+  const pct = bar($('kb-qs-bar'), r.done, r.total);
+  $('kb-qs-run-sub').textContent = `Question ${fmt(Math.min(r.total, r.done + 1))} of ${fmt(r.total)}. So far: ${fmt(r.answered)} answered, ${fmt(r.notFound)} not found. You can leave this page; it keeps going.`;
+  announce(`Checking your bot: ${Math.floor(pct / 25) * 25}% done.`);
+}
+$('kb-qs-cancel').addEventListener('click', async (ev) => {
+  const b = ev.currentTarget; b.disabled = true;
+  try { qsApply(await call('questions/run', { method: 'DELETE' }), { full: false }); await qsLoad(true); }
+  catch (e) { say(e.code === 'not_running' ? '' : "Couldn't cancel the check. Try again.", e.code !== 'not_running'); await qsLoad(true); }
+  finally { b.disabled = false; }
+});
+// ---- the review
+function qsRenderReview() {
+  const sm = qs.summary;
+  if (!qsFilter) qsFilter = sm.notFound ? 'not_found' : 'answered';
+  const counts = { not_found: sm.notFound, answered: sm.answered, approved: sm.approved, skipped: sm.skipped };
+  $('kb-qs-tabs').replaceChildren(...QS_FILTERS.map(([k, label]) => {
+    const b = el('button', { type: 'button', class: 'kb-tab', 'aria-pressed': String(qsFilter === k) }, label, el('span', { class: 'kb-tab-n kb-mono', text: fmt(counts[k] || 0) }));
+    b.addEventListener('click', () => { qsFilter = k; qsCatShown.clear(); qsCatOpen.clear(); qsCatInit = false; qsOpenId = null; $('kb-qs-confirm').hidden = true; qsRenderReview(); });
+    return b;
+  }));
+  const st = qs.run?.state;
+  const stopped = $('kb-qs-stopped');
+  stopped.textContent = st === 'cancelled' ? `The check was cancelled after ${fmt(qs.run.done)} of ${fmt(qs.run.total)} questions. Run it again to ask the rest.` : st === 'error' ? (qs.run.error?.message || 'The check stopped.') : `${qsSummaryText(sm)}.`;
+  stopped.hidden = false;
+  stopped.classList.toggle('is-error', st === 'error');
+  const all = $('kb-qs-approve-all');
+  all.hidden = qsFilter !== 'not_found' || !sm.clean;
+  all.textContent = `Approve all without blanks (${fmt(sm.clean)})`;
+  const q = qsSearch.toLowerCase();
+  const items = qsVisible();
+  const groups = [];
+  for (const c of qs.categories || []) {
+    const all = items.filter((it) => it.category === c.id);
+    if (!all.length) continue;
+    const limit = qsCatShown.get(c.id) || QS_PER_CAT;
+    // the open item is always shown, even past the category's limit
+    const its = all.filter((it, i) => i < limit || it.id === qsOpenId);
+    const reviewable = all.filter((it) => it.status === 'not_found' || it.status === 'answered').length;
+    const skipAll = reviewable && (qsFilter === 'not_found' || qsFilter === 'answered') ? el('button', { type: 'button', class: 'kb-link-btn', 'aria-label': `Skip all in ${c.label}`, text: 'Skip all in this category' }) : null;
+    skipAll?.addEventListener('click', () => qsBulk({ action: 'skip_category', category: c.id }, skipAll));
+    const more = all.length > its.length ? el('button', { type: 'button', class: 'kb-link-btn kb-qmore', text: `Show ${fmt(Math.min(QS_PER_CAT, all.length - its.length))} more`, 'aria-label': `Show more in ${c.label}` }) : null;
+    more?.addEventListener('click', () => { qsCatShown.set(c.id, limit + QS_PER_CAT); qsRenderReview(); });
+    // categories are collapsed except the first one with questions (and any the merchant opened, or a search matches)
+    if (!qsCatInit) { qsCatInit = true; qsCatOpen.add(c.id); }
+    const openCat = !!q || qsCatOpen.has(c.id) || (!!qsOpenId && all.some((it) => it.id === qsOpenId));
+    const head = el('button', { type: 'button', class: 'kb-qcat', id: `kb-qg-${c.id}`, 'aria-expanded': String(openCat), 'aria-controls': `kb-qgl-${c.id}` },
+      el('span', { class: 'kb-qrow-caret', 'aria-hidden': 'true' }), el('span', { class: 'kb-qcat-t', text: c.label }), el('span', { class: 'kb-count', text: fmt(all.length) }));
+    head.addEventListener('click', () => { if (openCat) { qsCatOpen.delete(c.id); if (all.some((it) => it.id === qsOpenId)) qsOpenId = null; } else qsCatOpen.add(c.id); qsRenderReview(); $(`kb-qg-${c.id}`)?.focus(); });
+    groups.push(el('section', { class: `kb-qgroup${openCat ? ' is-open' : ''}`, 'aria-labelledby': `kb-qg-${c.id}` },
+      el('div', { class: 'kb-qgroup-top' }, el('h3', { class: 'kb-h3' }, head), openCat ? skipAll : null),
+      openCat ? el('ul', { class: 'kb-qrows', id: `kb-qgl-${c.id}` }, ...its.map((it) => el('li', {}, qsItem(it)))) : null, openCat ? more : null));
+  }
+  const empty = { not_found: 'Nothing to review. Every question was answered, added or skipped.', answered: 'No answered questions here.', approved: 'No answers added yet. Approve a suggested answer to add it to your bot.', skipped: 'No skipped questions.' }[qsFilter];
+  $('kb-qs-list').replaceChildren(...(groups.length ? groups : [el('p', { class: 'kb-empty-note', text: q ? 'No questions match your search.' : empty })]));
+  $('kb-qs-more').hidden = true;
+}
+const QS_PER_CAT = 10;
+const qsCatShown = new Map();   // category -> rows shown
+const qsCatOpen = new Set();    // categories the merchant opened
+let qsCatInit = false;
+let qsOpenId = null;            // the one item open (expanded) in the review
+/** The items the review lists now (the filter and the search), in category order. */
+function qsVisible() {
+  const q = qsSearch.toLowerCase();
+  const order = new Map((qs.categories || []).map((c, i) => [c.id, i]));
+  return (qs.items || []).filter((it) => it.status === qsFilter && (!q || it.q.toLowerCase().includes(q)))
+    .map((it, i) => [it, i]).sort((x, y) => (order.get(x[0].category) ?? 99) - (order.get(y[0].category) ?? 99) || x[1] - y[1]).map((x) => x[0]);
+}
+function qsToggle(id, { focus = 'row' } = {}) {
+  qsOpenId = qsOpenId === id ? null : id;
+  qsRenderReview();
+  const row = $(`kb-qr-${id}`);
+  if (focus === 'editor' && qsOpenId === id) ($(`kb-qa-${id}`) || row)?.focus(); else row?.focus();
+  if (qsOpenId === id) row?.scrollIntoView({ block: 'nearest' });
+}
+$('kb-qs-search').addEventListener('input', (ev) => { qsSearch = ev.target.value.trim(); qsCatShown.clear(); qsRenderReview(); });
+/** A textarea that shows its [blanks] highlighted (a mirror behind it), with a live note and an Approve that waits for them. */
+function editor(it, text, { label, onInput } = {}) {
+  const id = `kb-qa-${it.id}`;
+  const back = el('div', { class: 'kb-ta-back', 'aria-hidden': 'true' });
+  const ta = el('textarea', { id, class: 'kb-ta kb-ta-front', rows: '4', maxlength: String(qs.limits?.answer || 4000), 'aria-describedby': `${id}-blanks` });
+  ta.value = text;
+  const note = el('p', { class: 'kb-blanks', id: `${id}-blanks` });
+  const paint = () => {
+    const t = ta.value;
+    back.replaceChildren();
+    let at = 0;
+    for (const m of t.matchAll(BLANK_RE)) { if (m.index > at) back.append(t.slice(at, m.index)); back.append(el('mark', { text: m[0] })); at = m.index + m[0].length; }
+    back.append(`${t.slice(at)}\n`);
+    back.scrollTop = ta.scrollTop;
+    const b = blanksOf(t);
+    note.replaceChildren(...(b.length ? [`Fill in ${b.length === 1 ? 'the blank' : `${b.length} blanks`} to approve: `, ...b.slice(0, 6).flatMap((x, i) => [i ? ', ' : '', el('mark', { text: x })])] : [t.trim() ? 'No blanks left. Check it reads right, then approve.' : 'Write the answer.']));
+    note.classList.toggle('is-todo', !!b.length);
+    onInput?.(t, b);
+  };
+  ta.addEventListener('input', () => { qsEdits.set(it.id, ta.value); paint(); });
+  ta.addEventListener('scroll', () => { back.scrollTop = ta.scrollTop; });
+  queueMicrotask(paint);
+  return { node: el('div', { class: 'kb-editor' }, el('label', { class: 'kb-label', for: id, text: label }), el('div', { class: 'kb-ta-wrap' }, back, ta), note), ta, paint };
+}
+function srcList(sources, label) {
+  if (!sources?.length) return null;
+  return el('p', { class: 'kb-qsrc' }, `${label} `, ...sources.slice(0, 5).flatMap((s, i) => [i ? ', ' : '', s.url ? el('a', { href: s.url, target: '_blank', rel: 'noopener', text: s.title || 'Source' }) : el('span', { text: s.title || 'Source' })]));
+}
+function btn(text, cls, onClick, extra = {}) { const b = el('button', { type: 'button', class: cls, text, ...extra }); b.addEventListener('click', () => onClick(b)); return b; }
+function history(it) {
+  if (!it.audit?.length) return null;
+  return el('details', { class: 'kb-hist' }, el('summary', { text: `History (${it.audit.length})` }),
+    el('ul', {}, ...[...it.audit].reverse().map((a) => el('li', {}, el('b', { text: a.action.charAt(0).toUpperCase() + a.action.slice(1) }), ` ${a.by ? `by ${a.by}, ` : ''}${when(a.at)}${a.note ? `. ${a.note}` : ''}`))));
+}
+/** One line of preview for a row: the draft, the bot's answer or the added answer. */
+function qsPreview(it) {
+  const t = it.status === 'approved' ? it.file?.text : it.status === 'answered' ? plain(it.answer?.text) : qsEdits.get(it.id) ?? it.draft?.text ?? plain(it.answer?.text);
+  return String(t || '').replace(/\s+/g, ' ').trim();
+}
+function qsItem(it) {
+  const [stLabel, stCls] = QS_STATUS[it.status] || ['', ''];
+  const open = qsOpenId === it.id;
+  const nb = it.status === 'not_found' ? blanksOf(qsEdits.get(it.id) ?? it.draft?.text).length : 0;
+  const row = el('button', { type: 'button', class: 'kb-qrow', id: `kb-qr-${it.id}`, 'aria-expanded': String(open), 'aria-controls': `kb-qd-${it.id}` },
+    el('span', { class: 'kb-qrow-main' }, el('span', { class: 'kb-qi-q', text: it.q }), el('span', { class: 'kb-qrow-prev', text: qsPreview(it) || ' ' })),
+    el('span', { class: 'kb-qi-chips' },
+      it.tailored ? el('span', { class: 'kb-chip kb-chip-sm', title: it.generic ? `Asked for your store. Usually: ${it.generic}` : 'Asked for your store', text: 'For your store' }) : null,
+      it.custom ? el('span', { class: 'kb-chip kb-chip-sm', text: 'Your question' }) : null,
+      it.decision === 'ok' ? el('span', { class: 'kb-chip kb-chip-sm is-done', text: 'Looks right' }) : null,
+      nb ? el('span', { class: 'kb-chip kb-chip-sm is-draft', text: `${nb} ${nb === 1 ? 'blank' : 'blanks'}` }) : null,
+      el('span', { class: `kb-chip kb-chip-sm ${stCls}`, text: stLabel })),
+    el('span', { class: 'kb-qrow-caret', 'aria-hidden': 'true' }));
+  row.addEventListener('click', () => qsToggle(it.id, { focus: 'row' }));
+  const wrap = el('div', { class: `kb-qi is-${it.status}${open ? ' is-open' : ''}`, id: `kb-qi-${it.id}` }, row);
+  if (open) wrap.append(el('div', { class: 'kb-qd', id: `kb-qd-${it.id}`, role: 'region', 'aria-label': it.q }, ...qsDetail(it)));
+  return wrap;
+}
+function qsDetail(it) {
+  const kids = [];
+  // edit the question (asked again at once)
+  if (qsAskOpen.has(it.id)) {
+    const qid = `kb-qq-${it.id}`;
+    const input = el('input', { id: qid, class: 'kb-input', type: 'text', maxlength: String(qs.limits?.question || 300) });
+    input.value = it.q;
+    kids.push(el('div', { class: 'kb-qedit' }, el('label', { class: 'kb-label', for: qid, text: 'Question' }), input,
+      el('div', { class: 'kb-row kb-row-sm' }, btn('Save and ask again', 'kb-btn', (b) => qsAct(it, { action: 'edit_question', question: input.value }, b, { busy: 'Asking again…', after: () => qsAskOpen.delete(it.id) })),
+        btn('Cancel', 'kb-btn kb-btn-2', () => { qsAskOpen.delete(it.id); qsRenderReview(); }))));
+  }
+  if (it.error) kids.push(el('p', { class: 'kb-note is-error', text: it.error }));
+  if (it.status === 'not_found') {
+    const d = it.draft || { text: '', sources: [] };
+    kids.push(el('p', { class: 'kb-qi-why' }, el('span', { class: 'kb-chip kb-chip-sm is-draft', text: 'Draft' }), d.edited ? ' Your edited answer. It is not in your bot until you approve it.' : d.template ? " Your store's information doesn't cover this yet, so this is a template to complete." : ' Suggested from your store\'s information. Check it before you approve.'));
+    let approve;
+    const ed = editor(it, qsEdits.get(it.id) ?? d.text, { label: 'Suggested answer', onInput: (t, b) => { if (approve) approve.disabled = !!b.length || !t.trim(); } });
+    approve = btn('Approve and add to your bot', 'kb-btn', (b) => qsAct(it, { action: 'approve', text: ed.ta.value }, b, { busy: 'Adding…', done: 'approve' }));
+    kids.push(ed.node, srcList(d.sources, 'Drawn from:'),
+      el('div', { class: 'kb-row kb-row-sm' }, approve, btn('Skip', 'kb-btn kb-btn-2', (b) => qsAct(it, { action: 'skip' }, b), { 'aria-label': `Skip: ${it.q}` }),
+        btn('Edit question', 'kb-link-btn', () => { qsAskOpen.add(it.id); qsRenderReview(); $(`kb-qq-${it.id}`)?.focus(); }),
+        qsEdits.has(it.id) && qsEdits.get(it.id) !== d.text ? btn('Save draft', 'kb-link-btn', (b) => qsAct(it, { action: 'save_draft', text: ed.ta.value }, b, { after: () => qsEdits.delete(it.id) })) : null));
+  } else if (it.status === 'answered') {
+    kids.push(el('div', { class: 'kb-qa-bot' }, el('span', { class: 'kb-small', text: 'Your bot answers:' }), richText(String(it.answer?.text || ''))), srcList(it.answer?.sources, 'Sources:'));
+    if (qsOpen.has(it.id)) {
+      let approve;
+      const ed = editor(it, qsEdits.get(it.id) ?? plain(it.answer?.text), { label: 'Your answer', onInput: (t, b) => { if (approve) approve.disabled = !!b.length || !t.trim(); } });
+      approve = btn('Approve and add to your bot', 'kb-btn', (b) => qsAct(it, { action: 'approve', text: ed.ta.value }, b, { busy: 'Adding…', after: () => qsOpen.delete(it.id) }));
+      kids.push(ed.node, el('div', { class: 'kb-row kb-row-sm' }, approve, btn('Cancel', 'kb-btn kb-btn-2', () => { qsOpen.delete(it.id); qsEdits.delete(it.id); qsRenderReview(); })));
+    } else {
+      kids.push(el('div', { class: 'kb-row kb-row-sm' }, it.decision === 'ok' ? btn('Undo looks right', 'kb-btn kb-btn-2', (b) => qsAct(it, { action: 'unok' }, b)) : btn('Looks right', 'kb-btn kb-btn-2', (b) => qsAct(it, { action: 'ok' }, b), { 'aria-label': `Looks right: ${it.q}` }),
+        btn('Write a better answer', 'kb-link-btn', () => { qsOpen.add(it.id); qsRenderReview(); $(`kb-qa-${it.id}`)?.focus(); }),
+        btn('Skip', 'kb-link-btn', (b) => qsAct(it, { action: 'skip' }, b), { 'aria-label': `Skip: ${it.q}` })));
+    }
+  } else if (it.status === 'approved') {
+    kids.push(...approvedBody(it));
+  } else if (it.status === 'skipped') {
+    kids.push(el('div', { class: 'kb-row kb-row-sm' }, btn('Un-skip', 'kb-btn kb-btn-2', (b) => qsAct(it, { action: 'unskip' }, b), { 'aria-label': `Un-skip: ${it.q}` })));
+  }
+  kids.push(history(it));
+  return kids.filter(Boolean);
+}
+/** An answer in the bot: its text, then Edit (a new version in place) and Remove. Shared by the review and "Answers you added". */
+function approvedBody(it, { where = 'review' } = {}) {
+  const text = it.file?.text ?? it.text ?? '';
+  const key = `${where}:${it.id}`;
+  const out = [];
+  if (qsOpen.has(key)) {
+    let save;
+    const ed = editor({ ...it, id: `${where}-${it.id}` }, qsEdits.get(key) ?? text, { label: 'Answer', onInput: (t, b) => { qsEdits.set(key, t); if (save) save.disabled = !!b.length || !t.trim(); } });
+    save = btn('Save', 'kb-btn', (b) => qsAct(it, { action: 'approve', text: ed.ta.value }, b, { busy: 'Saving…', after: () => { qsOpen.delete(key); qsEdits.delete(key); } }));
+    out.push(ed.node, el('div', { class: 'kb-row kb-row-sm' }, save, btn('Cancel', 'kb-btn kb-btn-2', () => { qsOpen.delete(key); qsEdits.delete(key); qsRender(); })));
+  } else {
+    out.push(el('p', { class: 'kb-qa-text', text }));
+    if ((it.check || null) === 'not_found') out.push(el('p', { class: 'kb-note is-todo-note', text: 'On the last check your bot did not use this answer yet. It may still be learning it.' }));
+    out.push(el('div', { class: 'kb-row kb-row-sm' }, btn('Edit', 'kb-btn kb-btn-2', () => { qsOpen.add(key); qsRender(); $(`kb-qa-${where}-${it.id}`)?.focus(); }, { 'aria-label': `Edit the answer: ${it.q}` }),
+      btn('Remove from your bot', 'kb-link-btn is-bad', (b) => qsAct(it, { action: 'remove' }, b, { busy: 'Removing…', done: 'remove' }), { 'aria-label': `Remove from your bot: ${it.q}` })));
+  }
+  return out;
+}
+async function qsAct(it, body, b, { busy = null, after = null } = {}) {
+  if (b) { b.disabled = true; if (busy) { b.dataset.label = b.textContent; b.textContent = busy; } }
+  try {
+    const before = qsVisible().map((x) => x.id);
+    const j = await call('questions/item', { body: { id: it.id, ...body } });
+    after?.();
+    if (qsOpenId === it.id && ['approve', 'skip'].includes(body.action) && it.status === 'not_found') {
+      // the next question that needs review opens by itself
+      const at = before.indexOf(it.id);
+      const next = [...before.slice(at + 1), ...before.slice(0, Math.max(0, at))].find((id) => id !== it.id && (qs.items || []).find((x) => x.id === id)?.status === 'not_found');
+      qsOpenId = next || null;
+      qsFocusNext = next || null;
+    }
+    if (body.action === 'approve' || body.action === 'save_draft') qsEdits.delete(it.id);
+    const items = (qs.items || []).map((x) => (x.id === j.item.id ? j.item : x));
+    if (!items.some((x) => x.id === j.item.id)) items.push(j.item);
+    qsApply({ ...qs, ...j, items }, { full: true });
+    if (qsFocusNext) { const n = qsFocusNext; qsFocusNext = null; const r = $(`kb-qr-${n}`); r?.focus(); r?.scrollIntoView({ block: 'nearest' }); }
+    if (['approve', 'remove'].includes(body.action)) qsStatusSoon();
+    const msg = { approve: 'Added to your bot.', remove: 'Removed from your bot.', skip: 'Skipped.', unskip: 'Back in the list.', ok: 'Marked as right.', edit_question: 'Asked again.' }[body.action];
+    if (msg) announce(msg);
+    say('');
+  } catch (e) {
+    if (b && b.isConnected) { b.disabled = false; if (b.dataset.label) b.textContent = b.dataset.label; }
+    say(e.code === 'placeholders' || e.status === 429 || e.status === 400 || e.status === 409 || e.status === 413 ? e.message : "Couldn't save that. Try again in a minute.", true);
+  }
+}
+/** The summary's knowledge map and learning bar follow the answers added or removed (one status read, then its polling). */
+let qsStatusT = null;
+function qsStatusSoon() { clearTimeout(qsStatusT); qsStatusT = setTimeout(async () => { try { render(await call('status', { method: 'GET' })); } catch { /* the next poll */ } }, 600); }
+async function qsBulk(body, b) {
+  b.disabled = true;
+  try {
+    const j = await call('questions/bulk', { body });
+    qsApply(j);
+    if (body.action === 'approve_clean') qsStatusSoon();
+    announce(body.action === 'approve_clean' ? `${fmt(j.approved)} answers added to your bot.` : `${fmt(j.skipped)} questions skipped.`);
+    say('');
+  } catch (e) {
+    say(e.code === 'count_changed' || e.status === 429 || e.status === 409 ? e.message : "Couldn't do that. Try again in a minute.", true);
+    if (e.code === 'count_changed') await qsLoad(true);
+  } finally { if (b.isConnected) b.disabled = false; }
+}
+$('kb-qs-approve-all').addEventListener('click', () => {
+  const n = qs.summary.clean;
+  $('kb-qs-confirm-t').textContent = `Add ${fmt(n)} ${n === 1 ? 'answer' : 'answers'} to your bot?`;
+  $('kb-qs-confirm-p').textContent = `The ${fmt(n)} suggested ${n === 1 ? 'answer' : 'answers'} with no blanks left ${n === 1 ? 'is' : 'are'} added as ${n === 1 ? 'it is' : 'they are'}. Your bot answers from ${n === 1 ? 'it' : 'them'} right away. You can edit or remove ${n === 1 ? 'it' : 'each one'} later.`;
+  $('kb-qs-confirm-go').textContent = `Add ${fmt(n)} ${n === 1 ? 'answer' : 'answers'}`;
+  $('kb-qs-confirm').hidden = false;
+  $('kb-qs-confirm-go').focus();
+});
+$('kb-qs-confirm-no').addEventListener('click', () => { $('kb-qs-confirm').hidden = true; $('kb-qs-approve-all').focus(); });
+$('kb-qs-confirm-go').addEventListener('click', async (ev) => { await qsBulk({ action: 'approve_clean', count: qs.summary.clean }, ev.currentTarget); $('kb-qs-confirm').hidden = true; });
+function qsRenderUndo() {
+  const u = qs.undo;
+  $('kb-qs-undo').hidden = !u;
+  if (!u) return;
+  $('kb-qs-undo-t').textContent = `${{ approve: 'Added to your bot', edit: 'Answer saved', remove: 'Removed from your bot' }[u.action] || 'Saved'}: ${u.q || ''}`;
+}
+$('kb-qs-undo-go').addEventListener('click', async (ev) => {
+  const b = ev.currentTarget; b.disabled = true;
+  try {
+    const j = await call('questions/undo', { body: {} });
+    const items = (qs.items || []).map((x) => (x.id === j.item.id ? j.item : x));
+    qsApply({ ...qs, ...j, items });
+    qsStatusSoon();
+    announce('Undone.');
+  } catch (e) { say(e.code === 'nothing_to_undo' ? e.message : "Couldn't undo that. Try again.", true); await qsLoad(true); }
+  finally { b.disabled = false; }
+});
+function qsRenderAdded() {
+  const added = qs.added || [];
+  $('kb-added').hidden = !added.length || $('kb-qs').hidden;
+  $('kb-added-n').textContent = fmt(added.length);
+  // rebuilt only when what it shows changed (an open editor keeps its text while the check runs)
+  const sig = JSON.stringify([added, [...qsOpen].filter((k) => k.startsWith('added:'))]);
+  if ($('kb-added-list').dataset.sig === sig) return;
+  $('kb-added-list').dataset.sig = sig;
+  $('kb-added-list').replaceChildren(...added.map((a) => {
+    const it = (qs.items || []).find((x) => x.id === a.id) || { id: a.id, q: a.q, text: a.text, check: a.check, file: { text: a.text } };
+    return el('li', { class: 'kb-added-i' }, el('h3', { class: 'kb-added-q', text: a.q }), ...approvedBody(it, { where: 'added' }));
+  }));
+}
 
 // ---------------------------------------------------------------- actions
 async function load() {

@@ -7,6 +7,9 @@
 //   question prompts (system contains "write test questions") -> a JSON list of heading questions
 //   setup prompts   (system contains "KnowBot Builder")    -> {"reply","patch","actions","chips"} built from the
 //                    intent parser exported by server/trials.mjs plus canned replies
+//   draft prompts   (system contains "You draft help answers") -> {"answer","facts"}: the FACTS lines a reader would
+//                    quote (selectLines), verbatim; {"answer":"","facts":[]} when none helps. A QUESTION containing
+//                    INVENT also gets made-up details (a number, a carrier) to exercise server/shopifyqs.mjs groundDraft.
 //   any message containing FAIL -> HTTP 500; SLOW -> a 9 s delay (exercises time-outs and fallbacks)
 import http from 'node:http';
 import { bag, similarity, idfOf } from './fake-knowdrive.mjs';
@@ -292,6 +295,18 @@ async function setupReply(messages) {
   return JSON.stringify({ reply, patch, actions, chips: [{ label: 'Use sample files', action: { type: 'attach_samples' } }, { label: 'Upload my files', action: { type: 'request_upload' } }] });
 }
 
+/** A drafted help answer (server/shopifyqs.mjs): the FACTS a reader would quote, verbatim, and which ones. */
+export function draftReply(messages) {
+  const u = textOf(lastUser(messages));
+  const q = /QUESTION:\s*(.*)$/m.exec(u)?.[1] || '';
+  const facts = [...u.matchAll(/^F(\d+) \([^)]*\): (.*)$/gm)].map((m) => ({ n: Number(m[1]), text: m[2] }));
+  const picked = selectLines(q.replace(/\bINVENT\b/g, ''), facts);
+  const ns = picked === 'NONE' ? [] : picked.split(/,\s*/).map((x) => Number(x.slice(1)));
+  let answer = ns.map((n) => facts.find((f) => f.n === n)?.text || '').filter(Boolean).join(' ');
+  if (/\bINVENT\b/.test(q)) answer = `${answer} Orders ship within 3 business days with FedEx.`.trim();
+  return JSON.stringify({ answer, facts: ns });
+}
+
 /**
  * @returns {Promise<{ url: string, port: number, calls: object[], close: () => Promise<void> }>}
  */
@@ -312,7 +327,7 @@ export async function startFakeLLM({ host = '127.0.0.1', slowMs = 9000, model = 
       const sys = textOf(messages.find((m) => m.role === 'system')?.content);
       const all = messages.map((m) => textOf(m.content)).join('\n');
       const user = textOf(lastUser(messages));
-      const kind = /You select lines/.test(sys) ? 'select' : /summari[sz]e/i.test(sys) ? 'summary' : /write test questions/i.test(sys) ? 'questions' : /KnowBot Builder/.test(sys) ? 'setup' : 'chat';
+      const kind = /You draft help answers/.test(sys) ? 'draft' : /You select lines/.test(sys) ? 'select' : /summari[sz]e/i.test(sys) ? 'summary' : /write test questions/i.test(sys) ? 'questions' : /KnowBot Builder/.test(sys) ? 'setup' : 'chat';
       calls.push({ kind, at: Date.now(), stream: !!body.stream, user: user.slice(0, 400) });
       if (/\bFAIL\b/.test(user) || (kind !== 'select' && /\bFAIL\b/.test(all))) return json(500, { error: { message: 'injected failure' } });
       if (/\bSLOW\b/.test(user)) {
@@ -320,7 +335,8 @@ export async function startFakeLLM({ host = '127.0.0.1', slowMs = 9000, model = 
         if (res.destroyed) return;
       }
       let content;
-      if (kind === 'select') content = selectReply(messages);
+      if (kind === 'draft') content = draftReply(messages);
+      else if (kind === 'select') content = selectReply(messages);
       else if (kind === 'summary') content = summaryReply(messages);
       else if (kind === 'questions') content = questionsReply(messages);
       else if (kind === 'setup') content = await setupReply(messages);

@@ -143,6 +143,75 @@
     <div class="kb-answer" id="kb-answer" hidden aria-live="polite"></div>
   </section>
 
+  <section class="kb-card" id="kb-qs" hidden aria-labelledby="kb-qs-t">
+    <div class="kb-card-head kb-split">
+      <div>
+        <span class="kb-eyebrow">Next · Before you go live</span>
+        <h2 id="kb-qs-t">Check your bot against the questions shoppers ask most</h2>
+      </div>
+      <span class="kb-chip" id="kb-qs-chip" hidden></span>
+    </div>
+    <div id="kb-qs-intro">
+      <p class="kb-p">Your bot is asked 100 questions shoppers often ask. When it can't answer one, you get a suggested answer from your store's own information to check and complete. Nothing is added to your bot until you approve it.</p>
+      <details class="kb-pick" id="kb-qs-pick">
+        <summary>Choose the questions · <span id="kb-qs-pick-n">100</span> chosen</summary>
+        <div class="kb-pick-body">
+          <ul class="kb-cats" id="kb-qs-cats"></ul>
+          <label class="kb-label" for="kb-qs-custom">Add your own questions, one per line (up to 50)</label>
+          <textarea id="kb-qs-custom" class="kb-ta" rows="3" aria-describedby="kb-qs-custom-n" placeholder="Do you engrave orders?"></textarea>
+          <p class="kb-small" id="kb-qs-custom-n">0 of 50</p>
+        </div>
+      </details>
+      <div class="kb-row">
+        <button type="button" class="kb-btn" id="kb-qs-start">Start</button>
+        <span class="kb-hint">Takes a few minutes. You can leave this page while it runs.</span>
+      </div>
+    </div>
+    <div id="kb-qs-running" hidden>
+      <div class="kb-learn-top">
+        <b><span class="kb-pulse-dot" aria-hidden="true"></span><span id="kb-qs-run-t">Asking your bot</span></b>
+        <span class="kb-mono" id="kb-qs-run-n">0 / 0</span>
+      </div>
+      <div class="kb-bar kb-bar-lg kb-bar-live" role="progressbar" aria-label="Questions asked" id="kb-qs-bar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+      <p class="kb-small" id="kb-qs-run-sub">Starting…</p>
+      <div class="kb-row"><button type="button" class="kb-btn kb-btn-2" id="kb-qs-cancel">Cancel</button></div>
+    </div>
+    <div id="kb-qs-review" hidden>
+      <p class="kb-note" id="kb-qs-stopped" hidden></p>
+      <div class="kb-tabs" role="group" aria-label="Show" id="kb-qs-tabs"></div>
+      <div class="kb-qs-tools">
+        <label class="kb-sr" for="kb-qs-search">Search the questions</label>
+        <input id="kb-qs-search" type="search" class="kb-input" placeholder="Search the questions" autocomplete="off">
+      </div>
+      <div class="kb-bulk" id="kb-qs-bulk">
+        <button type="button" class="kb-btn kb-btn-2" id="kb-qs-approve-all" hidden>Approve all without blanks</button>
+        <button type="button" class="kb-btn kb-btn-2" id="kb-qs-again">Run again</button>
+      </div>
+      <div class="kb-confirm" id="kb-qs-confirm" role="alertdialog" aria-labelledby="kb-qs-confirm-t" aria-describedby="kb-qs-confirm-p" hidden>
+        <b id="kb-qs-confirm-t">Add answers to your bot?</b>
+        <p class="kb-small" id="kb-qs-confirm-p"></p>
+        <div class="kb-row">
+          <button type="button" class="kb-btn" id="kb-qs-confirm-go">Add</button>
+          <button type="button" class="kb-btn kb-btn-2" id="kb-qs-confirm-no">Cancel</button>
+        </div>
+      </div>
+      <div id="kb-qs-list"></div>
+      <div class="kb-row"><button type="button" class="kb-btn kb-btn-2" id="kb-qs-more" hidden>Show more</button></div>
+    </div>
+    <div class="kb-undo" id="kb-qs-undo" hidden>
+      <span id="kb-qs-undo-t" role="status"></span>
+      <button type="button" class="kb-link-btn" id="kb-qs-undo-go">Undo</button>
+    </div>
+  </section>
+
+  <section class="kb-card" id="kb-added" hidden aria-labelledby="kb-added-t">
+    <div class="kb-card-head">
+      <h2 id="kb-added-t">Answers you added <span class="kb-count" id="kb-added-n">0</span></h2>
+      <p class="kb-p">Your bot answers from these. Edit or remove them any time.</p>
+    </div>
+    <ul class="kb-added" id="kb-added-list"></ul>
+  </section>
+
   <section class="kb-card" id="kb-status" hidden aria-labelledby="kb-status-t">
     <h2 id="kb-status-t">Go live on your store</h2>
     <ul class="kb-list" id="kb-list"></ul>
