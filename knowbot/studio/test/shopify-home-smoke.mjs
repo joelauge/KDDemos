@@ -284,6 +284,8 @@ try {
     await waitFor(A.page, () => /Not in your store|Answered/.test(document.querySelector('#kb-answer .kb-chip')?.textContent || '') && /weather/i.test(document.querySelector('#kb-answer .kb-a-q')?.textContent || ''), null, 30000);
     const a2 = await A.page.evaluate(() => ({ chip: document.querySelector('#kb-answer .kb-chip')?.textContent, text: document.querySelector('#kb-answer .kb-a-text')?.textContent, refused: document.getElementById('kb-answer').classList.contains('is-refused') }));
     check('the off-topic test is refused, and says so', a2.refused && /Not in your store/.test(a2.chip), JSON.stringify(a2));
+    const whole = await A.page.evaluate(() => [...document.getElementById('kb-answer').childNodes].map((n) => n.textContent).join(' | '));
+    check('a refused answer shows no stray "null" or "undefined"', !/\b(null|undefined)\b/.test(whole), whole);
     await A.page.locator('#kb-try').screenshot({ path: path.join(SHOTS, '3-try-refused-desktop.png') });
     for (const [theme, viewport, name] of [['light', PHONE, '3-done-phone'], ['dark', DESKTOP, '3-done-desktop-dark'], ['dark', PHONE, '3-done-phone-dark']]) {
       const P = await open(SHOP, { theme, viewport });

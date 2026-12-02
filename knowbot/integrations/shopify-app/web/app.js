@@ -367,7 +367,8 @@ async function ask(question) {
     const refused = !!j.refused;
     out.classList.toggle('is-refused', refused);
     const cites = Array.isArray(j.citations) ? j.citations : [];
-    out.replaceChildren(
+    // (replaceChildren prints a null as the word "null": every part goes through filter(Boolean))
+    out.replaceChildren(...[
       el('p', { class: 'kb-a-q', text: q }),
       el('span', { class: `kb-chip ${refused ? '' : 'is-done'}`, text: refused ? 'Not in your store, so it says so' : `Answered from ${cites.length} ${cites.length === 1 ? 'source' : 'sources'}` }),
       // the products first (each card opens its product page), then the answer's text, then its sources
@@ -376,7 +377,7 @@ async function ask(question) {
       ...(cites.length ? [el('ol', { class: 'kb-srcs', 'aria-label': 'Sources' }, ...cites.slice(0, 6).map((c, i) => {
         const t = `${c.title || c.file || 'Source'}${c.section ? `, "${c.section}"` : ''}`;
         return el('li', {}, el('span', { class: 'kb-n', text: String(c.n || i + 1) }), c.url ? el('a', { href: c.url, target: '_blank', rel: 'noopener', text: t }) : el('span', { class: 'kb-s-t', text: t }));
-      }))] : []));
+      }))] : [])].filter(Boolean));
   } catch (e) {
     out.replaceChildren(el('p', { class: 'kb-a-q', text: q }), el('p', { class: 'kb-a-text', text: e.message }));
   } finally { go.disabled = false; }
