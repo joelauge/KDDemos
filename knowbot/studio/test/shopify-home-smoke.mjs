@@ -9,15 +9,20 @@
 //      from N items" follows the ticks
 //   3. Step 2, building: live per-type progress, items read, atoms, product cards, "Just read", "You can leave this
 //      page"; a reload mid-build picks the import up
-//   4. Done: the summary, the knowledge map, Try your bot (an answer with its sources, then an off-topic refusal), Go
-//      live on your store (the theme editor's app embed, plan and billing, sale tracking)
-//   5. A storefront password: Step 1 says so; a Build's import fails and says how to fix it; Check again after it is
-//      off imports the store
+//   The store is a development store: its storefront password is on. The import reads Shopify's Admin API, so the
+//   password never stops it and no password banner shows on the normal path.
+//   4. Done: the summary, the knowledge map, Try your bot while the store is private (an answer with its sources, then
+//      an off-topic refusal), Go live on your store: "Waiting for your store to open" (Private) above the theme
+//      editor's app embed, plan and billing, sale tracking; the store's chat bubble says only "Chat opens when the store
+//      opens."; then the password goes off: "Live", and the chat bubble answers
+//   5. An install without the read access (the storefront fallback) and a storefront password: Step 1 says so; a
+//      Build's import fails and says how to fix it; Check again after it is off imports the store
 //   Each state: desktop 1280 and phone 390 (no horizontal scroll), light and dark, axe (WCAG A/AA), no em dashes, no
 //   generic Studio steps (no website address, no embed code, no checkout).
 //
 //   npm run shopify:home:smoke            # SHOTS=<dir> keeps the screenshots somewhere else (default: a temp dir)
 import path from 'node:path';
+import http from 'node:http';
 import { promises as fsp } from 'node:fs';
 import { createRequire } from 'node:module';
 import { startDevServer } from './dev-server.mjs';
@@ -34,6 +39,38 @@ const check = (name, ok, detail = '') => { console.log(`  [${ok ? 'ok  ' : 'FAIL
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DESKTOP = { width: 1280, height: 900 }, PHONE = { width: 390, height: 844 };
 const SCOPES = 'write_pixels,read_customer_events,read_products,read_content,read_legal_policies';
+const OLD_SCOPES = 'write_pixels,read_customer_events'; // an install from before the read scopes: the storefront fallback
+/** Lumen Bikes in Shopify's Admin API: 5 products (7 variants), 2 collections, 3 pages, 4 blog posts, 4 policies. */
+function bikeContent() {
+  const v = (title, price, extra = {}) => ({ title, sku: `LB-${title.replace(/\W+/g, '').toUpperCase()}`, price: String(price), compareAtPrice: null, availableForSale: true, inventoryPolicy: 'DENY', inventoryQuantity: 4, ...extra });
+  const p = (n, title, handle, desc, variants, extra = {}) => ({ id: `gid://shopify/Product/${n}`, title, handle, descriptionHtml: `<p>${desc}</p>`, vendor: 'Lumen', productType: 'Bikes', tags: ['bikes'],
+    options: variants.length > 1 ? [{ name: 'Size', values: variants.map((x) => x.title) }] : [], featuredMedia: null, onlineStoreUrl: null, variants, ...extra });
+  return {
+    products: [
+      p(1, 'Trail Pro', 'trail-pro', 'A carbon trail bike with a lifetime frame warranty.', [v('M', 1299), v('L', 1299)]),
+      p(2, 'Commuter Lite', 'commuter-lite', 'An aluminium city bike with mudguards and a rack.', [v('M', 799), v('L', 799)]),
+      p(3, 'E-City', 'e-city', 'An electric city bike with a 60 km range.', [v('Default Title', 2199)]),
+      p(4, 'Kids 16', 'kids-16', 'A light 16 inch bike for ages 4 to 6.', [v('Default Title', 249)]),
+      p(5, 'Gravel X', 'gravel-x', 'A steel gravel bike for long days off road.', [v('Default Title', 1499)]),
+    ],
+    collections: [
+      { id: 'gid://shopify/Collection/1', title: 'City bikes', handle: 'city', descriptionHtml: '<p>Bikes for towns.</p>', products: ['commuter-lite', 'e-city'] },
+      { id: 'gid://shopify/Collection/2', title: 'Off road', handle: 'off-road', descriptionHtml: '<p>Bikes for trails.</p>', products: ['trail-pro', 'gravel-x'] },
+    ],
+    pages: [
+      { id: 'gid://shopify/Page/1', title: 'About Lumen Bikes', handle: 'about', body: '<p>We build bikes in Portland.</p>' },
+      { id: 'gid://shopify/Page/2', title: 'FAQ', handle: 'faq', body: '<h2>Do you ship to Canada?</h2><p>Yes, we ship to Canada for a flat $25 fee.</p>' },
+      { id: 'gid://shopify/Page/3', title: 'Bike fitting', handle: 'fitting', body: '<p>Book a free fitting at our Portland shop.</p>' },
+    ],
+    articles: Array.from({ length: 4 }, (_, i) => ({ id: `gid://shopify/Article/${i + 1}`, title: `Riding tip ${i + 1}`, handle: `riding-tip-${i + 1}`, body: `<p>Tip ${i + 1}: check your tyre pressure weekly.</p>`, tags: ['tips'], blog: { title: 'Journal', handle: 'journal' } })),
+    policies: [
+      { type: 'REFUND_POLICY', title: 'Refund policy', body: '<p>Unridden bikes can be returned within 30 days of delivery for a full refund.</p>' },
+      { type: 'SHIPPING_POLICY', title: 'Shipping policy', body: '<p>We ship in 2 business days.</p>' },
+      { type: 'PRIVACY_POLICY', title: 'Privacy policy', body: '<p>We never sell your data.</p>' },
+      { type: 'TERMS_OF_SERVICE', title: 'Terms of service', body: '<p>These terms apply to every order.</p>' },
+    ],
+  };
+}
 
 let browser, dev;
 const contexts = [];
@@ -82,7 +119,9 @@ try {
   const SHOP = 'lumen-bikes.myshopify.com', LOCK = 'lumen-dev.myshopify.com', NOPLAN = 'no-plan.myshopify.com';
   for (const [s, name] of [[SHOP, 'Lumen Bikes'], [LOCK, 'Lumen Bikes (dev)'], [NOPLAN, 'No Plan Shop']]) { F.shop(s).name = name; F.shop(s).scope = SCOPES; F.shop(s).primaryDomain = s.replace('.myshopify.com', '.example'); }
   F.shop(SHOP).primaryDomain = 'lumen-bikes.example';
-  F.shop(SHOP).counts = { products: 5, variants: 7, collections: 2, pages: 3, articles: 4, policies: ['REFUND_POLICY', 'SHIPPING_POLICY', 'PRIVACY_POLICY', 'TERMS_OF_SERVICE'] };
+  F.shop(SHOP).content = bikeContent();
+  F.shop(LOCK).scope = OLD_SCOPES;
+  check('the store has its storefront password on (a development store)', F.shop(SHOP).password === true);
   F.shop(SHOP).subscription = F.activeSub({ trialDays: 14, name: 'Pro' });
   F.shop(LOCK).subscription = F.activeSub({ trialDays: 14, name: 'Pro' });
 
@@ -110,6 +149,8 @@ try {
     check('details: variants, policy names', rows[0][3] === '7 variants' && rows[4][3] === 'Returns, Shipping, Privacy, Terms', JSON.stringify(rows.map((r) => r[3])));
     check('every type is ticked', rows.every((r) => r[2]));
     check('"Build your bot from 18 items"', (await text(A.page, '#kb-build-go')) === 'Build your bot from 18 items', await text(A.page, '#kb-build-go'));
+    check('the storefront password does not stop it: no password banner, Build is on', !(await visible(A.page, '#kb-locked')) && !(await A.page.locator('#kb-build-go').isDisabled()));
+    check('it learns what the store publishes, through Shopify', /learns only what Lumen Bikes publishes/.test(await text(A.page, '#kb-scan-sub')), await text(A.page, '#kb-scan-sub'));
     check('no website address is asked for', !(await A.page.locator('input[type="url"], input[name*="url" i]').count()));
     await hygiene(A.page, 'step 1');
     await axe(A.page, 'step 1, light');
@@ -130,7 +171,7 @@ try {
 
   console.log('3. Step 2: building, live');
   {
-    dev.shop.setDelay(450); // a slower storefront, so the live view can be watched
+    F.shop(SHOP).pageSize = 1; F.shop(SHOP).delayMs = 500; // one item per Admin API read, slowly, so the live view can be watched
     await A.page.locator('#kb-build-go').click();
     check('the live view shows', await waitFor(A.page, () => !document.getElementById('kb-run').hidden, null, 30000));
     // a reload (here: the page opened again, at phone width) picks the running import up
@@ -143,7 +184,7 @@ try {
     const run = await A.page.evaluate(() => ({ title: document.getElementById('kb-run-t').textContent, read: document.getElementById('kb-run-read').textContent, of: document.getElementById('kb-run-of').textContent,
       kinds: [...document.querySelectorAll('#kb-run-kinds li')].map((l) => l.innerText.replace(/\s+/g, ' ')), recent: document.querySelectorAll('#kb-run-recent .kb-r-t').length, hidden: document.getElementById('kb-run').hidden,
       leave: document.querySelector('.kb-leave').textContent, time: document.getElementById('kb-run-time').textContent }));
-    check('still building (the storefront is slow)', !run.hidden, JSON.stringify(run));
+    check('still building (Shopify answers slowly here)', !run.hidden, JSON.stringify(run));
     check('the shop is named in the title', /Lumen Bikes/.test(run.title), run.title);
     check('items read of the total', Number(run.read) > 0 && /of \d+/.test(run.of), `${run.read}${run.of}`);
     check('per-type rows with done / total (the types the storefront has)', run.kinds.length >= 3 && run.kinds.every((k) => /\d+ \/ [1-9]\d*/.test(k)), run.kinds.join(' | '));
@@ -157,7 +198,7 @@ try {
     await noScroll(P.page, 'building');
     await shot(P.page, '2-building-phone');
     await P.context.close();
-    dev.shop.setDelay(0);
+    F.shop(SHOP).delayMs = 0;
   }
 
   console.log('4. Done: the summary, Try your bot, Go live on your store');
@@ -173,7 +214,10 @@ try {
     check('the knowledge map: one square per item', d.map >= Number(d.read), `${d.map} squares`);
     check('the legend: ingested items per type', d.legend.length >= 3 && d.legend.some((l) => /^Products\d+$/.test(l)) && !d.legend.some((l) => /\D0$/.test(l)), d.legend.join(' | '));
     check('Try your bot: questions about the store\'s own products and policies, and an off-topic test', d.sugs.some((s) => /Trail Pro|Commuter|E-City|Kids|Gravel/.test(s)) && d.sugs.some((s) => /return policy/.test(s)) && d.sugs.some((s) => /^Off-topic test/.test(s)), d.sugs.join(' | '));
-    check('Go live: theme, plan and billing, sale tracking, your bot', d.steps.length === 4 && /Turn on in your theme/.test(d.steps[0]) && /Chat and search/.test(d.steps[0]) && /Plan and billing.*Pro.*Billed through Shopify/.test(d.steps[1]) && /Sale tracking.*Done/.test(d.steps[2]), d.steps.join(' | '));
+    check('every item imported: as many as step 1 counted', Number(d.read) === 18, d.read);
+    check('Go live: the store\'s state, theme, plan and billing, sale tracking, your bot', d.steps.length === 5 && /Turn on in your theme/.test(d.steps[1]) && /Chat and search/.test(d.steps[1]) && /Plan and billing.*Pro.*Billed through Shopify/.test(d.steps[2]) && /Sale tracking.*Done/.test(d.steps[3]), d.steps.join(' | '));
+    check('"Waiting for your store to open", Private', /^Waiting for your store to open Your bot goes live when you remove the password\. Private$/.test(d.steps[0]), d.steps[0]);
+    check('no password banner and no Check again on the normal path', !(await visible(A.page, '#kb-locked')));
     check('the theme editor deep link (app embed on)', d.links.some((h) => /lumen-bikes\.myshopify\.com\/admin\/themes\/current\/editor\?context=apps.*activateAppId=/.test(h)), d.links.join(' '));
     check('Manage plan: Shopify\'s plan page', d.links.some((h) => /admin\.shopify\.com\/store\/lumen-bikes\/charges\/knowbot\/pricing_plans/.test(h)));
     await hygiene(A.page, 'done');
@@ -205,13 +249,71 @@ try {
         await P.page.locator('#kb-try').screenshot({ path: path.join(SHOTS, '3-try-answer-phone.png') });
       }
       await shot(P.page, name);
+      await P.page.locator('#kb-status').screenshot({ path: path.join(SHOTS, name.replace('3-done', '3-golive-private') + '.png') });
       await P.context.close();
     }
     check('no unexpected errors on the page', !A.errors.length, A.errors.join(' | '));
     check('no "Loading" line left once loaded', !(await visible(A.page, '#kb-msg')));
+    await A.page.locator('#kb-status').screenshot({ path: path.join(SHOTS, '3-golive-private-desktop.png') });
   }
 
-  console.log('5. A storefront password');
+  console.log('4b. The store\'s chat bubble while the store is private, then the store opens');
+  {
+    const botId = (await (await fetch(`${dev.url}/api/shopify/status`, { headers: { authorization: `Bearer ${signSessionToken({ shop: SHOP, clientId: F.clientId, secret: F.clientSecret })}` } })).json()).bot.id;
+    // the store's home page with the theme app embed's one line (a local page: the browser's private-network rules)
+    const home = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lumen Bikes</title></head><body style="font-family:system-ui;margin:0;padding:24px"><h1>Lumen Bikes</h1><p>Bikes for trails and towns.</p>
+        <script type="module" src="${dev.url}/lib/embed.js" data-bot="${botId}" data-api="${dev.url}" data-chat="on" data-voice="off" data-homepage="off" data-via="shopify-app"></script></body></html>`); });
+    await new Promise((r) => home.listen(0, '127.0.0.1', r));
+    const homeUrl = `http://127.0.0.1:${home.address().port}/`;
+    const storePage = async (theme, viewport) => {
+      const context = await browser.newContext({ viewport, deviceScaleFactor: 2, colorScheme: theme });
+      contexts.push(context);
+      const page = await context.newPage();
+      await page.goto(homeUrl, { waitUntil: 'load' });
+      await page.waitForSelector('.kb-launcher', { timeout: 15000 });
+      await page.click('.kb-launcher');
+      await page.fill('.kb-input', 'How much is the Trail Pro?');
+      await page.press('.kb-input', 'Enter');
+      await page.waitForSelector('.kb-msg.kb-bot.kb-private, .kb-msg.kb-bot.kb-error, .kb-msg.kb-bot:not(.kb-pending):not(.kb-greet) .kb-actions', { timeout: 30000 }).catch(() => null);
+      await page.waitForTimeout(700); // the panel's opening transition
+      return { context, page };
+    };
+    for (const [theme, viewport, name] of [['light', DESKTOP, '5-widget-private-desktop'], ['dark', PHONE, '5-widget-private-phone-dark']]) {
+      const W = await storePage(theme, viewport);
+      const said = await W.page.evaluate(() => [...document.querySelectorAll('.kb-msg.kb-bot:not(.kb-greet)')].pop()?.innerText || '');
+      check(`the chat bubble says only "Chat opens when the store opens." (${name})`, said.trim() === 'Chat opens when the store opens.', said);
+      check(`a neutral line, not an error (${name})`, await W.page.locator('.kb-msg.kb-private').count() === 1 && await W.page.locator('.kb-msg.kb-error').count() === 0);
+      check(`nothing about the store's products leaks (${name})`, !/Trail Pro.*(\$|USD|1,?299)|carbon/i.test(said));
+      if (viewport === PHONE) await noScroll(W.page, name);
+      await W.page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+      await W.context.close();
+    }
+    // the merchant removes the password: within the next check the bot is live, with no action in the app
+    F.shop(SHOP).password = false;
+    const O = await open(SHOP);
+    await waitFor(O.page, () => !document.getElementById('kb-done').hidden, null, 15000);
+    const row = await O.page.locator('#kb-store-state').innerText();
+    check('"Live" once the store opens (no action in the app)', /Your store is open/.test(row) && /Live$/.test(row.trim()), row);
+    await hygiene(O.page, 'live');
+    await axe(O.page, 'live, light');
+    await O.page.locator('#kb-status').screenshot({ path: path.join(SHOTS, '3-golive-live-desktop.png') });
+    for (const [theme, viewport, name] of [['dark', DESKTOP, '3-golive-live-desktop-dark'], ['light', PHONE, '3-golive-live-phone'], ['dark', PHONE, '3-golive-live-phone-dark']]) {
+      const P = await open(SHOP, { theme, viewport });
+      await waitFor(P.page, () => !document.getElementById('kb-done').hidden, null, 15000);
+      if (viewport === PHONE) await noScroll(P.page, name);
+      if (theme === 'dark' && viewport === DESKTOP) await axe(P.page, 'live, dark');
+      await P.page.locator('#kb-status').screenshot({ path: path.join(SHOTS, `${name}.png`) });
+      await P.context.close();
+    }
+    const W = await storePage('light', DESKTOP);
+    const said = await W.page.evaluate(() => [...document.querySelectorAll('.kb-msg.kb-bot:not(.kb-greet)')].pop()?.innerText || '');
+    check('the chat bubble answers once the store is open', !/Chat opens when the store opens/.test(said) && said.length > 10, said.slice(0, 160));
+    await W.page.screenshot({ path: path.join(SHOTS, '5-widget-live-desktop.png') });
+    await W.context.close();
+    home.closeAllConnections?.(); home.close();
+  }
+
+  console.log('5. An install without the read access: the storefront fallback, and its password');
   {
     dev.shop.setLocked(true);
     const L = await open(LOCK);

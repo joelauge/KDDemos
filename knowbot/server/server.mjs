@@ -147,7 +147,9 @@ export function createKnowBotServer(opts = {}) {
     // tracked links for the Studio's own "send me this" sends (server/leads.mjs), made by the developer API like proof links
     linkTracker: (req, trialId, channel) => devapi.linkTracker(req, trialId, channel),
     // a Studio answer's public proof link (/p/<id>) for what it sends, made by the developer API (created below)
-    proofLink: (req, trialId, a) => devapi.proofLink(req, trialId, a), ...(opts.studio || {}) });
+    proofLink: (req, trialId, a) => devapi.proofLink(req, trialId, a),
+    // the Shopify app's Try your bot: the bot's answer as its owner asks it (works while the store is private)
+    shopifyTry: (trialId, question) => devapi.ownerAnswer(trialId, question), ...(opts.studio || {}) });
 
   // a launched bot whose files live in its customer's own KnowDrive store (server/kdaccount.mjs): the registry's owned
   // buckets search that store through the customer's sign-in, which the Studio holds (sealed) for that bot

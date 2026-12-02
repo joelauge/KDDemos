@@ -13,6 +13,9 @@
 //   https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance                          compliance webhooks, 401
 //   https://shopify.dev/docs/apps/build/security/app-server/set-up-iframe-protection               frame-ancestors
 //   https://shopify.dev/docs/api/app-home/v1.1/app-bridge-web-components                           App Bridge script + meta
+//   https://shopify.dev/docs/api/admin-graphql/2026-10/queries/onlineStore                        storefront password
+//   https://shopify.dev/docs/api/admin-graphql/2026-10/objects/OnlineStorePasswordProtection      (passwordProtection.enabled)
+//   https://shopify.dev/docs/api/usage/limits#rate-limits                                         query cost, THROTTLED
 //
 // How it fits together
 //   App home   GET /api/shopify/app (the app's application_url). A small page with App Bridge; it asks App Bridge for an
@@ -28,32 +31,40 @@
 //              open and on the hourly sweep. Without Partner API credentials the Admin API's
 //              currentAppInstallation.activeSubscriptions is read instead (a development fallback). A failed read never
 //              changes what is on record (a paying merchant is never paused by an outage).
-//   Build      POST /api/shopify/build: with an active plan, a KnowBot bot is made from the store (the same website
-//              import as the Studio, on the shop's storefront domain), linked to the shop, its id written into the app's
+//   Build      POST /api/shopify/build: with an active plan, a KnowBot bot is made from the store (read from the Admin
+//              API by server/shopifyimport.mjs, run as the Studio's website import job: same files, stages, progress,
+//              product cards; every item cites its storefront URL on the primary domain; an install without the read
+//              scopes reads the storefront instead, as before), linked to the shop, its id written into the app's
 //              app-data metafields (knowbot.bot_id, knowbot.api_base) for the theme app embed, and the web pixel
 //              connected (webPixelCreate with {botId, apiBase}). The answer carries a signed Studio link.
-//   Plan       GET /api/shopify/plan: before Build, what the import will read from the storefront, by kind (the
-//   (import)   import's own finder with planOnly: nothing is read, written or charged), or `locked` when the storefront
-//              is behind Shopify's storefront password. Cached per shop.
+//   Plan       GET /api/shopify/plan: before Build, what the import will read, by type: Admin API counts with the
+//   (import)   import's own filters (so step 1 and the imported totals agree), else the storefront finder (planOnly);
+//              `locked` only when the import must read the storefront and it is behind its password. Cached per shop.
+//   Private    While the store has its storefront password (Admin API onlineStore.passwordProtection.enabled, read on
+//              every app open, on Build, every 5 minutes while it is on, and when a visitor's request finds the state
+//              older than 5 minutes), the bot is private: its public endpoints refuse (server/devapi.mjs resolveTarget,
+//              403 bot_private, "Chat opens when the store opens."). It goes live by itself when the password comes off.
+//   Try        POST /api/shopify/try {question}: the app home's Try your bot, with the ID token (works while private).
 //   Status     GET /api/shopify/status: the app home's live view, polled every 2 s while the import runs: the session's
 //              status plus the bot's import (per-kind done/total, files by stage, atoms, recent pages, failures, error;
-//              read from the Studio's persisted job, so a reload or a server restart picks it up) and `ask`, the bot's
-//              public website-chat path for "Try your bot" (no key: the same endpoint the store's chat bubble uses).
-//   Import     POST /api/shopify/import {types?}: imports the store again into its bot (after a failed import, or once
-//              the storefront password is off). Build and Import take {types}: the types the merchant ticked.
+//              read from the Studio's persisted job, so a reload or a server restart picks it up) and `ask`, the app's
+//              own route for "Try your bot" (POST /api/shopify/try).
+//   Import     POST /api/shopify/import {types?}: imports the store again into its bot (Admin API again; the new
+//              import replaces the bot's earlier store files once its first batch is in). Build and Import take {types}: the types the merchant ticked.
 //              Both routes take the same ID token as the others and are limited per shop.
 //   Webhooks   POST /api/shopify/webhooks (X-Shopify-Hmac-Sha256 over the raw body with the client secret; 401 when it
 //              does not verify): app/uninstalled, customers/data_request, customers/redact, shop/redact.
 //
 // State: one record per shop in KnowBot's knowDrive store (`state` adapter, server/trials.mjs), never searchable:
-//   { v, shop, shopId, name, storefront, botId, lastBotId, token (sealed), scope, installedAt, uninstalledAt, plan,
-//     planCheckedAt, pixelId, metafieldAt, linkedAt, dataRequests: [{id, at, count}] }
+//   { v, shop, shopId, name, storefront, currency, botId, lastBotId, token (sealed), scope, installedAt, uninstalledAt, plan,
+//     planCheckedAt, pixelId, metafieldAt, linkedAt, private: {on, at}, importVia: admin|storefront, dataRequests: [{id, at, count}] }
 // The bot side (the Studio's T.flags.shopify and T.flags.billing {via:'shopify'}) is written through the `bots` hooks.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sealKey, openKey } from './providers.mjs';
+import { importShopifyAdmin, countAll, kindsAllowed, ADMIN_KINDS, AdminImportError } from './shopifyimport.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WEB_DIR = path.resolve(__dirname, '..', 'integrations', 'shopify-app', 'web');
@@ -199,7 +210,7 @@ export function planStateOf(sub, { nowMs = Date.now(), source = 'partner' } = {}
  * @param {Function} [o.fetch]               fetch (tests: a fake Shopify)
  */
 export function createShopify({ env = {}, log = () => {}, now = () => Date.now(), secret = 'knowbot-local-dev', state, bots, fetch: fetchImpl = globalThis.fetch,
-  storefrontUrl = (host) => `https://${host}` } = {}) {
+  storefrontUrl = (host) => `https://${host}`, sleep = (ms, signal) => new Promise((resolve) => { const t = setTimeout(resolve, ms); signal?.addEventListener?.('abort', () => { clearTimeout(t); resolve(); }, { once: true }); }) } = {}) {
   const cfg = shopifyConfigOf(env);
   const adminUrl = (shop, p) => `${cfg.adminBase ? `${cfg.adminBase}/${shop}` : `https://${shop}`}${p}`;
 
@@ -277,6 +288,143 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     return j.data;
   }
 
+  /**
+   * One Admin GraphQL read for the import, throttle-aware (https://shopify.dev/docs/api/usage/limits#rate-limits): a
+   * THROTTLED answer waits until the bucket has the query's cost again (extensions.cost.throttleStatus: restoreRate per
+   * second), up to 6 tries; an answer that leaves the bucket below the last query's cost waits before the next one.
+   * Each try runs under the shop's lock with its record read fresh (a token refresh is never raced). ACCESS_DENIED (a
+   * scope the shop has not granted) → AdminImportError access_denied.
+   */
+  async function gql(shop, query, variables = {}, { signal } = {}) {
+    for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) throw new AdminImportError('aborted', 'aborted');
+      const j = await withLock(shop, async () => {
+        const rec = await state.get(shop);
+        if (!rec || rec.uninstalledAt) throw new AdminImportError('no_shop', 'The app is not installed on this store.');
+        const token = await accessToken(rec);
+        if (!token) throw new AdminImportError('no_token', 'Open the KnowBot app in your Shopify admin again to reconnect it.');
+        let res;
+        try {
+          res = await fetchImpl(adminUrl(shop, `/admin/api/${cfg.apiVersion}/graphql.json`), { method: 'POST', headers: { 'content-type': 'application/json', 'x-shopify-access-token': token },
+            body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(30000) });
+        } catch (e) { throw new AdminImportError('upstream', `Shopify did not answer (${e.name === 'TimeoutError' ? 'timed out' : 'network'}).`); }
+        if (res.status === 401) { rec.token = null; await state.put(rec); throw new AdminImportError('no_token', 'Open the KnowBot app in your Shopify admin again to reconnect it.'); }
+        if (res.status === 429 || res.status >= 500) return { retry: true, status: res.status, wait: Math.min(10000, (Number(res.headers.get('retry-after')) || 1) * 1000) };
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body) throw new AdminImportError('upstream', `Shopify Admin API error (HTTP ${res.status}).`);
+        return body;
+      });
+      const cost = j?.extensions?.cost, ts = cost?.throttleStatus;
+      const errs = Array.isArray(j?.errors) ? j.errors : j?.errors ? [{ message: String(j.errors) }] : [];
+      const throttled = j?.retry || errs.some((e) => e?.extensions?.code === 'THROTTLED');
+      if (throttled) {
+        if (attempt >= 5) throw new AdminImportError('upstream', 'Shopify is busy. Try again in a minute.');
+        const need = Number(cost?.requestedQueryCost) || 50, have = Number(ts?.currentlyAvailable) || 0, rate = Number(ts?.restoreRate) || 50;
+        const wait = j?.retry ? j.wait : Math.min(10000, Math.max(100, Math.ceil(((need - have) / rate) * 1000)));
+        log(`[shopify] ${shop}: throttled, waiting ${wait} ms`);
+        await sleep(wait, signal);
+        continue;
+      }
+      if (errs.some((e) => e?.extensions?.code === 'ACCESS_DENIED' || /access denied/i.test(String(e?.message || '')))) throw new AdminImportError('access_denied', 'The app has not been granted the access this needs.');
+      if (errs.length) throw new AdminImportError('upstream', `Shopify Admin API error: ${String(errs[0]?.message || '').slice(0, 160)}`);
+      // the bucket is low: let it refill to this query's cost before the next one
+      if (ts && Number(ts.currentlyAvailable) < Number(cost.requestedQueryCost || 0) && Number(ts.restoreRate) > 0) {
+        await sleep(Math.min(10000, Math.ceil(((Number(cost.requestedQueryCost) - Number(ts.currentlyAvailable)) / Number(ts.restoreRate)) * 1000)), signal);
+      }
+      return j.data;
+    }
+  }
+
+  /** The import reads from the Admin API when the shop granted every scope the ticked kinds need (else the storefront). */
+  function adminCovers(rec, kinds) {
+    const allowed = new Set(kindsAllowed(rec?.scope));
+    return ADMIN_KINDS.filter((k) => !kinds || kinds.includes(k)).every((k) => allowed.has(k));
+  }
+  const sourceFor = (rec, kinds) => (adminCovers(rec, kinds) ? { type: 'shopify-admin', shop: rec.shop } : null);
+  /**
+   * The bot's import reader for this shop (trials.mjs runs it as the website import job: importStore's contract). It
+   * reads the Admin API; a scope the shop never granted (an install from before the read scopes) falls back to the
+   * storefront import (`fallback`, importStore) before anything is written, and says so on the shop's record.
+   */
+  function adminReader(shop, { fallback }) {
+    return async (url, opts = {}) => {
+      const rec = await state.get(shop);
+      if (!rec || rec.uninstalledAt) throw Object.assign(new Error('The app is not installed on this store.'), { code: 'upstream' });
+      const base = storefrontUrl(rec.storefront || rec.shop);
+      const citeBase = `https://${rec.storefront || rec.shop}`;
+      let wrote = false;
+      const onFiles = opts.onFiles ? async (b) => { wrote = true; return opts.onFiles(b); } : null;
+      const note = async (via) => withLock(shop, async () => { const r = await state.get(shop); if (r && r.importVia !== via) { r.importVia = via; await state.put(r); } });
+      try {
+        const r = await importShopifyAdmin({ gql: (q, v) => gql(shop, q, v, { signal: opts.signal }), base: citeBase, name: rec.name || null, currency: rec.currency || null,
+          scope: rec.scope, kinds: opts.kinds ? [...opts.kinds] : null, signal: opts.signal, onEvent: opts.onEvent, onFiles, remainingBytes: opts.remainingBytes ?? Infinity,
+          skip: opts.skip || null, batchFiles: opts.batchFiles || 40 });
+        await note('admin').catch(() => {});
+        return r;
+      } catch (e) {
+        if (e?.code !== 'access_denied' || wrote || typeof fallback !== 'function') throw e;
+        log(`[shopify] ${shop}: Admin API read refused (scope missing); importing from the storefront instead`);
+        await note('storefront').catch(() => {});
+        return fallback(base, opts);
+      }
+    };
+  }
+
+  // ---- the store's password (private until the store opens)
+  // https://shopify.dev/docs/api/admin-graphql/2026-10/queries/onlineStore: onlineStore.passwordProtection.enabled
+  const PRIVATE_TTL = 5 * 60000;
+  async function readPassword(rec) {
+    try {
+      const d = await admin(rec, '{ onlineStore { passwordProtection { enabled } } }');
+      const v = d?.onlineStore?.passwordProtection?.enabled;
+      return typeof v === 'boolean' ? v : null;
+    } catch (e) { log(`[shopify] ${rec.shop}: password check failed: ${e.message}`); return null; }
+  }
+  /**
+   * The store's password state on record (rec.private {on, at}) and on its bot (flags.shopify.private): read from the
+   * Admin API when older than 5 minutes (or forced). A failed read keeps what is on record; with nothing on record the
+   * storefront is checked once instead (its home page goes to /password).
+   */
+  async function checkPrivate(rec, { force = false } = {}) {
+    const p = rec.private;
+    if (!force && p?.at && now() - Date.parse(p.at) < PRIVATE_TTL) return !!p.on;
+    let on = await readPassword(rec);
+    if (on == null) on = p ? !!p.on : await bots.locked(storefrontUrl(rec.storefront || rec.shop)).catch(() => false);
+    rec.private = { on: !!on, at: new Date(now()).toISOString() };
+    if (!p || !!p.on !== rec.private.on) log(`[shopify] ${rec.shop}: storefront ${rec.private.on ? 'has a password: the bot stays private' : 'is open: the bot is live'}`);
+    if (rec.botId) await bots.setPrivate(rec.botId, rec.private).catch((e) => log(`[shopify] ${rec.shop}: password state not applied to its bot: ${e.message}`));
+    return rec.private.on;
+  }
+  const privateRuns = new Map(); // shop -> { at, promise }
+  /** Reads the store's password again now (a request for a private bot whose state is stale, the 5-minute sweep). → on */
+  function refreshPrivate(shop) {
+    const r = privateRuns.get(shop);
+    if (r && (r.promise || now() - r.at < 60000)) return r.promise || Promise.resolve(r.on);
+    const promise = withLock(shop, async () => {
+      const rec = await state.get(shop);
+      if (!rec || rec.uninstalledAt || !rec.botId) return false;
+      const on = await checkPrivate(rec, { force: true });
+      await state.put(rec);
+      return on;
+    }).then((on) => { privateRuns.set(shop, { at: now(), on }); return on; }, (e) => { privateRuns.set(shop, { at: now(), on: null }); throw e; });
+    privateRuns.set(shop, { at: now(), promise });
+    return promise;
+  }
+  /** Every linked shop whose store still has its password: read again (the store opening makes its bot live). */
+  async function privateSweep() {
+    if (!cfg.on || typeof state.list !== 'function') return { checked: 0, opened: 0 };
+    let n = 0, opened = 0;
+    for (const shop of await state.list().catch(() => [])) {
+      try {
+        const rec = await state.get(shop);
+        if (!rec?.botId || rec.uninstalledAt || !rec.private?.on) continue;
+        n++;
+        if (!(await refreshPrivate(shop))) opened++;
+      } catch (e) { log(`[shopify] password sweep ${shop}: ${e.message}`); }
+    }
+    return { checked: n, opened };
+  }
+
   // ---- the plan (Partner API activeSubscription; Admin API fallback)
   const partnerOn = () => !!(cfg.partner.orgId && cfg.partner.token && cfg.partner.appGid);
   async function readPlan(rec) {
@@ -308,8 +456,9 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
 
   // ---- shop details, metafields, pixel
   async function shopDetails(rec, idToken) {
-    const d = await admin(rec, '{ shop { id name myshopifyDomain primaryDomain { host } } }', {}, idToken);
+    const d = await admin(rec, '{ shop { id name myshopifyDomain currencyCode primaryDomain { host } } }', {}, idToken);
     const s = d?.shop || {};
+    if (/^[A-Z]{3}$/.test(String(s.currencyCode || ''))) rec.currency = s.currencyCode;
     rec.shopId = s.id || rec.shopId || null;
     rec.name = s.name ? String(s.name).slice(0, 120) : rec.name || null;
     rec.storefront = normalizeDomain(s.primaryDomain?.host) || rec.storefront || rec.shop;
@@ -360,6 +509,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       // Online Store > Preferences, where a development store's storefront password is turned off
       prefsUrl: `https://admin.shopify.com/store/${encodeURIComponent(storeHandleOf(rec.shop))}/online_store/preferences`,
       pixel: { connected: !!(rec.pixelId && rec.pixelBot === rec.botId) },
+      // the storefront password: while it is on, the bot answers only here (Try your bot), never on the store
+      live: { private: !!rec.private?.on, checkedAt: rec.private?.at || null },
     };
   }
 
@@ -387,6 +538,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       if (!rec.shopId || !rec.storefront) await shopDetails(rec, a.token);
       await checkPlan(rec);
       if (rec.botId && rec.plan?.active && !(rec.pixelId && rec.pixelBot === rec.botId)) { try { await connectPixel(rec); } catch (e) { log(`[shopify] ${rec.shop}: pixel: ${e.message}`); } }
+      await checkPrivate(rec, { force: true });
+      privateRuns.set(rec.shop, { at: now(), on: !!rec.private?.on });
       await state.put(rec);
       return statusOf(rec);
     });
@@ -408,13 +561,17 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       if (!rec.botId || !(await bots.exists(rec.botId))) {
         // a bot this shop had before (the app was reinstalled) is linked again, never duplicated
         const again = rec.lastBotId && (await bots.exists(rec.lastBotId)) ? rec.lastBotId : null;
-        rec.botId = again || await bots.create({ shop: rec.shop, url: storefrontUrl(rec.storefront || rec.shop), name: rec.name || null, kinds });
+        // private from the start while the store has its password (read before the import begins)
+        await checkPrivate(rec, { force: true });
+        rec.botId = again || await bots.create({ shop: rec.shop, url: storefrontUrl(rec.storefront || rec.shop), name: rec.name || null, kinds, source: sourceFor(rec, kinds), private: rec.private });
         if (!again) rec.types = body?.types ?? null;
         created = !again;
         rec.linkedAt = new Date(now()).toISOString();
       }
       rec.lastBotId = rec.botId;
       await bots.link(rec.botId, { shop: rec.shop, storefront: rec.storefront || rec.shop, name: rec.name || null });
+      await checkPrivate(rec, { force: !rec.private });
+      if (rec.private) await bots.setPrivate(rec.botId, rec.private).catch(() => {});
       await bots.applyPlan(rec.botId, rec.plan, { shop: rec.shop, planUrl: planPageUrl(rec.shop, cfg.appHandle) });
       await state.put(rec); // the link is on record before the slower Shopify writes
       try { await writeMetafields(rec); } catch (e) { log(`[shopify] ${rec.shop}: metafields: ${e.message}`); }
@@ -449,46 +606,32 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
   const PLAN_TTL = 10 * 60000, PLAN_ERR_TTL = 60000;
   const plans = new Map(); // shop -> { at, ttl, value | promise }
   /**
-   * What the store has, per type, from the Admin API with the app's granted scopes (counts only: read_products,
-   * read_content, read_legal_policies). A scope not granted yet (a shop installed before they were added) or a count
-   * Shopify did not return leaves that type to the storefront's own count. → { products, variants, collections, pages,
-   * blog, policies, policyTypes } (only the counts it got).
+   * What the store has, per type, from the Admin API with the app's granted scopes, counted with the import's own
+   * filters (server/shopifyimport.mjs countAll: published products, collections, pages and blog posts; policies with a
+   * body), so step 1's numbers are what the import brings in. A scope not granted yet (a shop installed before they were
+   * added) leaves that type to the storefront's own count. → { products, variants, collections, pages, blog, policies,
+   * policyTypes } (only the counts it got).
    */
   async function adminCounts(rec) {
-    const granted = new Set(String(rec.scope || '').split(',').map((x) => x.trim()).filter(Boolean));
-    const can = (s) => granted.has(s) || granted.has(s.replace(/^read_/, 'write_'));
+    const c = await countAll((q, v) => gql(rec.shop, q, v), { scope: rec.scope, log: (m) => log(`[shopify] ${rec.shop}: ${m}`) });
     const out = {};
-    const one = async (key, query, pick) => {
-      try { const v = pick(await admin(rec, query)); if (v != null) out[key] = v; } catch (e) { log(`[shopify] ${rec.shop}: ${key} count: ${e.message}`); }
-    };
-    const n = (x) => (Number.isFinite(Number(x)) ? Number(x) : null);
-    // one at a time: a token refresh is never raced
-    if (can('read_products')) {
-      await one('products', '{ productsCount(query: "published_status:published") { count } }', (d) => n(d?.productsCount?.count));
-      await one('variants', '{ productVariantsCount { count } }', (d) => n(d?.productVariantsCount?.count));
-      await one('collections', '{ collectionsCount { count } }', (d) => n(d?.collectionsCount?.count));
-    }
-    if (can('read_content')) {
-      await one('pages', '{ pagesCount { count } }', (d) => n(d?.pagesCount?.count));
-      await one('blog', '{ articlesCount { count } }', (d) => n(d?.articlesCount?.count));
-    }
-    if (can('read_legal_policies')) {
-      await one('policyTypes', '{ shop { shopPolicies { type } } }', (d) => (Array.isArray(d?.shop?.shopPolicies) ? d.shop.shopPolicies.map((p) => String(p.type || '')).filter(Boolean).slice(0, 12) : null));
-      if (out.policyTypes) out.policies = out.policyTypes.length;
-    }
+    const put = (k, v) => { if (v != null) out[k] = v; };
+    put('products', c.product); put('variants', c.variants); put('collections', c.collection); put('pages', c.page); put('blog', c.blog);
+    put('policies', c.policy); put('policyTypes', c.policyTypes);
     return out;
   }
   /**
    * GET /api/shopify/plan: what KnowBot will learn from this store, per type: Admin API counts where the scopes allow,
-   * else the storefront import's own finder (planOnly: nothing is read, written or charged). Also `locked` when the
-   * storefront is behind Shopify's storefront password (the pages are read from the storefront, so it must be open).
+   * else the storefront import's own finder (planOnly: nothing is read, written or charged). `locked` only when the
+   * import has to read the storefront (a scope missing) and the storefront is behind its password; `private` when the
+   * store has its password on (the bot is built all the same and goes live when the store opens).
    * Cached 10 minutes per shop (an error for 1 minute); ?fresh=1 asks again. 12 fresh plans per shop per hour.
-   * → { shop, name, storefront, locked, types: [{type, label, count, via, detail}], total }
+   * → { shop, name, storefront, via, locked, private, types: [{type, label, count, via, detail}], total }
    */
   async function plan(req, url) {
     const a = authed(req);
     const rec = await recordWithStorefront(a);
-    const head = { shop: rec.shop, name: rec.name || null, storefront: rec.storefront || rec.shop };
+    const head = { shop: rec.shop, name: rec.name || null, storefront: rec.storefront || rec.shop, private: !!rec.private?.on };
     const c = plans.get(a.shop);
     const fresh = url.searchParams.get('fresh') === '1';
     if (c && (c.promise || (!fresh && now() - c.at < c.ttl))) return { ...head, ...(await (c.promise || c.value)) };
@@ -496,9 +639,12 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const promise = (async () => {
       try {
         const sfUrl = storefrontUrl(head.storefront);
-        const counts = await withLock(a.shop, () => adminCounts(rec));
-        const locked = await bots.locked(sfUrl);
+        // the store's password, read with the counts (the plan says whether the bot will start out private)
+        const priv = await withLock(a.shop, async () => { const r = (await state.get(a.shop)) || rec; const on = await checkPrivate(r); await state.put(r); return on; }).catch(() => head.private);
+        const counts = await adminCounts(rec);
         const missing = TYPES.some((t) => counts[t.type] == null);
+        const via = adminCovers(rec, null) ? 'admin' : 'storefront';
+        const locked = via === 'storefront' ? await bots.locked(sfUrl) : false;
         let sf = null, sfError = null;
         if (!locked && missing) { try { sf = await bots.plan({ url: sfUrl }); } catch (e) { sfError = { code: String(e?.code || 'upstream'), message: String(e?.message || '').slice(0, 300) }; } }
         const types = TYPES.map((t) => {
@@ -507,7 +653,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
           const detail = t.type === 'products' && counts.variants != null ? `${counts.variants} variants` : t.type === 'policies' && counts.policyTypes?.length ? counts.policyTypes.map(policyName).join(', ') : null;
           return { type: t.type, label: t.label, kinds: t.kinds, count, via: counts[t.type] != null ? 'shopify' : sf ? 'storefront' : null, detail };
         });
-        const v = { locked, types, total: types.reduce((k, t) => k + (t.count || 0), 0), ...(sfError && !types.some((t) => t.count != null) ? { error: sfError } : {}) };
+        const v = { via, locked, private: !!priv, types, total: types.reduce((k, t) => k + (t.count || 0), 0), ...(sfError && !types.some((t) => t.count != null) ? { error: sfError } : {}) };
         plans.set(a.shop, { at: now(), ttl: v.error ? PLAN_ERR_TTL : PLAN_TTL, value: v });
         return v;
       } catch (e) {
@@ -538,7 +684,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const kinds = kindsOfTypes(body?.types ?? rec.types ?? null);
     if (body?.types) { rec.types = body.types; await state.put(rec); }
     plans.delete(a.shop); lockedSeen.delete(a.shop);
-    return bots.reimport(rec.botId, { url: storefrontUrl(rec.storefront || rec.shop), kinds });
+    // "Import again" reads the Admin API again; the import replaces the bot's earlier store files once its first batch is in
+    return bots.reimport(rec.botId, { url: storefrontUrl(rec.storefront || rec.shop), kinds, source: sourceFor(rec, kinds) });
   }
   const lockedSeen = new Map(); // shop -> { at, locked }: a failed import's storefront password check, 2 minutes
   /**
@@ -554,12 +701,29 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const s = await statusOf(rec);
     if (!s.bot) return { ...s, import: null };
     const imp = await bots.progress(rec.botId).catch((e) => { log(`[shopify] ${rec.shop}: progress: ${e.message}`); return null; });
-    if (imp?.state === 'error' && ['no_content', 'not_found', 'upstream', 'unreachable', 'robots'].includes(imp.error?.code)) {
+    // the storefront password only stops an import that read the storefront (an install without the read scopes)
+    if (imp?.state === 'error' && imp.via !== 'admin' && rec.importVia !== 'admin' && ['no_content', 'not_found', 'upstream', 'unreachable', 'robots'].includes(imp.error?.code)) {
       let l = lockedSeen.get(a.shop);
       if (!l || now() - l.at > 120000) { l = { at: now(), locked: await bots.locked(storefrontUrl(rec.storefront || rec.shop)).catch(() => false) }; lockedSeen.set(a.shop, l); }
       if (l.locked) imp.locked = true;
     }
-    return { ...s, import: imp, types: TYPES, picked: rec.types || null, ask: `/v1/bots/${encodeURIComponent(rec.botId)}/web` };
+    // Try your bot asks through the app's own route (POST /api/shopify/try, this session's ID token): it answers while
+    // the store is private, when the bot's public endpoints do not
+    return { ...s, import: imp, types: TYPES, picked: rec.types || null, ask: 'try' };
+  }
+  /**
+   * POST /api/shopify/try {question}: the app home's Try your bot. Authenticated by the Shopify ID token (never the
+   * bot's public chat), so it works while the store has its password. 30 questions a minute per shop.
+   * → the public answer shape of POST /v1/bots/:id/web (answer, refused, citations, products…)
+   */
+  async function tryBot(req, body) {
+    const a = authed(req);
+    limitHit(`try ${a.shop}`, 30, 60000, 'Too many questions at once. Try again in a minute.');
+    const question = String(body?.question ?? '').replace(/\s+/g, ' ').trim();
+    if (!question || question.length > 1000) fail(400, 'bad_request', 'Ask a question (up to 1,000 characters).');
+    const rec = await state.get(a.shop);
+    if (!rec?.botId || rec.uninstalledAt || !(await bots.exists(rec.botId))) fail(404, 'no_bot', 'Build your bot first.');
+    return bots.tryAnswer(rec.botId, question);
   }
   async function studio(req) {
     const a = authed(req);
@@ -677,6 +841,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       if (m === 'POST' && sub === 'studio') return json(200, await studio(req));
       if (m === 'GET' && sub === 'plan') return json(200, await plan(req, url));
       if (m === 'GET' && sub === 'status') return json(200, await status(req));
+      if (m === 'POST' && sub === 'try') return json(200, await tryBot(req, await bodyOf(req)));
       fail(404, 'not_found', `no such endpoint ${p}`);
     } catch (e) {
       if (res.headersSent) { try { res.end(); } catch { /* gone */ } return; }
@@ -687,7 +852,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     }
   }
 
-  return { config: cfg, configured: () => cfg.on, route, webhook, session, build, sweep, checkPlan, statusOf, accessToken,
+  return { config: cfg, configured: () => cfg.on, route, webhook, session, build, sweep, checkPlan, statusOf, accessToken, adminReader, refreshPrivate, privateSweep, PRIVATE_TTL,
     /** What the Studio's Set up card needs about the app (public values only). */
     publicConfig: () => ({ app: cfg.on && !!cfg.installUrl, installUrl: cfg.on ? cfg.installUrl || null : null, clientId: cfg.on ? cfg.clientId : null, embedHandle: cfg.embedHandle, appHandle: cfg.appHandle }) };
 }

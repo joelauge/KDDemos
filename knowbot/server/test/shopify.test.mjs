@@ -407,7 +407,9 @@ describe('Shopify app home: the import flow (plan, live status, locked storefron
     assert.equal(typeOf(p, 'policies').detail, 'Returns, Shipping, Privacy, Terms');
     assert.equal(p.total, 19);
     assert.equal(store.hits.get('/sitemap.xml') || 0, sitemaps, 'all counts came from Shopify: the storefront finder did not run');
-    assert.ok(F.calls.some((x) => x.kind === 'admin' && x.shop === SCOPED && /productsCount\(query: "published_status:published"\)/.test(x.query)), 'published products only');
+    assert.ok(F.calls.some((x) => x.kind === 'admin' && x.shop === SCOPED && /productsCount\(query: "published_status:published"/.test(x.query)), 'published products only');
+    assert.equal(p.via, 'admin', 'the import will read the Admin API');
+    assert.equal(p.private, true, 'a development store has its password on');
   });
 
   test('plan (an install from before the read scopes): the storefront finder counts, nothing written; cached per shop', async () => {
@@ -441,7 +443,7 @@ describe('Shopify app home: the import flow (plan, live status, locked storefron
     assert.equal(b.status, 200);
     let s = await (await get('status', tok())).json();
     assert.equal(s.import.state, 'running', 'the import is running right after Build');
-    assert.match(s.ask, /^\/v1\/bots\/tr_[a-z2-7]{16}\/web$/, 'the public website-chat path for Try your bot');
+    assert.equal(s.ask, 'try', 'Try your bot asks through the app\'s own route');
     let sawProgress = false;
     for (let i = 0; i < 400 && s.import.state === 'running'; i++) {
       for (const v of Object.values(s.import.kinds)) assert.ok(v.done <= v.total, 'done never passes total while running');
@@ -517,5 +519,188 @@ describe('Shopify app home: the import flow (plan, live status, locked storefron
     assert.deepEqual(s.types.map((t) => t.type), ['products', 'collections', 'pages', 'blog', 'policies']);
     const T = S.kb.studio.trials.get(s.bot.id);
     assert.ok(!(T.rows || []).some((x) => (x.tags || []).includes('page:faq')), 'the FAQ page was not imported');
+  });
+});
+
+describe('Shopify app: the import reads the Admin API; the bot stays private until the store opens', () => {
+  let F, store, locked, S;
+  const SHOP = 'admin-test.myshopify.com', OLD = 'revoked-test.myshopify.com';
+  const ALL = 'write_pixels,read_customer_events,read_products,read_content,read_legal_policies,read_inventory';
+  const tok = (shop = SHOP) => signSessionToken({ shop, clientId: CID, secret: SECRET });
+  const get = (p, token) => S.api(`/api/shopify/${p}`, { headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'x-forwarded-for': nextIp() } });
+  const post = (p, token, body = {}) => S.api(`/api/shopify/${p}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), 'x-forwarded-for': nextIp() }, body: JSON.stringify(body) });
+  const ask = (botId, question) => S.api(`/v1/bots/${botId}/web`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': nextIp() }, body: JSON.stringify({ question }) });
+  const storeFiles = (botId) => [...S.kd.files.values()].filter((f) => f.filename.startsWith(`knowbot/trials/${botId}/site/`));
+  async function waitImport(shop = SHOP) {
+    let s;
+    for (let i = 0; i < 300; i++) { s = await (await get('status', tok(shop))).json(); if (s.import && s.import.state !== 'running') break; await sleep(50); }
+    return s;
+  }
+  before(async () => {
+    F = await startFakeShopify({ clientId: CID, clientSecret: SECRET });
+    store = await fakeShop();
+    // the storefront has its password on: anything read from it would be the password page
+    locked = await new Promise((resolve) => {
+      const srv = http.createServer((req, res) => {
+        const u = new URL(req.url, 'http://x');
+        if (u.pathname === '/password') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><html><body class="template-password"><form method="post" action="/password"><input type="password" name="password"></form></body></html>'); }
+        res.writeHead(302, { location: '/password' }); res.end();
+      });
+      srv.listen(0, '127.0.0.1', () => resolve({ base: `http://127.0.0.1:${srv.address().port}`, hits: () => 0, close: () => { srv.closeAllConnections?.(); return new Promise((r) => srv.close(r)); } }));
+    });
+    S = await boot({ env: F.env(), studio: { kdAccount: { required: true, client: () => null, forget: () => {}, prime: () => {} }, storeNet: { allowAddresses: ['127.0.0.1'], allowPorts: 'any', paceMs: 0 }, storeRetryMs: 20, productImageMissMs: 0,
+      shopifyStorefrontUrl: (host) => (host === 'lumen.example' ? locked.base : store.base) } });
+    for (const [shop, domain] of [[SHOP, 'lumen.example'], [OLD, 'old.example']]) {
+      const st = F.shop(shop);
+      st.primaryDomain = domain; st.scope = ALL; st.subscription = F.activeSub({ name: 'Pro' });
+    }
+    F.shop(SHOP).pageSize = 2;          // pages and blog posts come two at a time: cursors are followed
+    F.shop(SHOP).throttleOnce = true;   // the first content read is THROTTLED once
+  });
+  after(async () => { await S.close(); await store.close(); await locked.close(); await F.close(); });
+
+  let botId, planTotal, plan;
+  test('step 1 with the password on: counts from the Admin API (published items only), nothing locked, the store private', async () => {
+    assert.equal((await post('session', tok())).status, 200);
+    plan = await (await get('plan', tok())).json();
+    assert.equal(plan.via, 'admin');
+    assert.equal(plan.locked, false, 'the storefront password does not stop an Admin API import');
+    assert.equal(plan.private, true);
+    assert.deepEqual(plan.types.map((t) => [t.type, t.count]), [['products', 3], ['collections', 2], ['pages', 4], ['blog', 6], ['policies', 4]]);
+    planTotal = plan.total;
+    assert.equal(planTotal, 19);
+  });
+
+  test('Build while the password is on: everything is imported from the Admin API, and imported totals equal step 1\'s counts', async () => {
+    const b = await post('build', tok());
+    assert.equal(b.status, 200);
+    botId = (await b.json()).bot.id;
+    const s = await waitImport();
+    assert.equal(s.import.state, 'done', JSON.stringify(s.import.error));
+    assert.equal(s.import.via, 'admin');
+    assert.equal(s.import.locked, undefined, 'no password banner');
+    assert.deepEqual(Object.fromEntries(Object.entries(s.import.kinds).map(([k, v]) => [k, v.done])), { product: 3, collection: 2, page: 4, blog: 6, policy: 4 });
+    // step 1 (per type) == imported (per type), and the totals agree
+    for (const t of plan.types) assert.equal(t.kinds.reduce((n, k) => n + (s.import.kinds[k]?.done || 0), 0), t.count, t.type);
+    assert.equal(s.import.done, planTotal);
+    assert.equal(s.import.total, planTotal);
+    assert.equal(s.import.products, 3, 'a product card per product');
+    assert.equal(s.live.private, true, 'the app home says the bot is waiting for the store to open');
+    const files = storeFiles(botId);
+    assert.equal(files.length, planTotal);
+    const lamp = files.find((f) => /\/product\/aurora-desk-lamp\.md$/.test(f.filename));
+    assert.ok(lamp, files.map((f) => f.filename).join('\n'));
+    assert.match(lamp.text, /^# Aurora Desk Lamp · https:\/\/lumen\.example\/products\/aurora-desk-lamp\n\nSource: https:\/\/lumen\.example\/products\/aurora-desk-lamp/, 'cites the storefront page');
+    assert.match(lamp.text, /Aurora Desk Lamp Brass: 89\.00 USD, SKU SKU-BRASS, in stock/);
+    assert.match(lamp.text, /Aurora Desk Lamp tags: lighting, desk/);
+    assert.match(lamp.text, /Aurora Desk Lamp Black: none in stock/, 'stock with read_inventory');
+    assert.match(lamp.text, /photo: Brass desk lamp on an oak desk/);
+    assert.ok(lamp.tags.includes('src:store') && lamp.tags.includes('page:product'), 'the same tags as the website import');
+    assert.ok(files.some((f) => /\/blog\/lighting-tip-6\.md$/.test(f.filename) && /https:\/\/lumen\.example\/blogs\/journal\/lighting-tip-6/.test(f.text)));
+    assert.ok(files.some((f) => /\/policy\/refund-policy\.md$/.test(f.filename) && /https:\/\/lumen\.example\/policies\/refund-policy/.test(f.text)));
+    assert.ok(files.some((f) => /\/collection\/lamps\.md$/.test(f.filename) && /- Nimbus Floor Lamp/.test(f.text)));
+    const all = files.map((f) => f.text).join('\n');
+    assert.doesNotMatch(all, /Secret Prototype|Draft launch|Unpublished draft/, 'unpublished items are never imported');
+    assert.equal(F.shop(SHOP).throttled, 1, 'a THROTTLED answer was waited out and retried');
+    const reads = F.calls.filter((x) => x.kind === 'admin' && x.shop === SHOP && /\bpages\(first: 50/.test(x.query));
+    assert.ok(reads.length >= 2 && reads.some((x) => x.variables?.after != null), 'pages are read with cursors');
+    assert.equal(locked.hits(), 0);
+  });
+
+  test('while the store is private: the public chat refuses and says nothing about the bot or the store', async () => {
+    const r = await ask(botId, 'How much is the Aurora Desk Lamp?');
+    assert.equal(r.status, 403);
+    const text = await r.text();
+    const j = JSON.parse(text);
+    assert.equal(j.error.code, 'bot_private');
+    assert.equal(j.error.message, 'Chat opens when the store opens.');
+    assert.doesNotMatch(text, /Aurora|Lumen|lamp|\$|admin-test|lumen\.example/i, 'no content, product or store name leaks');
+    // the other public doors to this bot: the API with a site key, AI agents, the Homepage search key
+    const agent = await S.api(`/v1/bots/${botId}/ask?q=${encodeURIComponent('lamp price')}`, { headers: { 'x-forwarded-for': nextIp() } });
+    assert.ok(agent.status >= 400, `agents refused (${agent.status})`);
+    assert.doesNotMatch(await agent.text(), /Aurora|Lumen/);
+    const site = await S.api(`/api/site/${botId}`, { headers: { 'x-forwarded-for': nextIp() } });
+    assert.ok(site.status >= 400, `Homepage search refused (${site.status})`);
+  });
+
+  test('Try your bot works while the store is private, and needs the Shopify session', async () => {
+    assert.equal((await post('try', null, { question: 'How much is the Aurora Desk Lamp?' })).status, 401);
+    assert.equal((await post('try', signSessionToken({ shop: SHOP, clientId: CID, secret: 'wrong' }), { question: 'x' })).status, 401);
+    assert.equal((await post('try', tok(), { question: '' })).status, 400);
+    const r = await post('try', tok(), { question: 'How much is the Aurora Desk Lamp?' });
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.equal(typeof j.answer, 'string');
+    assert.ok(Array.isArray(j.citations));
+    // another shop's session cannot ask this bot
+    assert.equal((await post('try', tok('nobot-test.myshopify.com'), { question: 'hi' })).status, 404);
+  });
+
+  test('the store opens: the bot goes live by itself (the 5-minute check, or a visitor\'s request on stale state)', async () => {
+    F.shop(SHOP).password = false;
+    // a visitor's request while the state is fresh still refuses; once it is stale, the store is read again first
+    assert.equal((await ask(botId, 'How much is the Aurora Desk Lamp?')).status, 403);
+    S.clock.skew = 6 * 60000;
+    const r = await ask(botId, 'How much is the Aurora Desk Lamp?');
+    assert.equal(r.status, 200, await r.clone().text());
+    S.clock.skew = 0;
+    const s = await (await get('status', tok())).json();
+    assert.equal(s.live.private, false, 'Live in the app home');
+    // the password back on: the sweep makes it private again within one pass (the sweep reads only private shops, so
+    // the app open reads it here)
+    F.shop(SHOP).password = true;
+    await post('session', tok());
+    assert.equal((await ask(botId, 'Hi')).status, 403);
+    F.shop(SHOP).password = false;
+    S.clock.skew = 2 * 60000; // past the one-minute refresh guard, inside the 5-minute freshness
+    const sw = await S.kb.studio.shopify.privateSweep();
+    S.clock.skew = 0;
+    assert.deepEqual(sw, { checked: 1, opened: 1 });
+    assert.equal((await ask(botId, 'Hi')).status, 200);
+  });
+
+  test('Import again re-reads the Admin API and replaces changed and removed items', async () => {
+    const st = F.shop(SHOP);
+    st.content.products[0].descriptionHtml = '<p>Now with a USB-C port.</p>';
+    st.content.pages = st.content.pages.filter((p) => p.handle !== 'contact');
+    const r = await post('import', tok());
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).started, true);
+    await sleep(50);
+    const s = await waitImport();
+    assert.equal(s.import.state, 'done');
+    assert.equal(s.import.kinds.page.done, 3);
+    let files = storeFiles(botId);
+    for (let i = 0; i < 100 && files.length !== planTotal - 1; i++) { await sleep(50); files = storeFiles(botId); }
+    assert.equal(files.length, planTotal - 1, 'the earlier import\'s files were replaced, not added to');
+    const lamps = files.filter((f) => /aurora-desk-lamp/.test(f.filename));
+    assert.equal(lamps.length, 1);
+    assert.match(lamps[0].text, /USB-C/);
+    assert.ok(!files.some((f) => /\/page\/contact\.md$/.test(f.filename)), 'the removed page is gone');
+  });
+
+  test('ticked types are honoured by the Admin API import', async () => {
+    const r = await post('import', tok(), { types: ['products', 'policies'] });
+    assert.equal(r.status, 200);
+    await sleep(50);
+    const s = await waitImport();
+    assert.equal(s.import.state, 'done');
+    assert.deepEqual(Object.keys(s.import.kinds).sort(), ['policy', 'product']);
+    let files = storeFiles(botId);
+    for (let i = 0; i < 100 && files.length !== 7; i++) { await sleep(50); files = storeFiles(botId); }
+    assert.deepEqual([...new Set(files.map((f) => f.filename.split('/').at(-2)))].sort(), ['policy', 'product']);
+    assert.equal(files.length, 7);
+  });
+
+  test('a scope the store refuses (an old install): the import falls back to the storefront', async () => {
+    assert.equal((await post('session', tok(OLD))).status, 200);   // the token says the read scopes were granted…
+    F.shop(OLD).scope = 'write_pixels,read_customer_events';      // …but Shopify refuses them now
+    assert.equal((await post('build', tok(OLD))).status, 200);
+    const s = await waitImport(OLD);
+    assert.equal(s.import.state, 'done', JSON.stringify(s.import.error));
+    assert.ok(s.import.kinds.product.done >= 2, JSON.stringify(s.import.kinds));
+    assert.ok(store.hits.get('/products.json') > 0, 'the storefront was read');
+    const files = storeFiles(s.bot.id);
+    assert.ok(files.some((f) => /trail-pro/.test(f.filename)), 'the storefront\'s products');
   });
 });

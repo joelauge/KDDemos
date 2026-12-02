@@ -3093,7 +3093,7 @@ export function createStudio(o = {}) {
    * Starts a website import for this bot (the slot checks above already passed). attach(job) runs before the job does,
    * so a caller streaming the events sees every one. Also used without a request: the Shopify app's "Build your bot".
    */
-  async function startStoreJob(T, { url, kinds = null, wellFormed = true, attach = null }) {
+  async function startStoreJob(T, { url, kinds = null, wellFormed = true, attach = null, source = null }) {
     // one job per trial: the slot is taken synchronously, before any await, so a second POST sees it (409)
     const prevJob = T.storeJob;
     const job = newStoreJob({ id: randB32(8), url, kinds });
@@ -3115,10 +3115,10 @@ export function createStudio(o = {}) {
     attach?.(job); // attached before the job starts, so the POST sees every event
     if (wellFormed) {
       // persisted within storeSaveMs, long before the first page is written: a restart from then on resumes this job
-      T.flags.storeJob = { id: job.id, url, kinds, state: 'running', startedAt: job.startedAt, plan: null, total: null, done: {}, uploaded: 0, written: {}, seq: 0, activeMs: 0, resumes: 0 };
+      T.flags.storeJob = { id: job.id, url, kinds, state: 'running', startedAt: job.startedAt, plan: null, total: null, done: {}, uploaded: 0, written: {}, seq: 0, activeMs: 0, resumes: 0, ...(source ? { source } : {}) };
       saveJobSoon(T);
     }
-    runStoreJob(T, job, { url, previous, wellFormed, sharedBytes, kinds })
+    runStoreJob(T, job, { url, previous, wellFormed, sharedBytes, kinds, source })
       .catch((e) => log(`[studio] store job ${T.id}: ${e?.message}`));
     return job;
   }
@@ -3188,7 +3188,7 @@ export function createStudio(o = {}) {
       const sharedBytes = usageOf(T, files).bytes - rows.reduce((n, r) => n + (Number(r.bytes) || 0), 0) - T.inflight;
       jobEmit(T, job, 'resumed', { done: mine.length, total: pj.total ?? null, plan: pj.plan || null, resumes: pj.resumes, startedAt: new Date(Number(pj.startedAt)).toISOString() });
       saveJobSoon(T);
-      await runStoreJob(T, job, { url: pj.url, previous, wellFormed: false, sharedBytes, kinds: pj.kinds || null, resume: { skip, mine, done } });
+      await runStoreJob(T, job, { url: pj.url, previous, wellFormed: false, sharedBytes, kinds: pj.kinds || null, source: pj.source || null, resume: { skip, mine, done } });
     })().catch((e) => log(`[studio] store job resume ${T.id}: ${e?.message}`));
     return job;
   }
@@ -3260,8 +3260,11 @@ export function createStudio(o = {}) {
       }
     }
   }
-  async function runStoreJob(T, job, { url, previous, wellFormed, sharedBytes, kinds, resume = null }) {
+  /** The reader an import job runs: the website importer, or (a Shopify app bot) the shop's Admin API (server/shopify.mjs). */
+  const readerFor = (source) => (source?.type === 'shopify-admin' && source.shop ? shopify.adminReader(source.shop, { fallback: importStore }) : importStore);
+  async function runStoreJob(T, job, { url, previous, wellFormed, sharedBytes, kinds, source = null, resume = null }) {
     const send = (ev, d) => jobEmit(T, job, ev, d);
+    const readStore = readerFor(source);
     const signal = job.ac.signal;
     // pj: this job's persisted record (flags.storeJob), when it is the trial's current one
     const pjOf = () => (T.flags.storeJob?.id === job.id ? T.flags.storeJob : null);
@@ -3374,7 +3377,7 @@ export function createStudio(o = {}) {
     try {
       let r;
       for (;;) {
-      r = await importStore(url, { remainingBytes: QUOTA_BYTES - (rowsBytes() - previous.reduce((n, x) => n + (Number(x.bytes) || 0), 0)) - sharedBytes, signal, net: o.storeNet,
+      r = await readStore(url, { remainingBytes: QUOTA_BYTES - (rowsBytes() - previous.reduce((n, x) => n + (Number(x.bytes) || 0), 0)) - sharedBytes, signal, net: o.storeNet,
         budgetMs: storeBudgetMs, enrich: storeEnrich, onFiles, ...(kinds ? { kinds } : {}), ...(skipNow ? { skip: skipNow } : {}),
         ...(o.storeBatchFiles ? { batchFiles: o.storeBatchFiles } : {}), // tests only: smaller product batches
         onEvent: (ev, d) => {
@@ -6622,7 +6625,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       kinds, total: Math.max(Number(pj?.total) || 0, Object.values(kinds).reduce((n, v) => n + v.total, 0)), done: Object.values(kinds).reduce((n, v) => n + v.done, 0),
       files: fc, atoms: { ready: atomsReady, found: atomsFound }, products: Number(T.storeProducts?.size ?? T.flags.storeProducts?.n) || 0,
       recent, failures, leftOut, error, sample: { product: firstPage('product'), policy: firstPage('policy') },
-      only,
+      only, via: pj?.source?.type === 'shopify-admin' ? 'admin' : 'storefront',
       map: files.slice(0, SHOPIFY_MAP).map((f) => [KIDX[f.page] ?? KIDX.page, SHOPIFY_STAGE(f.stage)]), kindOrder: STORE_KINDS,
     };
   }
@@ -6630,15 +6633,15 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
   /** The Studio's side of the Shopify app: bots made from a shop, linked to it, billed through its plan. */
   const shopifyBots = {
     /** "Build your bot": a new bot named after the shop, importing its storefront (the Studio's website import). */
-    async create({ shop, url, name, kinds = null }) {
+    async create({ shop, url, name, kinds = null, source = null, private: priv = null }) {
       const tid = `tr_${randB32(16)}`;
       const T = newTrialState(tid, now() + ttlDays * DAY);
       T.specLoaded = true;
       trials.set(tid, T);
       if (name) { try { const r = validatePatch({ name: String(name).slice(0, 60) }, T.spec, { floorMin: floorDefault }); if (r.diff.length) T.spec = r.next; } catch { /* the default name */ } }
-      T.flags.shopify = { shop, linkedAt: new Date(now()).toISOString(), via: 'app' };
+      T.flags.shopify = { shop, linkedAt: new Date(now()).toISOString(), via: 'app', ...(priv ? { private: !!priv.on, privateAt: priv.at } : {}) };
       await flushSpec(T);
-      try { await startStoreJob(T, { url, kinds: shopifyKinds(kinds), wellFormed: true }); } catch (e) { log(`[shopify] import for ${tid} did not start: ${e.message}`); }
+      try { await startStoreJob(T, { url, kinds: shopifyKinds(kinds), wellFormed: true, source }); } catch (e) { log(`[shopify] import for ${tid} did not start: ${e.message}`); }
       log(`[shopify] bot ${tid} made for ${shop}`);
       return tid;
     },
@@ -6687,16 +6690,32 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     },
     locked: (url, signal) => shopifyStorefrontLocked(url, signal),
     /** Import the store again (after a failed import, or the storefront password was taken off). 409 while one runs. */
-    async reimport(id, { url, kinds = null }) {
+    async reimport(id, { url, kinds = null, source = null }) {
       const T = await liveBot(id);
       if (!T) throw new StudioError(404, 'not_found', 'Build your bot first.');
       if (T.kdLink?.home) throw new StudioError(409, 'import_live', 'This bot is live. Update its pages from KnowBot Studio.');
       if (T.storeJob?.state === 'running') return { started: false, running: true };
-      await startStoreJob(T, { url, kinds: shopifyKinds(kinds), wellFormed: true });
+      await startStoreJob(T, { url, kinds: shopifyKinds(kinds), wellFormed: true, source });
       return { started: true };
     },
     /** The app home's live import view: the bot's website import (running or last) and its files' stages. */
     progress: (id) => shopifyProgress(id),
+    /**
+     * The store's password state on the bot (flags.shopify.private, privateAt): while it is on, the bot's public
+     * endpoints refuse (server/devapi.mjs resolveTarget). Written to the spec doc only when it changes.
+     */
+    async setPrivate(id, { on, at }) {
+      const T = await liveBot(id);
+      if (!T || !T.flags.shopify) return;
+      const was = T.flags.shopify.private === true;
+      T.flags.shopify = { ...T.flags.shopify, private: !!on, privateAt: at };
+      if (was !== !!on || !T.flags.shopify.privateSaved) { T.flags.shopify.privateSaved = true; await flushSpec(T); }
+    },
+    /** The app home's Try your bot: the bot's answer as its owner sees it (the developer API's public answer shape). */
+    async tryAnswer(id, question) {
+      if (typeof o.shopifyTry !== 'function') throw new StudioError(503, 'unavailable', 'Try your bot is not available on this server.');
+      return o.shopifyTry(id, question);
+    },
     findContact: async (id, contact) => (typeof o.leads?.findContact === 'function' ? o.leads.findContact(id, contact) : []),
     redactContact: async (id, contact) => (typeof o.leads?.redactContact === 'function' ? o.leads.redactContact(id, contact) : 0),
     /** shop/redact: the shop's data goes. An unlaunched bot (its files in KnowBot's store) is deleted with it; a launched
@@ -6714,6 +6733,26 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
   };
   const shopify = createShopify({ env, log, now, secret, state: shopState, bots: shopifyBots, fetch: o.shopifyFetch || globalThis.fetch,
     ...(typeof o.shopifyStorefrontUrl === 'function' ? { storefrontUrl: o.shopifyStorefrontUrl } : {}) }); // tests: a local fake storefront
+  // a store that still has its password is read again every 5 minutes: when it opens, its bot goes live by itself
+  const privateTimer = enabled && o.sweep !== false && shopify.configured() ? setInterval(() => { shopify.privateSweep().catch((e) => log(`[shopify] password sweep: ${e.message}`)); }, Number(o.shopifyPrivateMs ?? shopify.PRIVATE_TTL)) : null;
+  privateTimer?.unref?.();
+  /**
+   * Whether a bot's public endpoints must refuse because its Shopify store still has its password (server/devapi.mjs
+   * resolveTarget). Fresh state (under 5 minutes) is used as it is; a private bot with stale state reads the store again
+   * before answering (at most 4 s; the store opening shows at once); an open bot with stale state is read again in the
+   * background (a visitor never waits for it).
+   */
+  async function shopifyPrivate(flags) {
+    const s = flags?.shopify;
+    if (!s?.shop || s.unlinkedAt || s.private == null) return false;
+    const fresh = now() - (Date.parse(s.privateAt || 0) || 0) < shopify.PRIVATE_TTL;
+    if (fresh) return s.private === true;
+    if (s.private !== true) { shopify.refreshPrivate(s.shop).catch(() => {}); return false; }
+    try {
+      const on = await Promise.race([shopify.refreshPrivate(s.shop), new Promise((r) => { const t = setTimeout(() => r(null), 4000); t.unref?.(); })]);
+      return on == null ? true : on === true;
+    } catch { return true; }
+  }
   const hostOf = (u) => { try { return new URL(String(u)).hostname.toLowerCase(); } catch { return null; } };
   /** GET …/shopify: the Set up card's facts. Platform, store domain, the app's state, products, where the bot was seen. */
   function shopifyCard(T) {
@@ -6748,7 +6787,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
 
   function close() {
     closed = true;
-    clearInterval(sweepTimer); clearTimeout(firstSweep); clearInterval(winSweep);
+    clearInterval(sweepTimer); clearTimeout(firstSweep); clearInterval(winSweep); clearInterval(privateTimer);
     // a running website import is interrupted, not cancelled: its doc still says running, so the next server resumes it
     for (const T of trials.values()) { clearTimeout(T.poller); T.poller = null; clearTimeout(T.productsTimer); if (T.specDirty) clearTimeout(T.specTimer); clearTimeout(T.jobSaveTimer); if (T.storeJob?.state === 'running') { T.storeJob.shutdown = true; T.storeJob.ac.abort(); } if (T.refreshJob?.state === 'running') { T.refreshJob.shutdown = true; T.refreshJob.ac.abort(); } }
     clearTimeout(resumeTimer);
@@ -6801,7 +6840,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     if (!T.expiresAt && opts.expiresAt) T.expiresAt = opts.expiresAt;
     return answerFor(T, question, opts);
   }
-  return { handle, close, sweep, warnExpiring, noteInstall, trials, numbers, billing, shopify,
+  return { handle, close, sweep, warnExpiring, noteInstall, trials, numbers, billing, shopify, shopifyPrivate,
     /** /api/shopify/* (server/shopify.mjs): the app home, its API and the webhooks. */
     shopifyRoute: (req, res, url, p, m) => (enabled ? shopify.route(req, res, url, p, m, { readRaw: o.readRaw }) : sendJson(res, 503, { error: { status: 503, code: 'no_store', message: 'The Shopify app needs a knowDrive store on this server.' } })), billingPaused: (flags) => billing.paused(flags), signToken, verifyToken, signRestore, noteAsk, sitePublic, siteLogoPublic,
     /** The real expiry of a bot whose token, key or link was signed with `e` (an admin may have extended it since). */

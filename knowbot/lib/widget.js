@@ -255,8 +255,9 @@ class ChatView {
       this.o.onAnswer?.(answer);
     } catch (err) {
       cancelAnimationFrame(raf);
-      msg.className = 'kb-msg kb-bot kb-error';
-      md.innerHTML = renderMarkdown(`Sorry, something went wrong: ${err?.message || err}`);
+      // a bot that is not open to visitors yet: a plain, neutral line (not an error)
+      msg.className = `kb-msg kb-bot ${err?.code === 'bot_private' ? 'kb-private' : 'kb-error'}`;
+      md.innerHTML = renderMarkdown(err?.code === 'bot_private' ? 'Chat opens when the store opens.' : `Sorry, something went wrong: ${err?.message || err}`);
       this.o.onError?.(err);
     } finally {
       this.busy = false;

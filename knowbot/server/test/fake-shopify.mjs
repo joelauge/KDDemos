@@ -1,6 +1,13 @@
 // A fake Shopify for server/test/shopify*.test.mjs: the token endpoint (token exchange, refresh), the Admin GraphQL
-// API (shop, currentAppInstallation, metafieldsSet, webPixelCreate/Update, webPixel), and the Partner API's
-// activeSubscription. Plus helpers that sign ID tokens and webhooks the way Shopify does. Never calls the real Shopify.
+// API (shop, currentAppInstallation, metafieldsSet, webPixelCreate/Update, webPixel, the content counts, the content
+// reads the app's import makes: products, collections, pages, articles with cursor pagination, shop.shopPolicies, and
+// onlineStore.passwordProtection), and the Partner API's activeSubscription. Plus helpers that sign ID tokens and
+// webhooks the way Shopify does. Never calls the real Shopify.
+//
+// Per shop (F.shop(shop)): content {products, collections, pages, articles, policies} (unpublished items carry
+// published:false and are never counted or listed), password (the storefront password, on by default like a
+// development store), throttleOnce (the next content read answers THROTTLED once), scope (the granted scopes),
+// pageSize (the most items a list read returns), delayMs (every list read waits this long).
 //
 // Routes (base = the returned url):
 //   POST /shops/<shop>/admin/oauth/access_token        form: client_id, client_secret, grant_type, …
@@ -22,6 +29,43 @@ export function signSessionToken({ shop, clientId, secret, expIn = 60, nbfIn = -
 /** X-Shopify-Hmac-Sha256 for a raw body. */
 export const signWebhook = (raw, secret) => createHmac('sha256', secret).update(raw).digest('base64');
 
+/**
+ * A small store: 3 published products (5 variants) and 1 unpublished, 2 collections, 4 published pages and 1 draft,
+ * 6 blog posts and 1 draft, 4 policies with a body and 1 empty one.
+ */
+export function defaultContent() {
+  const v = (title, price, extra = {}) => ({ title, sku: `SKU-${title.replace(/\W+/g, '').toUpperCase() || 'X'}`, price: String(price), compareAtPrice: null, availableForSale: true, inventoryPolicy: 'DENY', inventoryQuantity: 7, ...extra });
+  const products = [
+    { id: 'gid://shopify/Product/1', title: 'Aurora Desk Lamp', handle: 'aurora-desk-lamp', descriptionHtml: '<p>A dimmable LED desk lamp with a warm glow and a weighted brass base.</p>', vendor: 'Lumen', productType: 'Lamps',
+      tags: ['lighting', 'desk'], options: [{ name: 'Finish', values: ['Brass', 'Black'] }], featuredMedia: { alt: 'Brass desk lamp on an oak desk', preview: { image: { url: 'https://cdn.example/aurora.jpg', altText: null } } },
+      onlineStoreUrl: null, variants: [v('Brass', 89, { compareAtPrice: '99.00' }), v('Black', 79, { availableForSale: false, inventoryQuantity: 0 })] },
+    { id: 'gid://shopify/Product/2', title: 'Nimbus Floor Lamp', handle: 'nimbus-floor-lamp', descriptionHtml: '<p>A tall floor lamp with a linen shade.</p><h2>Care</h2><p>Dust with a dry cloth.</p>', vendor: 'Lumen', productType: 'Lamps',
+      tags: ['lighting'], options: [{ name: 'Title', values: ['Default Title'] }], featuredMedia: null, onlineStoreUrl: null, variants: [v('Default Title', 149)] },
+    { id: 'gid://shopify/Product/3', title: 'Ember Bulb Pack', handle: 'ember-bulb-pack', descriptionHtml: '<p>Four warm filament bulbs, E26.</p>', vendor: 'Lumen', productType: 'Bulbs',
+      tags: ['bulbs'], options: [{ name: 'Pack', values: ['4', '8'] }], featuredMedia: null, onlineStoreUrl: null, variants: [v('4', 19), v('8', 34, { inventoryPolicy: 'CONTINUE', inventoryQuantity: 0 })] },
+    { id: 'gid://shopify/Product/4', title: 'Secret Prototype Lamp', handle: 'secret-prototype', descriptionHtml: '<p>Not for sale yet.</p>', vendor: 'Lumen', productType: 'Lamps', tags: [], options: [], featuredMedia: null,
+      onlineStoreUrl: null, published: false, variants: [v('Default Title', 500)] },
+  ];
+  const collections = [
+    { id: 'gid://shopify/Collection/1', title: 'Lamps', handle: 'lamps', descriptionHtml: '<p>Desk and floor lamps.</p>', products: ['aurora-desk-lamp', 'nimbus-floor-lamp', 'secret-prototype'] },
+    { id: 'gid://shopify/Collection/2', title: 'Bulbs', handle: 'bulbs', descriptionHtml: '', products: ['ember-bulb-pack'] },
+  ];
+  const pages = [
+    { id: 'gid://shopify/Page/1', title: 'About us', handle: 'about-us', body: '<p>Lumen makes lamps in Portland since 2009.</p>' },
+    { id: 'gid://shopify/Page/2', title: 'FAQ', handle: 'faq', body: '<h2>Do you ship to Canada?</h2><p>Yes, in 5 to 8 business days.</p>' },
+    { id: 'gid://shopify/Page/3', title: 'Contact', handle: 'contact', body: '<p>Email hello@lumen.example.</p>' },
+    { id: 'gid://shopify/Page/4', title: 'Warranty', handle: 'warranty', body: '<p>Every lamp has a 2-year warranty.</p>' },
+    { id: 'gid://shopify/Page/5', title: 'Draft launch plan', handle: 'draft-launch', body: '<p>Internal: launch on May 1.</p>', published: false },
+  ];
+  const articles = Array.from({ length: 6 }, (_, i) => ({ id: `gid://shopify/Article/${i + 1}`, title: `Lighting tip ${i + 1}`, handle: `lighting-tip-${i + 1}`, body: `<p>Tip ${i + 1}: use warm bulbs in living rooms.</p>`,
+    tags: ['tips'], blog: { title: 'Journal', handle: 'journal' } }));
+  articles.push({ id: 'gid://shopify/Article/99', title: 'Unpublished draft', handle: 'draft', body: '<p>Draft.</p>', tags: [], blog: { title: 'Journal', handle: 'journal' }, published: false });
+  const policy = (type, title, body) => ({ type, title, body });
+  const policies = [policy('REFUND_POLICY', 'Refund policy', '<p>Returns are accepted within 30 days.</p>'), policy('SHIPPING_POLICY', 'Shipping policy', '<p>We ship in 2 business days.</p>'),
+    policy('PRIVACY_POLICY', 'Privacy policy', '<p>We never sell your data.</p>'), policy('TERMS_OF_SERVICE', 'Terms of service', '<p>These terms apply to every order.</p>'), policy('CONTACT_INFORMATION', 'Contact', '')];
+  return { products, collections, pages, articles, policies };
+}
+
 export async function startFakeShopify({ clientId = 'test-client-id', clientSecret = 'test-client-secret', partnerToken = 'partner-token', appGid = 'gid://shopify/App/777' } = {}) {
   const shops = new Map(); // shop → state
   const calls = [];
@@ -31,7 +75,7 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
       shops.set(shop, { id: `gid://shopify/Shop/${100 + shops.size}`, name: 'Lumen Test Shop', primaryDomain: shop, subscription: null, adminSubs: [], metafields: {}, pixel: null,
         installationId: `gid://shopify/AppInstallation/${500 + shops.size}`, refresh: null, expiresIn: 3600, failPartner: false, failPixel: false,
         // the scopes granted at install, and the store's content counts (Admin API *Count queries, shopPolicies)
-        scope: 'write_pixels,read_customer_events', counts: { products: 3, variants: 5, collections: 2, pages: 4, articles: 6, policies: ['REFUND_POLICY', 'SHIPPING_POLICY', 'PRIVACY_POLICY', 'TERMS_OF_SERVICE'] } });
+        scope: 'write_pixels,read_customer_events', content: defaultContent(), password: true, throttleOnce: false, currency: 'USD', pageSize: null });
     }
     return shops.get(shop);
   };
@@ -40,23 +84,41 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
     tokens.set(access, shop); st.refresh = refresh;
     return { access_token: access, refresh_token: refresh, expires_in: st.expiresIn, refresh_token_expires_in: 7776000, scope: st.scope };
   };
+  const PUB = (x) => x.published !== false;
+  /** One page of a connection: cursors are the item's index. */
+  const page = (list, vars, first) => {
+    const n = Math.min(Number(first) || 50, 250);
+    const from = vars.after != null ? Number(vars.after) + 1 : 0;
+    const nodes = list.slice(from, from + n);
+    return { nodes, pageInfo: { hasNextPage: from + n < list.length, endCursor: nodes.length ? String(from + nodes.length - 1) : null } };
+  };
+  const firstOf = (query, root) => Number(new RegExp(`${root}\\(first: (\\d+)`).exec(query)?.[1]) || 50;
   const readBody = (req) => new Promise((resolve) => { const parts = []; req.on('data', (c) => parts.push(c)); req.on('end', () => resolve(Buffer.concat(parts).toString('utf8'))); });
   const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 
   function admin(shop, st, query, variables) {
     if (/currentAppInstallation\s*{\s*activeSubscriptions/.test(query)) return { currentAppInstallation: { activeSubscriptions: st.adminSubs } };
     if (/currentAppInstallation\s*{\s*id/.test(query)) return { currentAppInstallation: { id: st.installationId } };
-    const has = (s) => st.scope.split(',').includes(s);
-    if (/productsCount|productVariantsCount|collectionsCount/.test(query) && !has('read_products')) return { __denied: true };
-    if (/pagesCount|articlesCount/.test(query) && !has('read_content')) return { __denied: true };
+    const has = (s) => st.scope.split(',').includes(s) || st.scope.split(',').includes(s.replace(/^read_/, 'write_'));
+    const c = st.content;
+    if (/productsCount|productVariantsCount|collectionsCount|\bproducts\(|\bcollections\(/.test(query) && !has('read_products')) return { __denied: true };
+    if (/pagesCount|\bpages\(|\barticles\(/.test(query) && !has('read_content')) return { __denied: true };
     if (/shopPolicies/.test(query) && !has('read_legal_policies')) return { __denied: true };
-    if (/productsCount/.test(query)) return { productsCount: { count: st.counts.products } };
-    if (/productVariantsCount/.test(query)) return { productVariantsCount: { count: st.counts.variants } };
-    if (/collectionsCount/.test(query)) return { collectionsCount: { count: st.counts.collections } };
-    if (/pagesCount/.test(query)) return { pagesCount: { count: st.counts.pages } };
-    if (/articlesCount/.test(query)) return { articlesCount: { count: st.counts.articles } };
-    if (/shopPolicies/.test(query)) return { shop: { shopPolicies: st.counts.policies.map((type) => ({ type })) } };
-    if (/^\s*{\s*shop\s*{/.test(query)) return { shop: { id: st.id, name: st.name, myshopifyDomain: shop, primaryDomain: { host: st.primaryDomain } } };
+    if (/inventoryQuantity/.test(query) && !has('read_inventory')) return { __denied: true };
+    if (/onlineStore\s*{\s*passwordProtection/.test(query)) return { onlineStore: { passwordProtection: { enabled: !!st.password } } };
+    if (/productsCount\(query: "published_status:published"/.test(query)) return { productsCount: { count: c.products.filter(PUB).length } };
+    if (/productVariantsCount/.test(query)) return { productVariantsCount: { count: c.products.filter(PUB).reduce((n, p) => n + p.variants.length, 0) } };
+    if (/collectionsCount/.test(query)) return { collectionsCount: { count: c.collections.filter(PUB).length } };
+    if (/pagesCount/.test(query)) return { pagesCount: { count: c.pages.length } };
+    const listed = (list) => (/published_status:published/.test(query) ? list.filter(PUB) : list);
+    if (/\bcollections\(first/.test(query)) {
+      return { collections: page(listed(c.collections).map((x) => { const ps = c.products.filter((p) => PUB(p) && x.products.includes(p.handle)); return { ...x, products: { nodes: ps.slice(0, 50).map((p) => ({ title: p.title })) }, productsCount: { count: ps.length } }; }), variables, st.pageSize || firstOf(query, 'collections')) };
+    }
+    if (/\bproducts\(first/.test(query)) return { products: page(listed(c.products).map((p) => ({ ...p, variants: { nodes: p.variants } })), variables, st.pageSize || firstOf(query, 'products')) };
+    if (/\bpages\(first/.test(query)) return { pages: page(listed(c.pages), variables, st.pageSize || firstOf(query, 'pages')) };
+    if (/\barticles\(first/.test(query)) return { articles: page(listed(c.articles), variables, st.pageSize || firstOf(query, 'articles')) };
+    if (/shopPolicies/.test(query)) return { shop: { shopPolicies: c.policies.map((p) => ({ ...p, url: `https://checkout.example/${shop}/policies/${p.type.toLowerCase().replace(/_/g, '-')}` })) } };
+    if (/^\s*{\s*shop\s*{/.test(query)) return { shop: { id: st.id, name: st.name, myshopifyDomain: shop, currencyCode: st.currency, primaryDomain: { host: st.primaryDomain } } };
     if (/metafieldsSet/.test(query)) {
       for (const m of variables.m || []) {
         if (m.ownerId !== st.installationId) return { metafieldsSet: { metafields: [], userErrors: [{ field: ['ownerId'], message: 'Owner not found' }] } };
@@ -99,10 +161,18 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
       const body = JSON.parse(raw || '{}');
       calls.push({ kind: 'admin', shop, query: body.query, variables: body.variables });
       if (tokens.get(tok) !== shop) return json(res, 401, { errors: '[API] Invalid API key or access token' });
+      // delayMs: every content read waits (the smoke watches a slow import)
+      if (st.delayMs && /\b(?:products|collections|pages|articles)\(first/.test(body.query || '')) await new Promise((r) => setTimeout(r, st.delayMs));
       const data = admin(shop, st, body.query, body.variables || {});
       if (!data) return json(res, 200, { errors: [{ message: 'unknown query in the fake' }] });
       if (data.__denied) return json(res, 200, { errors: [{ message: 'Access denied', extensions: { code: 'ACCESS_DENIED' } }] });
-      return json(res, 200, { data });
+      // the leaky bucket: every answer reports its cost; throttleOnce makes the next content read THROTTLED once
+      const cost = { requestedQueryCost: 52, actualQueryCost: 12, throttleStatus: { maximumAvailable: 2000, currentlyAvailable: 1988, restoreRate: 1000 } };
+      if (st.throttleOnce && /\b(?:products|collections|pages|articles)\(first/.test(body.query)) {
+        st.throttleOnce = false; st.throttled = (st.throttled || 0) + 1;
+        return json(res, 200, { errors: [{ message: 'Throttled', extensions: { code: 'THROTTLED' } }], extensions: { cost: { ...cost, actualQueryCost: null, throttleStatus: { ...cost.throttleStatus, currentlyAvailable: 2 } } } });
+      }
+      return json(res, 200, { data, extensions: { cost } });
     }
     if ((m = /^\/partners\/([^/]+)\/api\/[\w-]+\/graphql\.json$/.exec(u.pathname))) {
       const body = JSON.parse(raw || '{}');

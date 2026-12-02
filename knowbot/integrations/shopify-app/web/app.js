@@ -7,9 +7,13 @@
 //   1. What KnowBot found in your store: counts per type (GET plan), ticked on or off, then "Build your bot from N items"
 //   2. Building: live per-type progress, items read, atoms ready, product cards, the latest items (GET status, every 2 s;
 //      a reload picks a running import up)
-//   3. Done: the summary and a small knowledge map, Try your bot (the bot's public website-chat endpoint), then Go live
-//      on your store (the theme's "Chat and search" app embed, the plan, sale tracking)
-//   Errors: a storefront password (how to turn it off, then Check again), a failed import (Try again).
+//   3. Done: the summary and a small knowledge map, Try your bot (POST try: the app's own route, with the ID token, so
+//      it answers while the store is private), then Go live on your store (whether the store is open or still has its
+//      password, the theme's "Chat and search" app embed, the plan, sale tracking)
+//   The store is read through Shopify (the Admin API), so a storefront password never stops it: the bot is built, stays
+//   private while the password is on, and goes live by itself when the store opens.
+//   Errors: a failed import (Try again); an install without the read access falls back to reading the storefront, and
+//   only then a storefront password stops it (how to turn it off, then Check again).
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
@@ -104,7 +108,9 @@ function renderScan(p) {
       el('span', { class: 'kb-type-t' }, el('b', { text: t.label }), el('small', { text: sub })),
       el('span', { class: 'kb-type-n', text: t.count == null ? '·' : fmt(t.count) })));
   }));
-  $('kb-scan-sub').textContent = p.error && !types.length ? `We couldn't count what ${name} has.` : `Untick anything your bot should not learn from. It reads the public pages of ${p.storefront || 'your store'}, nothing private.`;
+  $('kb-scan-sub').textContent = p.error && !types.length ? `We couldn't count what ${name} has.`
+    : p.via === 'admin' ? `Untick anything your bot should not learn from. It learns only what ${name} publishes: products, collections, pages, blog posts and policies.`
+      : `Untick anything your bot should not learn from. It reads the public pages of ${p.storefront || 'your store'}, nothing private.`;
   const note = $('kb-scan-note');
   const viaSf = types.some((t) => t.via === 'storefront');
   note.textContent = p.error ? `${p.error.message || "We couldn't count your store's items."} You can still build your bot.` : viaSf ? 'Some counts come from your storefront. Approve the read access Shopify asks for to see your store\'s full counts.' : '';
@@ -183,15 +189,19 @@ function renderDone(s) {
   announce(learning ? 'Your store is imported. Your bot is still learning.' : 'Your bot is ready.');
   renderTry(s);
 }
-function item(label, done, text, action = null, todo = 'Needs setup') {
+function item(label, done, text, action = null, todo = 'Needs setup', { doneText = 'Done', todoClass = 'is-todo', id = null } = {}) {
   const small = el('small', { text });
   if (action?.href) small.append(' ', el('a', { href: action.href, target: action.target || '_top', text: action.text }));
-  return el('li', { class: 'kb-item' }, el('span', {}, el('b', { text: label }), small), el('span', { class: `kb-chip ${done ? 'is-done' : 'is-todo'}`, text: done ? 'Done' : todo }));
+  return el('li', { class: 'kb-item', id }, el('span', {}, el('b', { text: label }), small), el('span', { class: `kb-chip ${done ? 'is-done' : todoClass}`, text: done ? doneText : todo }));
 }
 function renderStatus(s) {
   const list = $('kb-list');
+  // the storefront password: the bot is built and tested here, and answers shoppers once the store opens (by itself)
+  const priv = !!s.live?.private;
   list.replaceChildren(
-    item('Turn on in your theme', !!s.embed?.on, s.embed?.on ? `Your bot is answering on ${s.embed.seenOn}.` : 'In the theme editor, turn on the KnowBot "Chat and search" app embed, then press Save.',
+    priv ? item('Waiting for your store to open', false, 'Your bot goes live when you remove the password.', null, 'Private', { todoClass: 'is-private', id: 'kb-store-state' })
+      : item('Your store is open', true, 'Your bot answers your shoppers.', null, '', { doneText: 'Live', id: 'kb-store-state' }),
+    item('Turn on in your theme', !!s.embed?.on, s.embed?.on ? (priv ? `The app embed is on. Your bot answers on ${s.embed.seenOn} once your store opens.` : `Your bot is answering on ${s.embed.seenOn}.`) : 'In the theme editor, turn on the KnowBot "Chat and search" app embed, then press Save.',
       s.embed?.on ? null : { href: s.embed?.editorUrl, text: 'Open the theme editor' }, 'Off'),
     item('Plan and billing', !!s.plan?.active, s.plan?.active ? `${planText(s.plan)}. Billed through Shopify.` : 'Choose a plan to keep your bot answering.', { href: s.planUrl, text: 'Manage plan' }),
     item('Sale tracking', !!s.pixel?.connected, s.pixel?.connected ? 'Connected. Orders after a chat are counted automatically.' : 'Not connected yet. Open this page again in a minute.'),
@@ -287,12 +297,10 @@ async function ask(question) {
   out.replaceChildren(el('p', { class: 'kb-a-q', text: q }), el('p', { class: 'kb-a-text', text: 'Looking in your store…' }));
   go.disabled = true;
   try {
-    const res = await fetch(status.ask, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question: q }) });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const code = j?.error?.code;
-      throw new Error(code === 'chat_off' ? 'The website chat is switched off for this bot. Turn it on in KnowBot Studio, then try again.' : res.status === 429 ? 'Too many questions at once. Try again in a minute.' : "Your bot couldn't answer right now. Try again in a minute.");
-    }
+    // the app's own route, with this session's ID token: it answers while the store still has its password
+    let j;
+    try { j = await call(status.ask, { body: { question: q } }); }
+    catch (e) { throw new Error(e.status === 429 ? 'Too many questions at once. Try again in a minute.' : e.code === 'invalid_session' ? 'Your session ended. Reload the page.' : "Your bot couldn't answer right now. Try again in a minute."); }
     const refused = !!j.refused;
     out.classList.toggle('is-refused', refused);
     const cites = Array.isArray(j.citations) ? j.citations : [];

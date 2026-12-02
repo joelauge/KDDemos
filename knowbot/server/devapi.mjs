@@ -80,6 +80,9 @@ export const isDevApiPath = (p) => p === '/v1' || p.startsWith('/v1/') || p === 
   || /^\/(?:api\/)?mcp\/bots\/[^/]+\/?$/.test(p)
   || /^\/api\/instances\/[^/]+\/(?:keys|insights)(?:\/[^/]*)?$/.test(p) || /^\/api\/studio\/trials\/[^/]+\/devkey$/.test(p) || /^\/api\/site\/[^/]+(?:\/logo)?$/.test(p);
 
+/** What a public endpoint says while a Shopify store still has its password (no bot, store or product named). */
+export const PRIVATE_MESSAGE = 'Chat opens when the store opens.';
+
 export class ApiError extends Error {
   constructor(status, code, message, extra = {}, headers = {}) { super(message); this.status = status; this.code = code; this.extra = extra; this.headers = headers; }
 }
@@ -376,6 +379,10 @@ export function createDevApi(o = {}) {
       // the plan ended and its grace period is over (server/billing.mjs): the bot stops answering publicly. Its owner,
       // signed in to the Studio, can still open and test it; nothing is deleted.
       if (studio.billingPaused?.(flags || T?.flags || null) && !(who?.kind === 'trial' && !who.scope)) throw new ApiError(402, 'bot_paused', 'This bot is paused right now. Please check back later.');
+      // a Shopify app bot whose store still has its storefront password is private: every public endpoint (the website
+      // chat, Homepage search, voice, channels, agents, the API with a site key) refuses with nothing about the bot or
+      // its store; it goes live by itself when the store opens. Its owner tests it in the app (POST /api/shopify/try).
+      if (!(who?.kind === 'trial' && !who.scope) && await studio.shopifyPrivate?.(flags || T?.flags || null)) throw new ApiError(403, 'bot_private', PRIVATE_MESSAGE);
       // flags (e.g. the Shopify store import that turns on texted product links) also when only the saved doc is loaded
       return { kind: 'trial', id, T, spec, flags: flags || T?.flags || null, expiresAt: expiresAt || now() + 86400000, name: spec.name || 'Your bot', converted: !!(converted ?? T?.converted) };
     }
@@ -1880,7 +1887,17 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
   }
 
   return {
-    handle, upgrade, answer, resolveTarget, agentLimits: AG, logLive, logChat, trialKey, createKey, revokeKey, sendInfo,
+    handle, upgrade, answer, resolveTarget, agentLimits: AG,
+    /**
+     * The Shopify app's Try your bot (server/shopify.mjs POST /api/shopify/try, already authenticated by the shop's ID
+     * token): one answer from a Studio bot as its owner asks it, so it answers while the store is private. Logged as a
+     * Studio test, never as a visitor's question. → the /v1/bots/:id/web answer shape
+     */
+    async ownerAnswer(trialId, question) {
+      const target = await resolveTarget(trialId, { kind: 'trial' });
+      const a = await answer(target, question, { channel: 'studio', cards: true, noLog: true });
+      return publicAnswer(a, null, 'markdown');
+    }, logLive, logChat, trialKey, createKey, revokeKey, sendInfo,
     /** The Studio's "send me this" proof link: a public /p/<id> for a trial answer (sendinfo.mjs normalizeAnswer shape). */
     proofLink: async (req, trialId, a) => proofLinkFor(req, await resolveTarget(trialId), 'studio')(a),
     /** The Studio's "send me this" link tracker (leads.mjs) for a trial, or null when tracking is off for it. */

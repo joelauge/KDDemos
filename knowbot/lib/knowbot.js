@@ -2090,7 +2090,9 @@ export class KnowBot {
     });
     if (res.status === 429) throw new Error('Lots of questions right now. Wait a few seconds and try again.');
     if (!res.ok || !res.body) {
-      let m = null; try { m = (await res.json())?.error?.message; } catch { /* not JSON */ }
+      let m = null, code = null; try { const j = (await res.json())?.error; m = j?.message; code = j?.code; } catch { /* not JSON */ }
+      // a bot that is not open to visitors yet (a store that still has its password) says so plainly, nothing more
+      if (code === 'bot_private') throw Object.assign(new Error(m || 'Chat opens when the store opens.'), { code });
       throw new Error(m || "Couldn't answer right now. Try again in a moment.");
     }
     let text = '', final = null, err = null, t1 = null;
