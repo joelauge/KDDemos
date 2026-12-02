@@ -679,6 +679,27 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
     assert.ok(!files.some((f) => /\/page\/contact\.md$/.test(f.filename)), 'the removed page is gone');
   });
 
+  test('the theme embed\'s bot id: a lost or failed metafield is written again when the app home opens', async () => {
+    const st = F.shop(SHOP);
+    const want = st.metafields['knowbot.bot_id'];
+    assert.ok(want, 'a bot is linked');
+    delete st.metafields['knowbot.bot_id'];
+    // a store that refuses the first write: the app home says so, and the next status writes it again
+    st.refuseMetafields = true;
+    let r = await post('build', tok()); // linking the bot again writes the settings; this time the store refuses
+    assert.equal(r.status, 200);
+    r = await get('status', tok());
+    let s = await r.json();
+    assert.equal(s.embed.linked, false);
+    assert.match(s.embed.linkError, /could not save its settings/);
+    st.refuseMetafields = false;
+    r = await get('status', tok());
+    s = await r.json();
+    assert.equal(st.metafields['knowbot.bot_id'], want, 'written again');
+    assert.equal(s.embed.linked, true);
+    assert.equal(s.embed.linkError, null);
+  });
+
   test('ticked types are honoured by the Admin API import', async () => {
     const r = await post('import', tok(), { types: ['products', 'policies'] });
     assert.equal(r.status, 200);

@@ -475,6 +475,32 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const errs = m?.metafieldsSet?.userErrors || [];
     if (errs.length) fail(502, 'upstream', `Shopify refused the app settings: ${String(errs[0].message).slice(0, 120)}`);
     rec.metafieldAt = new Date(now()).toISOString();
+    rec.metafieldBot = rec.botId;
+    rec.metafieldError = null;
+  }
+  /**
+   * The theme embed prints nothing without the bot id in the app's metafield, so a failed write must not stay silent:
+   * on the app home's status (at most every 10 minutes per shop, or at once when the bot changed or the last write
+   * failed) read the value back and write it again when it is missing or names another bot. A failure is kept on the
+   * record and shown on the app home.
+   */
+  const metaChecked = new Map();
+  async function ensureMetafields(rec) {
+    if (!rec.botId) return;
+    const last = metaChecked.get(rec.shop) || 0;
+    const due = rec.metafieldError || rec.metafieldBot !== rec.botId || now() - last > 600000;
+    if (!due) return;
+    metaChecked.set(rec.shop, now());
+    try {
+      const d = await admin(rec, '{ currentAppInstallation { id metafield(namespace: "' + METAFIELD_NS + '", key: "bot_id") { value } } }');
+      if (d?.currentAppInstallation?.metafield?.value === rec.botId && !rec.metafieldError) { rec.metafieldBot = rec.botId; return; }
+      await writeMetafields(rec);
+      log(`[shopify] ${rec.shop}: app settings for the theme embed written again`);
+    } catch (e) {
+      rec.metafieldError = String(e.message || e).slice(0, 200);
+      log(`[shopify] ${rec.shop}: metafields: ${rec.metafieldError}`);
+    }
+    await state.put(rec);
   }
   /** The web pixel (sale tracking on Shopify's checkout): created once, updated when the bot changes. */
   async function connectPixel(rec) {
@@ -505,7 +531,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       plan: rec.plan ? { active: !!rec.plan.active, status: rec.plan.status, name: rec.plan.name, trialEndsAt: rec.plan.trialEndsAt, periodEnd: rec.plan.periodEnd, cancelAtEnd: !!rec.plan.cancelAtEnd } : { active: false, status: 'none' },
       planUrl: planPageUrl(rec.shop, cfg.appHandle),
       bot: info ? { id: rec.botId, name: info.name, launched: !!info.launched, products: info.products || 0, paused: !!info.paused } : null,
-      embed: { on: !!seen, seenOn: seen, editorUrl: themeEditorUrl(rec.shop, cfg) },
+      embed: { on: !!seen, seenOn: seen, editorUrl: themeEditorUrl(rec.shop, cfg), linked: !!(rec.metafieldBot === rec.botId && !rec.metafieldError), linkError: rec.metafieldError ? 'KnowBot could not save its settings to your store, so the theme embed has nothing to show yet. It tries again each time you open this page.' : null },
       // Online Store > Preferences, where a development store's storefront password is turned off
       prefsUrl: `https://admin.shopify.com/store/${encodeURIComponent(storeHandleOf(rec.shop))}/online_store/preferences`,
       pixel: { connected: !!(rec.pixelId && rec.pixelBot === rec.botId) },
@@ -574,7 +600,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       if (rec.private) await bots.setPrivate(rec.botId, rec.private).catch(() => {});
       await bots.applyPlan(rec.botId, rec.plan, { shop: rec.shop, planUrl: planPageUrl(rec.shop, cfg.appHandle) });
       await state.put(rec); // the link is on record before the slower Shopify writes
-      try { await writeMetafields(rec); } catch (e) { log(`[shopify] ${rec.shop}: metafields: ${e.message}`); }
+      try { await writeMetafields(rec); } catch (e) { rec.metafieldError = String(e.message || e).slice(0, 200); log(`[shopify] ${rec.shop}: metafields: ${e.message}`); }
       try { if (await connectPixel(rec)) await bots.link(rec.botId, { pixel: true }); } catch (e) { log(`[shopify] ${rec.shop}: pixel: ${e.message}`); }
       await state.put(rec);
       log(`[shopify] ${rec.shop}: bot ${rec.botId} ${created ? 'built and linked' : 'linked'}`);
@@ -698,6 +724,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     limitHit(`status ${a.shop}`, 120, 60000);
     const rec = await state.get(a.shop);
     if (!rec || rec.uninstalledAt) return { shop: a.shop, plan: { active: false, status: 'none' }, planUrl: planPageUrl(a.shop, cfg.appHandle), bot: null, import: null };
+    await ensureMetafields(rec);
     const s = await statusOf(rec);
     if (!s.bot) return { ...s, import: null };
     const imp = await bots.progress(rec.botId).catch((e) => { log(`[shopify] ${rec.shop}: progress: ${e.message}`); return null; });

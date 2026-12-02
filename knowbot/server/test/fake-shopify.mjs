@@ -98,6 +98,7 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
 
   function admin(shop, st, query, variables) {
     if (/currentAppInstallation\s*{\s*activeSubscriptions/.test(query)) return { currentAppInstallation: { activeSubscriptions: st.adminSubs } };
+    if (/currentAppInstallation\s*{\s*id\s+metafield/.test(query)) { const k = /namespace:\s*"([^"]+)",\s*key:\s*"([^"]+)"/.exec(query); const v = k ? st.metafields[`${k[1]}.${k[2]}`] : undefined; return { currentAppInstallation: { id: st.installationId, metafield: v == null ? null : { value: v } } }; }
     if (/currentAppInstallation\s*{\s*id/.test(query)) return { currentAppInstallation: { id: st.installationId } };
     const has = (s) => st.scope.split(',').includes(s) || st.scope.split(',').includes(s.replace(/^read_/, 'write_'));
     const c = st.content;
@@ -121,6 +122,7 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
     if (/^\s*{\s*shop\s*{/.test(query)) return { shop: { id: st.id, name: st.name, myshopifyDomain: shop, currencyCode: st.currency, primaryDomain: { host: st.primaryDomain } } };
     if (/metafieldsSet/.test(query)) {
       for (const m of variables.m || []) {
+        if (st.refuseMetafields) return { metafieldsSet: { metafields: [], userErrors: [{ field: ['value'], message: 'Metafields are temporarily unavailable' }] } };
         if (m.ownerId !== st.installationId) return { metafieldsSet: { metafields: [], userErrors: [{ field: ['ownerId'], message: 'Owner not found' }] } };
         st.metafields[`${m.namespace}.${m.key}`] = m.value;
       }

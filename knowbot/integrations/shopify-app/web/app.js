@@ -227,7 +227,7 @@ function renderStatus(s) {
   list.replaceChildren(
     priv ? item('Waiting for your store to open', false, 'Your bot goes live when you remove the password.', null, 'Private', { todoClass: 'is-private', id: 'kb-store-state' })
       : item('Your store is open', true, 'Your bot answers your shoppers.', null, '', { doneText: 'Live', id: 'kb-store-state' }),
-    item('Turn on in your theme', !!s.embed?.on, s.embed?.on ? (priv ? `The app embed is on. Your bot answers on ${s.embed.seenOn} once your store opens.` : `Your bot is answering on ${s.embed.seenOn}.`) : 'In the theme editor, turn on the KnowBot "Chat and search" app embed, then press Save.',
+    item('Turn on in your theme', !!s.embed?.on, s.embed?.linkError ? s.embed.linkError : s.embed?.on ? (priv ? `The app embed is on. Your bot answers on ${s.embed.seenOn} once your store opens.` : `Your bot is answering on ${s.embed.seenOn}.`) : 'In the theme editor, turn on the KnowBot "Chat and search" app embed, then press Save.',
       s.embed?.on ? null : { href: s.embed?.editorUrl, text: 'Open the theme editor' }, 'Off'),
     item('Plan and billing', !!s.plan?.active, s.plan?.active ? `${planText(s.plan)}. Billed through Shopify.` : 'Choose a plan to keep your bot answering.', { href: s.planUrl, text: 'Manage plan' }),
     item('Sale tracking', !!s.pixel?.connected, s.pixel?.connected ? 'Connected. Orders after a chat are counted automatically.' : 'Not connected yet. Open this page again in a minute.'),
