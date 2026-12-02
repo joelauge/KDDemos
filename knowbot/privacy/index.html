@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Privacy policy · KnowBot</title>
+<meta name="description" content="What KnowBot collects, why, where it is kept, how long, who helps process it, and how to see or delete it. Covers KnowBot Studio, the bots it builds, the KnowBot API and the KnowBot app for Shopify.">
+<link rel="canonical" href="https://knowbot.knowdrive.ai/privacy/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fbfaff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b12" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../dashboard/favicon.svg" type="image/svg+xml">
+<script>/* the Studio's theme choice (knowbot-theme), else the system setting, before paint */(function(){var d=document.documentElement,t=null;try{t=localStorage.getItem('knowbot-theme');}catch(e){}if(t==='dark'||t==='light')d.setAttribute('data-theme',t);})();</script>
+<style>
+  /* KnowBot legal and help pages: the Studio's KnowDrive tokens (vendor/kd-theme/tokens.css), system fonts, no third-party requests */
+  :root {
+    color-scheme: light;
+    --bg: #fbfaff; --card: #ffffff; --line: #ece9f7; --soft: #f5f3fc;
+    --head: #15151f; --text: #3f3f52; --dim: #5a5a6e; --accent: #4b3fc4; --accent-bg: #efeefc; --ring: rgba(108, 92, 231, 0.35);
+    --font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b0b12; --card: #111119; --line: rgba(255, 255, 255, 0.09); --soft: #161622;
+    --head: #f7f7fb; --text: #cfcfda; --dim: #a6a6b8; --accent: #b9affa; --accent-bg: rgba(108, 92, 231, 0.16); --ring: rgba(185, 175, 250, 0.45);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #0b0b12; --card: #111119; --line: rgba(255, 255, 255, 0.09); --soft: #161622;
+      --head: #f7f7fb; --text: #cfcfda; --dim: #a6a6b8; --accent: #b9affa; --accent-bg: rgba(108, 92, 231, 0.16); --ring: rgba(185, 175, 250, 0.45);
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--font); overflow-wrap: anywhere; }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .skip { position: absolute; left: 16px; top: -48px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; z-index: 2; }
+  .skip:focus { top: 12px; }
+  .top { border-bottom: 1px solid var(--line); background: var(--card); }
+  .top-in { max-width: 920px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--head); font-weight: 700; text-decoration: none; font-size: 17px; }
+  .brand img { width: 30px; height: 21px; }
+  :root:not([data-theme="dark"]) .brand img { filter: brightness(.12); }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .brand img { filter: none; } }
+  .brand span span { color: var(--dim); font-weight: 600; }
+  .nav { display: flex; gap: 4px 16px; flex-wrap: wrap; font-size: 15px; }
+  .nav a { text-decoration: none; font-weight: 600; padding: 4px 0; }
+  .nav a[aria-current="page"] { color: var(--head); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 48px; }
+  h1 { color: var(--head); font-size: clamp(28px, 6vw, 38px); line-height: 1.15; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { color: var(--head); font-size: 22px; line-height: 1.3; margin: 40px 0 10px; scroll-margin-top: 16px; }
+  h3 { color: var(--head); font-size: 17px; line-height: 1.35; margin: 24px 0 6px; scroll-margin-top: 16px; }
+  p, ul, ol, dl { margin: 0 0 14px; }
+  ul, ol { padding-left: 22px; }
+  li { margin: 4px 0; }
+  .meta { color: var(--dim); font-size: 14px; margin: 0 0 20px; }
+  .lede { font-size: 17px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin: 18px 0; }
+  .card > :last-child { margin-bottom: 0; }
+  .card h2 { margin-top: 0; font-size: 18px; }
+  .toc ol { columns: 2 240px; column-gap: 24px; margin: 0; }
+  .toc li { break-inside: avoid; }
+  .rows { display: grid; gap: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--card); }
+  .rows > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 16px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .rows > div:first-child { border-top: 0; }
+  .rows dt { color: var(--head); font-weight: 600; }
+  .rows dd { margin: 0; }
+  @media (max-width: 560px) { .rows > div { grid-template-columns: minmax(0, 1fr); } }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }
+  .foot { border-top: 1px solid var(--line); background: var(--card); color: var(--dim); font-size: 14px; }
+  .foot-in { max-width: 920px; margin: 0 auto; padding: 20px 16px 28px; display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; }
+  .foot nav { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .foot p { margin: 0; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../"><img src="../dashboard/logo.svg" alt="" width="30" height="21"><span>KnowBot <span>Studio</span></span></a>
+    <nav class="nav" aria-label="KnowBot">
+      <a href="../">Studio</a>
+      <a href="../support/">Support</a>
+      <a href="../support/#faq">FAQ</a>
+      <a href="./" aria-current="page">Privacy</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <h1>Privacy policy</h1>
+  <p class="meta">Last updated <time datetime="2026-12-02">December 2, 2026</time></p>
+
+  <p class="lede">This policy explains what KnowBot collects, why, where it is kept, how long it is kept, who helps us process it, and how to ask us to see or delete it.</p>
+  <p>It covers KnowBot Studio (knowbot.knowdrive.ai), the KnowBot API (agent.knowbot.app), the bots businesses build with KnowBot (website chat, website voice and homepage search, KnowBot numbers for texts, calls and WhatsApp, email, AI agents and the API), and the KnowBot app for Shopify.</p>
+  <p>KnowBot is operated by Recourse Software Inc. ("we", "us"). Questions about this policy or your information: <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a>.</p>
+
+  <section class="card" aria-labelledby="glance">
+    <h2 id="glance">At a glance</h2>
+    <ul>
+      <li>A KnowBot answers only from the files its owner gives it, and shows the source for each answer.</li>
+      <li>We don't sell personal information and we don't use it for advertising.</li>
+      <li>We don't record calls or keep voice audio.</li>
+      <li>Leads, link clicks and attributed sales are deleted after 90 days.</li>
+      <li>A bot that has not launched is deleted automatically when its trial ends.</li>
+      <li>After launch, the bot's files live in the owner's own KnowDrive account.</li>
+      <li>We set no cookies. The Studio and the chat use your browser's local storage for settings and links.</li>
+      <li>The sale tracking that ties an order to a chat never sends a buyer's name, email, phone number or address.</li>
+    </ul>
+  </section>
+
+  <nav class="card toc" aria-labelledby="toc-h">
+    <h2 id="toc-h">Contents</h2>
+    <ol>
+      <li><a href="#roles">Who this covers</a></li>
+      <li><a href="#owners">Building a bot in the Studio</a></li>
+      <li><a href="#knowdrive">KnowDrive sign-in and launch</a></li>
+      <li><a href="#billing">Billing</a></li>
+      <li><a href="#conversations">Conversations with a bot</a></li>
+      <li><a href="#leads">Leads</a></li>
+      <li><a href="#attribution">Links, clicks and sales</a></li>
+      <li><a href="#voice">Voice and phone calls</a></li>
+      <li><a href="#messages">Texts, WhatsApp and email</a></li>
+      <li><a href="#agents">AI agents and the API</a></li>
+      <li><a href="#shopify">The KnowBot app for Shopify</a></li>
+      <li><a href="#technical">Technical data</a></li>
+      <li><a href="#storage">Cookies and local storage</a></li>
+      <li><a href="#ai">How we use AI</a></li>
+      <li><a href="#where">Where your information is kept</a></li>
+      <li><a href="#retention">How long we keep it</a></li>
+      <li><a href="#processors">Who processes it</a></li>
+      <li><a href="#security">Security</a></li>
+      <li><a href="#rights">Your choices and rights</a></li>
+      <li><a href="#shopify-requests">Requests for Shopify stores</a></li>
+      <li><a href="#transfers">International transfers</a></li>
+      <li><a href="#children">Children</a></li>
+      <li><a href="#changes">Changes to this policy</a></li>
+      <li><a href="#contact">Contact</a></li>
+    </ol>
+  </nav>
+
+  <h2 id="roles">Who this covers</h2>
+  <p><strong>Owners</strong> are the people and businesses who build and run bots with KnowBot. We provide KnowBot to owners.</p>
+  <p><strong>Visitors</strong> are the people who talk to a bot: on a business's website, by text, phone call, WhatsApp or email, or through an AI agent. The business that runs the bot decides what it is for and sees its Stats &amp; Leads. We process visitors' conversations to provide the bot to that business. If you have a question about a particular business's bot, you can ask that business, or write to us and we will help.</p>
+
+  <h2 id="owners">Building a bot in the Studio</h2>
+  <p>When you build a bot in KnowBot Studio, we collect and store:</p>
+  <ul>
+    <li><strong>What you tell the Builder</strong>: your bot's name, what it is for, its greeting, tone and other settings, and the messages you type to the Builder.</li>
+    <li><strong>The files you add</strong>: documents you upload (such as PDF, Word, slides, spreadsheets, text, images and audio), notes you write, pages we import from a website you enter (we read public pages and honour the site's robots.txt), and, with the Shopify app, your store's published products, variants, prices, stock, collections, pages, blog posts and policies.</li>
+    <li><strong>Your email address</strong>, if you give it to receive your Studio link or reminders, or when you sign in to KnowDrive.</li>
+    <li><strong>Where your bot runs</strong>: the website address where your bot's line or app embed was seen, so the Studio can show that it is working.</li>
+    <li><strong>Test questions</strong> you ask in the Studio and the bot's answers, including the Proof Run and the questions check.</li>
+  </ul>
+  <p>We use this to build, test and run your bot, to show you its progress, and to send the emails you ask for. A bot you have not launched yet is kept for its trial (7 days from when it was made, unless we extend it for you). If your bot is already on a website, we email you 3 days and 1 day before it stops, when we have your address.</p>
+
+  <h2 id="knowdrive">KnowDrive sign-in and launch</h2>
+  <p>To launch a bot you sign in to, or create, a free KnowDrive account and choose the KnowDrive store your bot's files go into. The sign-in is a standard authorization flow on KnowDrive's own page, so we never see your KnowDrive password.</p>
+  <p>We keep your KnowDrive account email and id, the store you chose, and a sign-in token that lets your bot read and update its files in that store. The long-lived token is stored encrypted; short-lived access tokens are kept in memory only. Nothing is written to a KnowDrive store until you choose it. Before launch you can sign out, and we forget the token. Your KnowDrive account is a separate account with its own terms and privacy policy.</p>
+
+  <h2 id="billing">Billing</h2>
+  <ul>
+    <li><strong>Plans bought in the Studio</strong> are paid on a secure checkout page run by our payment processor. Your card details go to the payment processor, not to us, and we never store card numbers. We keep the customer and subscription ids, the plan, its status and its dates, so we know whether your bot should answer.</li>
+    <li><strong>Plans for the Shopify app</strong> are billed by Shopify. We read your plan's name, status and dates from Shopify.</li>
+  </ul>
+
+  <h2 id="conversations">Conversations with a bot</h2>
+  <p>When a visitor asks a bot a question, on any channel, we use the question and the recent turns of the conversation to find passages in the owner's files and write an answer from them.</p>
+  <p>We log each question with the bot's answer, whether it was answered, the channel and the sources it used. Before a question or answer is stored, email addresses and long runs of digits (such as phone or card numbers) in it are masked. The visitor's phone number, email address or session is not stored in this log: we keep only a one-way code made from it, to count repeated questions.</p>
+  <p>The owner sees these questions in Stats &amp; Leads: the questions asked most, the ones the bot could not answer, and the question history, which the owner can export. When we say KnowBot learns from visitors' questions, we mean it shows the owner the questions it missed so they can add an answer. It does not train an AI model on them.</p>
+
+  <h2 id="leads">Leads</h2>
+  <p>A lead is a way to reach a visitor. KnowBot records one when:</p>
+  <ul>
+    <li>a visitor asks the bot to send them an answer, a source or the conversation, and gives an email address or phone number (we send it, and record the address with the question);</li>
+    <li>someone calls, texts, messages on WhatsApp or emails a bot's number or inbox (we record their number or address, at most once a day per channel);</li>
+    <li>a bot texts a product or checkout link during a call (we record the number and the items).</li>
+  </ul>
+  <p>The owner sees leads in Stats &amp; Leads and can download them. If the owner connects a CRM or a webhook, new leads are also delivered there. Leads are deleted after 90 days. Phone numbers and addresses are never written to our server logs.</p>
+
+  <h2 id="attribution">Links, clicks and sales</h2>
+  <p>Links in a bot's answers carry tags that tell the owner's own analytics the visit came from KnowBot (<code>utm_source=knowbot</code> and similar), and a random click id. A click id names one link in one answer, not a person. Links sent by text, email or WhatsApp go through a short link so the click can be counted. The owner can turn this off with the Track links switch.</p>
+  <p>When a visitor who came from a chat link reaches the business's order confirmation page, KnowBot's sale tracking reports the order to the owner's Stats &amp; Leads: the click id, the order id, the total, the currency, and the item names and quantities. It never sends the buyer's name, email, phone number or address. Orders that did not follow a chat click are not reported; the script only checks in once a day to show that it works.</p>
+  <ul>
+    <li>On websites, the click id is kept in the business site's own local storage for up to 30 days. No cookie is set.</li>
+    <li>If your browser sends Global Privacy Control or Do Not Track, the chat and the sale tracking script keep no click id and report nothing.</li>
+    <li>On Shopify stores with the KnowBot app, a Shopify web pixel reports the same order details at checkout, for orders that followed a chat click. It is declared to Shopify as analytics, not marketing, and not a sale of data.</li>
+  </ul>
+  <p>Clicks and attributed sales are deleted after 90 days, and short links stop working after 90 days.</p>
+
+  <h2 id="voice">Voice and phone calls</h2>
+  <p>When you talk to a bot by voice on a website or call a KnowBot number, your voice is streamed in real time to our voice AI provider to recognise what you say and to speak the answer. Phone calls are carried by our telephony provider. We don't record calls and we don't store audio. The text of each question and answer is logged like a chat, and a caller's number is recorded as a lead. At the end of a call, the bot may offer to send you the transcript and its sources by text or email; it is sent only if you say yes.</p>
+
+  <h2 id="messages">Texts, WhatsApp and email</h2>
+  <p>Messages to a bot's number or inbox reach us through our telephony and messaging provider or our email provider. We read the message to answer it, send the reply back the same way, log the question and answer, and record the sender's number or address as a lead.</p>
+  <p>We also send email to owners (your Studio link, reminders before a trial ends) and, when visitors ask for it, answers by email or text. These go through our email delivery provider and our telephony and messaging provider.</p>
+
+  <h2 id="agents">AI agents and the API</h2>
+  <p>AI agents and apps can ask a bot questions through the KnowBot API. These questions are answered and logged like any other. Questions from AI agents are also recorded, with whether they were answered, for the bot's usage count, and are deleted after 90 days. An AI agent can build a bot for an owner, but only the owner can sign in to KnowDrive and pay.</p>
+
+  <h2 id="shopify">The KnowBot app for Shopify</h2>
+  <p>When a merchant installs the KnowBot app, we keep a record for the store with:</p>
+  <ul>
+    <li>the store's Shopify domain, name, store id, public domain and currency, and when the app was installed or uninstalled;</li>
+    <li>an access token from Shopify, which expires and is refreshed, stored encrypted and never sent to the browser, and the permissions it was granted;</li>
+    <li>the plan's status, read from Shopify;</li>
+    <li>whether the storefront has a password, so the bot stays private until the store opens;</li>
+    <li>the bot linked to the store, the bot's id and the API address saved in the app's own metafields on the store (so the theme's "Chat and search" embed can show it), and the web pixel's settings;</li>
+    <li>the questions check: the questions chosen, the answers the bot gave, the drafts it suggested, your decisions and a short history of who changed what and when (the Shopify staff account id);</li>
+    <li>a note of each customer data request Shopify sends us (its id, date and how many records were found).</li>
+  </ul>
+  <p>The app asks Shopify only for read access to the store's published products, collections, pages, blog posts and policies, and for permission to add its web pixel. It does not ask for access to your customers or orders. The app's page inside Shopify stores nothing in your browser.</p>
+
+  <h2 id="technical">Technical data</h2>
+  <p>Like most online services, our servers process your IP address and browser details to deliver pages and answers. We keep short technical logs (the time, IP address, the address requested and the result) to run the service, fix problems and prevent abuse, and we use IP addresses to limit how often one source can call the API. The chat also reports activity events to us (a random session id, the page it ran on, the browser's language and device type, the messages and any thumbs up or down) so we can watch that bots work. We don't use third-party analytics or advertising tags.</p>
+
+  <h2 id="storage">Cookies and local storage</h2>
+  <p>KnowBot sets no cookies. It uses your browser's own storage:</p>
+  <ul>
+    <li><strong>KnowBot Studio</strong> keeps the bots you opened in this browser with their private links (so you can come back to them), your theme, motion and layout choices, and your conversation with the Builder. Anyone with a bot's link can open that bot, so keep it private.</li>
+    <li><strong>The chat on a business's website</strong> keeps a random session id for the visit, and the homepage search keeps a random visitor id and whether you closed it. A click id from a chat link is kept for up to 30 days, as described above.</li>
+  </ul>
+  <p>You can clear these at any time by clearing the site's data in your browser. The Studio loads its typefaces from a font delivery service, which receives your IP address and browser details like any web request. This page and the support page load nothing from other services.</p>
+
+  <h2 id="ai">How we use AI</h2>
+  <p>To write an answer, we send the visitor's question, the recent turns of the conversation and the passages found in the owner's files to an AI model provider. We also use AI model providers to help owners build bots in the Builder, to suggest answers in the Shopify questions check (from the store's own information only), and for voice.</p>
+  <p>We don't use owners' files or visitors' conversations to train our own AI models.</p>
+
+  <h2 id="where">Where your information is kept</h2>
+  <ul>
+    <li><strong>Before launch</strong>, a bot's files and settings are kept in KnowBot's own storage on KnowDrive, the file storage and search service KnowBot is built on.</li>
+    <li><strong>After launch</strong>, the bot's files are copied into the KnowDrive store the owner chose in their own account, and KnowBot's copies are removed. The bot then reads its files from the owner's store, using the owner's sign-in.</li>
+    <li>A bot's settings, question history, Stats &amp; Leads, CRM delivery queue and Shopify records stay in KnowBot's storage and on our servers, which run with cloud hosting and content delivery providers.</li>
+  </ul>
+
+  <h2 id="retention">How long we keep it</h2>
+  <dl class="rows">
+    <div><dt>A bot that has not launched</dt><dd>Kept for its trial: 7 days from when it was made, unless we extend it. Its files, settings and question history are deleted automatically after it ends, and its leads within 90 days at most. Start over in the Studio deletes it at once.</dd></div>
+    <div><dt>A launched bot's files</dt><dd>In the owner's KnowDrive account until the owner deletes them there. If a subscription ends, the bot stops answering after a short grace period; its files are not deleted.</dd></div>
+    <div><dt>A launched bot's settings and question history</dt><dd>Kept while the bot exists, so the owner can see its history. The owner can ask us to delete them.</dd></div>
+    <div><dt>Leads, link clicks, attributed sales and AI agent usage</dt><dd>Deleted after 90 days. Short links stop working after 90 days.</dd></div>
+    <div><dt>Shopify store records and the questions check</dt><dd>Until Shopify asks us to erase the store's data after the app is uninstalled, or the merchant asks us to delete them.</dd></div>
+    <div><dt>Technical logs</dt><dd>Kept only as long as needed to run and secure the service.</dd></div>
+    <div><dt>Billing records</dt><dd>Kept with the bot while it exists; the payment processor and Shopify keep their own records under their own obligations.</dd></div>
+  </dl>
+
+  <h2 id="processors">Who processes it</h2>
+  <p>We use other companies to run KnowBot. They process information only to provide their service to us:</p>
+  <ul>
+    <li><strong>Cloud hosting and content delivery</strong>: our servers, the website and the API.</li>
+    <li><strong>File storage and search</strong>: KnowDrive.</li>
+    <li><strong>AI model providers</strong>: writing answers, the Builder, suggested answers and voice.</li>
+    <li><strong>Payment processor</strong>: checkout, subscriptions and invoices for Studio plans.</li>
+    <li><strong>Email delivery</strong>: emails to owners and answers visitors ask to receive by email.</li>
+    <li><strong>Telephony and messaging</strong>: KnowBot numbers, calls, texts and WhatsApp.</li>
+  </ul>
+  <p>A current list of subprocessors is available on request at <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a>.</p>
+  <p>Information also goes where the owner sends it: to Shopify for the Shopify app, and to the CRMs or webhooks an owner connects for leads. Those services have their own privacy policies. We may also disclose information when the law requires it, or to protect the safety and rights of our users, the public or us.</p>
+
+  <h2 id="security">Security</h2>
+  <p>The Studio, the chat and the API are served over HTTPS. Sign-in tokens for KnowDrive, Shopify and connected CRMs are stored encrypted and never sent to the browser. A bot's private links are signed and expire with the bot. No system is perfectly secure, so please keep your bot's links private and tell us at <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a> if you think one has been shared.</p>
+
+  <h2 id="rights">Your choices and rights</h2>
+  <p>You can ask us to access, correct, delete or export the personal information we hold about you. Write to <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a> and tell us which bot or store it concerns. We may need to confirm the request comes from you.</p>
+  <p><strong>Owners</strong> can also:</p>
+  <ul>
+    <li>delete a bot that has not launched with Start over in the Studio's menu;</li>
+    <li>remove files in Manage files, or delete them in their KnowDrive account after launch;</li>
+    <li>download leads, questions, clicks and sales from Stats &amp; Leads;</li>
+    <li>turn off Track links for a bot;</li>
+    <li>cancel a plan with Manage billing in the Studio, or in Shopify for the Shopify app.</li>
+  </ul>
+  <p><strong>Visitors</strong> can ask the business that runs the bot, or write to us. We will act on the request or pass it to that business. You can also turn on Global Privacy Control in your browser to stop click tracking, and clear the site's data in your browser.</p>
+
+  <h2 id="shopify-requests">Requests for Shopify stores</h2>
+  <p>Merchants make requests for their store by writing to us, or by uninstalling the app. Their customers make requests through the merchant, and Shopify passes them to us:</p>
+  <ul>
+    <li><strong>Customer data request</strong>: we look up the leads and texted checkout links KnowBot holds for that customer's email address or phone number for that store, and provide them to the merchant on request.</li>
+    <li><strong>Customer erasure</strong>: we delete those records for that store.</li>
+    <li><strong>Store erasure</strong> (sent by Shopify after the app is uninstalled): we delete the store's record, its questions check and all of the bot's leads, clicks and sales. A bot that has not launched is deleted with its files. A launched bot's files are in the merchant's own KnowDrive account; they stay there, and the bot is unlinked from the store and paused.</li>
+  </ul>
+  <p>When the app is uninstalled, its access token is removed, the bot is unlinked from the store and paused, and Shopify removes the app's embed, pixel and metafields from the store.</p>
+
+  <h2 id="transfers">International transfers</h2>
+  <p>We and the companies that help us may process information in countries other than the one where you live. When we do, we take steps so that it stays protected as this policy describes.</p>
+
+  <h2 id="children">Children</h2>
+  <p>KnowBot is not directed at children under 13, or under 16 where local law sets a higher age, and we don't knowingly collect their personal information. If you think a child has given us personal information, write to <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a> and we will delete it.</p>
+
+  <h2 id="changes">Changes to this policy</h2>
+  <p>We may update this policy as KnowBot changes. We will change the date at the top when we do, and for significant changes we will let owners know by email when we have their address.</p>
+
+  <h2 id="contact">Contact</h2>
+  <p>KnowBot is operated by Recourse Software Inc. Write to <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a> with any question or request about your information. For help with KnowBot itself, see <a href="../support/">Support</a>.</p>
+</main>
+
+<footer class="foot">
+  <div class="foot-in">
+    <p>KnowBot is operated by Recourse Software Inc. · <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a></p>
+    <nav aria-label="Footer">
+      <a href="../">KnowBot Studio</a>
+      <a href="../support/">Support</a>
+      <a href="./">Privacy</a>
+      <a href="../llms.txt">For AI agents</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

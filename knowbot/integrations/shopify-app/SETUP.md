@@ -14,7 +14,8 @@ This folder holds what Shopify needs on its side: the app config (`shopify.app.t
      **Manage apps** permission, then set `KNOWBOT_SHOPIFY_PARTNER_ORG_ID` (your Partner id, the number in the
      Partner Dashboard URL) and `KNOWBOT_SHOPIFY_PARTNER_TOKEN`.
    - plain vars in `cloudflare/wrangler.jsonc` `vars`: `KNOWBOT_SHOPIFY_APP_GID` (`gid://shopify/App/<app id>`),
-     and later `KNOWBOT_SHOPIFY_INSTALL_URL` (step 9), `KNOWBOT_SHOPIFY_SUPPORT_URL`, `KNOWBOT_SHOPIFY_PRIVACY_URL`.
+     and later `KNOWBOT_SHOPIFY_INSTALL_URL` (step 9). `KNOWBOT_SHOPIFY_SUPPORT_URL` and `KNOWBOT_SHOPIFY_PRIVACY_URL`
+     are optional: unset, the app home links https://knowbot.knowdrive.ai/support/ and /privacy/.
    Deploy (the "Deploy KnowBot API to Cloudflare" workflow). Without the two client values the Shopify features stay
    off and the workflow prints a notice.
 4. **Restrict API access to the API's IP addresses** in the Dev Dashboard (Shopify requires this for public apps from

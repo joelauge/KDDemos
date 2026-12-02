@@ -899,3 +899,4 @@ Sitemap: https://knowbot.knowdrive.ai/sitemap.xml
 #
 # - This file: https://knowbot.knowdrive.ai/llms-full.txt. The short index: https://knowbot.knowdrive.ai/llms.txt. The same text is in https://knowbot.knowdrive.ai/robots.txt as comments.
 # - API index: https://agent.knowbot.app/api/v1 (OpenAPI: https://agent.knowbot.app/api/v1/openapi.json). Questions for a person: hello@knowdrive.ai.
+# - Help for owners (getting started, the Shopify app, fixing a chat that doesn't show, billing, uninstalling, FAQ): https://knowbot.knowdrive.ai/support/. What KnowBot collects, where it is kept, how long, and how to delete it: https://knowbot.knowdrive.ai/privacy/. Point an owner there for anything about their data; never answer for them.

@@ -95,18 +95,23 @@ Retake 3 to 5 on the development store before submitting, so the listing shows a
 
 ## Required URLs
 
-| Field | URL (placeholder: the owner publishes these pages) |
+| Field | URL |
 |---|---|
-| Privacy policy | https://knowbot.knowdrive.ai/privacy/ (to publish; also set `KNOWBOT_SHOPIFY_PRIVACY_URL`) |
-| Support (help and contact) | https://knowbot.knowdrive.ai/support/ (to publish; also `KNOWBOT_SHOPIFY_SUPPORT_URL`) |
-| FAQ | https://knowbot.knowdrive.ai/support/#faq (to publish) |
-| Support email | a monitored address, for example support@knowbot.app (to decide) |
+| Privacy policy | https://knowbot.knowdrive.ai/privacy/ (published: `knowbot/privacy/index.html`) |
+| Support (help and contact) | https://knowbot.knowdrive.ai/support/ (published: `knowbot/support/index.html`) |
+| FAQ | https://knowbot.knowdrive.ai/support/#faq |
+| Support email | hello@knowdrive.ai |
 | App URL | https://agent.knowbot.app/api/shopify/app (set by `shopify.app.toml`) |
 
-The privacy policy must say: what KnowBot stores for a store (the shop's domain and name, sealed access tokens, the
-bot and its files in the merchant's KnowDrive account, leads visitors choose to give, clicks and attributed orders:
-order id, total, currency, item names), that no buyer name, email or address is collected by the pixel, how long it
-is kept (leads 90 days by default), and how customers/redact, customers/data_request and shop/redact are handled.
+The app home's "Need help? Support · Privacy" links point at the two pages by default (`server/shopify.mjs`
+`SUPPORT_URL` / `PRIVACY_URL`); `KNOWBOT_SHOPIFY_SUPPORT_URL` and `KNOWBOT_SHOPIFY_PRIVACY_URL` override them.
+
+The privacy policy says what KnowBot stores for a store (the shop's domain and name, the sealed, expiring access token,
+the plan's status, the app's metafields, the questions check and its history, the bot and its files in the merchant's
+KnowDrive account after launch, leads visitors choose to give, clicks and attributed orders: order id, total, currency,
+item names), that the pixel collects no buyer name, email, phone or address, how long things are kept (leads, clicks
+and sales 90 days by default), and how customers/data_request, customers/redact and shop/redact are handled. Keep it in
+step with the code when any of these change.
 
 ## Demo store and review notes
 

@@ -92,6 +92,12 @@ export class ShopifyError extends Error {
 }
 const fail = (status, code, message, extra, headers) => { throw new ShopifyError(status, code, message, extra, headers); };
 
+/** KnowBot's public support and privacy pages (knowbot/support/, knowbot/privacy/ on the site). */
+export const SUPPORT_URL = 'https://knowbot.knowdrive.ai/support/';
+export const PRIVACY_URL = 'https://knowbot.knowdrive.ai/privacy/';
+/** An https URL from the environment, else the fallback (unset, or not a plain https URL). */
+const httpsUrlOr = (v, fallback) => (/^https:\/\/[^\s"'<>]+$/.test(String(v || '').trim()) ? String(v).trim() : fallback);
+
 /** What this server is configured for (environment). `on` = the app's client id and secret are both set. */
 export function shopifyConfigOf(env = {}) {
   const clientId = String(env.KNOWBOT_SHOPIFY_CLIENT_ID || '').trim();
@@ -102,8 +108,9 @@ export function shopifyConfigOf(env = {}) {
     appHandle: String(env.KNOWBOT_SHOPIFY_APP_HANDLE || 'knowbot').trim(),
     embedHandle: String(env.KNOWBOT_SHOPIFY_EMBED_HANDLE || 'knowbot-embed').trim(),
     installUrl: /^https:\/\/[^\s"'<>]+$/.test(installUrl) ? installUrl : '',
-    supportUrl: /^https:\/\/[^\s"'<>]+$/.test(String(env.KNOWBOT_SHOPIFY_SUPPORT_URL || '')) ? String(env.KNOWBOT_SHOPIFY_SUPPORT_URL) : '',
-    privacyUrl: /^https:\/\/[^\s"'<>]+$/.test(String(env.KNOWBOT_SHOPIFY_PRIVACY_URL || '')) ? String(env.KNOWBOT_SHOPIFY_PRIVACY_URL) : '',
+    // the app home's Support and Privacy links: the site's pages unless the environment names others
+    supportUrl: httpsUrlOr(env.KNOWBOT_SHOPIFY_SUPPORT_URL, SUPPORT_URL),
+    privacyUrl: httpsUrlOr(env.KNOWBOT_SHOPIFY_PRIVACY_URL, PRIVACY_URL),
     apiVersion: String(env.KNOWBOT_SHOPIFY_API_VERSION || API_VERSION),
     apiBase: String(env.KNOWBOT_PUBLIC_URL || 'https://agent.knowbot.app').replace(/\/+$/, ''),
     partner: { orgId: String(env.KNOWBOT_SHOPIFY_PARTNER_ORG_ID || '').trim(), token: String(env.KNOWBOT_SHOPIFY_PARTNER_TOKEN || '').trim(), appGid: String(env.KNOWBOT_SHOPIFY_APP_GID || '').trim(),

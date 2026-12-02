@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Support · KnowBot</title>
+<meta name="description" content="Help with KnowBot Studio and the KnowBot app for Shopify: getting started, fixing a chat that doesn't show, keeping answers up to date, billing, your data, uninstalling, and answers to common questions.">
+<link rel="canonical" href="https://knowbot.knowdrive.ai/support/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fbfaff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b12" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../dashboard/favicon.svg" type="image/svg+xml">
+<script>/* the Studio's theme choice (knowbot-theme), else the system setting, before paint */(function(){var d=document.documentElement,t=null;try{t=localStorage.getItem('knowbot-theme');}catch(e){}if(t==='dark'||t==='light')d.setAttribute('data-theme',t);})();</script>
+<style>
+  /* KnowBot legal and help pages: the Studio's KnowDrive tokens (vendor/kd-theme/tokens.css), system fonts, no third-party requests */
+  :root {
+    color-scheme: light;
+    --bg: #fbfaff; --card: #ffffff; --line: #ece9f7; --soft: #f5f3fc;
+    --head: #15151f; --text: #3f3f52; --dim: #5a5a6e; --accent: #4b3fc4; --accent-bg: #efeefc; --ring: rgba(108, 92, 231, 0.35);
+    --font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b0b12; --card: #111119; --line: rgba(255, 255, 255, 0.09); --soft: #161622;
+    --head: #f7f7fb; --text: #cfcfda; --dim: #a6a6b8; --accent: #b9affa; --accent-bg: rgba(108, 92, 231, 0.16); --ring: rgba(185, 175, 250, 0.45);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #0b0b12; --card: #111119; --line: rgba(255, 255, 255, 0.09); --soft: #161622;
+      --head: #f7f7fb; --text: #cfcfda; --dim: #a6a6b8; --accent: #b9affa; --accent-bg: rgba(108, 92, 231, 0.16); --ring: rgba(185, 175, 250, 0.45);
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--font); overflow-wrap: anywhere; }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .skip { position: absolute; left: 16px; top: -48px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; z-index: 2; }
+  .skip:focus { top: 12px; }
+  .top { border-bottom: 1px solid var(--line); background: var(--card); }
+  .top-in { max-width: 920px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--head); font-weight: 700; text-decoration: none; font-size: 17px; }
+  .brand img { width: 30px; height: 21px; }
+  :root:not([data-theme="dark"]) .brand img { filter: brightness(.12); }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .brand img { filter: none; } }
+  .brand span span { color: var(--dim); font-weight: 600; }
+  .nav { display: flex; gap: 4px 16px; flex-wrap: wrap; font-size: 15px; }
+  .nav a { text-decoration: none; font-weight: 600; padding: 4px 0; }
+  .nav a[aria-current="page"] { color: var(--head); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 48px; }
+  h1 { color: var(--head); font-size: clamp(28px, 6vw, 38px); line-height: 1.15; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { color: var(--head); font-size: 22px; line-height: 1.3; margin: 40px 0 10px; scroll-margin-top: 16px; }
+  h3 { color: var(--head); font-size: 17px; line-height: 1.35; margin: 24px 0 6px; scroll-margin-top: 16px; }
+  p, ul, ol, dl { margin: 0 0 14px; }
+  ul, ol { padding-left: 22px; }
+  li { margin: 4px 0; }
+  .meta { color: var(--dim); font-size: 14px; margin: 0 0 20px; }
+  .lede { font-size: 17px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin: 18px 0; }
+  .card > :last-child { margin-bottom: 0; }
+  .card h2 { margin-top: 0; font-size: 18px; }
+  .toc ol { columns: 2 240px; column-gap: 24px; margin: 0; }
+  .toc li { break-inside: avoid; }
+  .rows { display: grid; gap: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--card); }
+  .rows > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 16px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .rows > div:first-child { border-top: 0; }
+  .rows dt { color: var(--head); font-weight: 600; }
+  .rows dd { margin: 0; }
+  @media (max-width: 560px) { .rows > div { grid-template-columns: minmax(0, 1fr); } }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }
+  .foot { border-top: 1px solid var(--line); background: var(--card); color: var(--dim); font-size: 14px; }
+  .foot-in { max-width: 920px; margin: 0 auto; padding: 20px 16px 28px; display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; }
+  .foot nav { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .foot p { margin: 0; }
+  .contact { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 18px; border-radius: 10px; background: var(--accent); color: var(--card); font-weight: 700; text-decoration: none; }
+  :root[data-theme="dark"] .btn { color: #0b0b12; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn { color: #0b0b12; } }
+  .jump { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; padding: 0; list-style: none; }
+  .jump li { margin: 0; }
+  .jump a { display: inline-block; padding: 6px 12px; border-radius: 999px; background: var(--accent-bg); text-decoration: none; font-weight: 600; font-size: 14px; }
+  .steps { counter-reset: s; list-style: none; padding: 0; }
+  .steps > li { counter-increment: s; position: relative; padding-left: 40px; margin: 10px 0; }
+  .steps > li::before { content: counter(s); position: absolute; left: 0; top: 1px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-bg); color: var(--accent); font-weight: 700; font-size: 14px; display: grid; place-items: center; }
+  .faq details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin: 10px 0; }
+  .faq summary { cursor: pointer; list-style: none; padding: 14px 44px 14px 16px; position: relative; color: var(--head); font-weight: 600; }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: "+"; position: absolute; right: 16px; top: 11px; font-size: 22px; line-height: 1; color: var(--accent); }
+  .faq details[open] summary::after { content: "\2212"; }
+  .faq details > div { padding: 0 16px 6px; }
+  .faq h3 { display: inline; font-size: inherit; margin: 0; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../"><img src="../dashboard/logo.svg" alt="" width="30" height="21"><span>KnowBot <span>Studio</span></span></a>
+    <nav class="nav" aria-label="KnowBot">
+      <a href="../">Studio</a>
+      <a href="./" aria-current="page">Support</a>
+      <a href="#faq">FAQ</a>
+      <a href="../privacy/">Privacy</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <h1>Support</h1>
+  <p class="meta">Last updated <time datetime="2026-12-02">December 2, 2026</time></p>
+  <p class="lede">Help with KnowBot Studio and the KnowBot app for Shopify. Most answers are below. If you are stuck, write to us.</p>
+
+  <section class="card" aria-labelledby="help">
+    <h2 id="help">Get help</h2>
+    <div class="contact">
+      <a class="btn" href="mailto:hello@knowdrive.ai?subject=KnowBot%20help">Email hello@knowdrive.ai</a>
+    </div>
+    <p style="margin-top:14px">So we can help quickly, include:</p>
+    <ul>
+      <li>your store or bot name (and your store's address, such as <code>example.myshopify.com</code>, for the Shopify app);</li>
+      <li>what you did, what happened, and what you expected;</li>
+      <li>screenshots, if you can.</li>
+    </ul>
+    <p>Please don't send passwords or your bot's private Studio link. We read every message and reply by email.</p>
+  </section>
+
+  <ul class="jump" aria-label="On this page">
+    <li><a href="#start-studio">Start in the Studio</a></li>
+    <li><a href="#start-shopify">Start on Shopify</a></li>
+    <li><a href="#fix">Fix a problem</a></li>
+    <li><a href="#billing">Billing</a></li>
+    <li><a href="#data">Your data</a></li>
+    <li><a href="#uninstall">Uninstall</a></li>
+    <li><a href="#faq">FAQ</a></li>
+  </ul>
+
+  <h2 id="start-studio">Getting started in KnowBot Studio</h2>
+  <ol class="steps">
+    <li>Open <a href="../">KnowBot Studio</a> and say what your bot is for, for example "a support bot for my bike shop".</li>
+    <li>Add what it should answer from: upload your files, or enter your website and KnowBot imports its pages.</li>
+    <li>Ask it questions. Every answer shows its sources, and when your files don't cover a question it says "Looks like we don't have that in our files."</li>
+    <li>In Set up, choose where it answers: website chat, voice and homepage search, a KnowBot number for texts, calls and WhatsApp, or an email inbox.</li>
+    <li>Press Launch. You sign in to a free KnowDrive account, choose the store your files go into, and start your plan.</li>
+    <li>Paste the one line Set up gives you into your website, just before <code>&lt;/body&gt;</code>.</li>
+  </ol>
+  <p>Building and testing are free. A bot you haven't launched is kept for 7 days; the Studio's menu shows the date. Keep the link the Studio gives you: it is how you open your bot again on another device.</p>
+
+  <h2 id="start-shopify">Getting started with the Shopify app</h2>
+  <ol class="steps">
+    <li>Install KnowBot from the Shopify App Store and open it in your Shopify admin.</li>
+    <li>Choose a plan on Shopify's plan page, then come back to the app.</li>
+    <li>Choose what your bot learns from (products, collections, pages, blog posts, policies), then press <strong>Build your bot</strong>. It takes a few minutes, and you can leave the page while it runs.</li>
+    <li>Use <strong>Try your bot</strong> to ask what a shopper would ask.</li>
+    <li>Run <strong>the questions check</strong>: your bot is asked the questions shoppers ask most. For each one it can't answer, you get a suggested answer from your store's own information to check and complete. Nothing is added until you approve it.</li>
+    <li>Press <strong>Open the theme editor</strong>, turn on the KnowBot <strong>"Chat and search"</strong> app embed, then press <strong>Save</strong>.</li>
+    <li>Finish going live in KnowBot Studio (the app links to it): sign in to KnowDrive and choose where your files live.</li>
+  </ol>
+  <p>While your store has a storefront password, your bot stays private: you can build and test it, and it starts answering shoppers by itself when your store opens.</p>
+  <p>When you change products, prices or pages, bring your bot up to date: open your bot in KnowBot Studio and press <strong>Refresh products</strong> on the Shopify card in Set up, or run the website import again with <strong>Import again</strong>.</p>
+
+  <h2 id="fix">Fix a problem</h2>
+
+  <h3 id="fix-bubble">The chat bubble doesn't show on my store</h3>
+  <ul>
+    <li>Open the theme editor (Online Store, Themes, Customize, then App embeds), turn on KnowBot's "Chat and search", and press <strong>Save</strong>. The embed is off until you save.</li>
+    <li>Check that you changed the theme your store actually uses.</li>
+    <li>If your store still has a storefront password, the bot is private and the chat waits until the store opens. The app shows "Waiting for your store to open".</li>
+    <li>Open the KnowBot app again: it checks your theme, your plan and your bot, and shows what is still to do.</li>
+    <li>Make sure your plan is active. A bot whose plan ended stops answering after a short grace period.</li>
+    <li>Not on Shopify? Check that the line from Set up is on the page, just before <code>&lt;/body&gt;</code>, and that the page was saved and published.</li>
+  </ul>
+
+  <h3 id="fix-stale">Answers are out of date</h3>
+  <p>Your bot answers from the copy of your store or site it imported. After you change products, prices or pages, press <strong>Refresh products</strong> on the Shopify card in Set up, or <strong>Import again</strong> on the website import. For uploaded files, replace them in Manage files.</p>
+
+  <h3 id="fix-currency">Prices show without a currency</h3>
+  <p>KnowBot takes the currency from your store. With the Shopify app it comes from your Shopify settings, so refreshing your products fixes it. For other websites, KnowBot reads the currency your product pages publish for search engines (their structured price data). Add it there, then press Import again.</p>
+
+  <h3 id="fix-images">Product cards have no photo</h3>
+  <p>A product card uses the product's main image: the featured image in Shopify, or the main image a product page shares. Add one to the product, then refresh your products.</p>
+
+  <h3 id="fix-password">"Your storefront has a password"</h3>
+  <p>This shows when KnowBot has to read your storefront the way a shopper does. In Shopify, open Online Store, Preferences, turn off the storefront password and press Save, then press <strong>Check again</strong> in the app.</p>
+
+  <h3 id="fix-reconnect">"Reconnect KnowDrive"</h3>
+  <p>Your KnowDrive sign-in for this bot expired or was removed. Open your bot in KnowBot Studio and press <strong>Reconnect KnowDrive</strong>. Your files stay where they are.</p>
+
+  <h3 id="fix-lost">I lost my Studio link</h3>
+  <p>The Studio remembers bots you opened in the same browser: open <a href="../">KnowBot Studio</a> and pick your bot from the menu. If you gave your email address, use the link in the email we sent. Otherwise, write to us with the bot's name and the website it is on.</p>
+
+  <h2 id="billing">Billing</h2>
+  <ul>
+    <li><strong>Shopify app plans</strong> are billed by Shopify and appear on your Shopify bill. To change or cancel, press <strong>Manage plan</strong> in the app, which opens Shopify's plan page.</li>
+    <li><strong>Plans bought in KnowBot Studio</strong>: open the Studio's menu and choose <strong>Manage billing</strong> to update your card, see invoices or cancel.</li>
+  </ul>
+  <p>KnowBot never stores card numbers. For a question about a charge, write to us with your store or bot name.</p>
+
+  <h2 id="data">Your data and deleting it</h2>
+  <ul>
+    <li>Before launch, your bot's files are kept by KnowBot. After launch, they live in your own KnowDrive account.</li>
+    <li>To delete a bot you haven't launched, choose <strong>Start over</strong> in the Studio's menu. Unlaunched bots are also deleted automatically when their trial ends.</li>
+    <li>Leads, link clicks and attributed sales are deleted after 90 days. You can download them from Stats &amp; Leads.</li>
+    <li>To have anything else deleted or exported, write to us.</li>
+  </ul>
+  <p>The <a href="../privacy/">privacy policy</a> explains what KnowBot collects, where it is kept and for how long.</p>
+
+  <h2 id="uninstall">Uninstalling the Shopify app</h2>
+  <p>In your Shopify admin, open Settings, Apps, find KnowBot and choose Uninstall. Shopify ends the plan and removes the chat embed and sale tracking from your store. Your bot is unlinked from the store and paused.</p>
+  <p>Shopify then asks us to erase your store's data. A bot you never launched is deleted with its files. A launched bot's files are in your own KnowDrive account: they stay there, and the bot stays paused. Your bot's leads, clicks and sales are deleted. If you reinstall later, you choose a plan again.</p>
+
+  <h2 id="faq">Frequently asked questions</h2>
+  <div class="faq">
+    <details>
+      <summary><h3>Does KnowBot make things up?</h3></summary>
+      <div><p>No. It answers only from your own files, products, pages and policies, and shows where each answer came from. When they don't cover a question, it says "Looks like we don't have that in our files."</p></div>
+    </details>
+    <details>
+      <summary><h3>Do I need a card to try it?</h3></summary>
+      <div><p>No. Building and testing a bot in KnowBot Studio is free and needs no account or card. You pay when you launch. With the Shopify app, you choose a plan in Shopify before you build.</p></div>
+    </details>
+    <details>
+      <summary><h3>Where are my bot's files?</h3></summary>
+      <div><p>Before launch, KnowBot keeps them. When you go live, you sign in to a free KnowDrive account and choose the store your files go into. You own them there, and they stay yours.</p></div>
+    </details>
+    <details>
+      <summary><h3>Will shoppers see the bot while my store has a password?</h3></summary>
+      <div><p>No. The bot stays private while your storefront password is on. You can build and test it in the app, and it starts answering shoppers by itself when your store opens.</p></div>
+    </details>
+    <details>
+      <summary><h3>How do I keep answers up to date when my products change?</h3></summary>
+      <div><p>Press <strong>Refresh products</strong> on the Shopify card in KnowBot Studio's Set up, or run the website import again with <strong>Import again</strong>. See <a href="#fix-stale">Answers are out of date</a>.</p></div>
+    </details>
+    <details>
+      <summary><h3>Can I change what the bot says?</h3></summary>
+      <div><p>Yes. The bot says what your files say, so change the files: add a note or a file in the Studio, or approve an answer in the questions check. Approved answers can be edited or removed at any time.</p></div>
+    </details>
+    <details>
+      <summary><h3>What happens when the bot can't answer a question?</h3></summary>
+      <div><p>It tells the visitor it doesn't have that in its files. Stats &amp; Leads shows you the questions it missed, so you can add the answer.</p></div>
+    </details>
+    <details>
+      <summary><h3>Does KnowBot see my customers' personal information?</h3></summary>
+      <div><p>The Shopify app doesn't ask for access to your customers or orders. Sale tracking reports only the order id, total, currency and items for orders that followed a chat, never the buyer's name, email, phone number or address. Visitors can choose to give an email or phone number in the chat, for example to have an answer sent to them; those show as leads in Stats &amp; Leads. See the <a href="../privacy/">privacy policy</a>.</p></div>
+    </details>
+    <details>
+      <summary><h3>How do I see which chats lead to sales?</h3></summary>
+      <div><p>Open Stats &amp; Leads in KnowBot Studio. With the Shopify app, sale tracking is connected for you. On other sites, Set up shows how to turn it on.</p></div>
+    </details>
+    <details>
+      <summary><h3>Can I turn off link tracking?</h3></summary>
+      <div><p>Yes. Turn off <strong>Track links</strong> in Stats &amp; Leads. Visitors whose browser sends Global Privacy Control or Do Not Track are never tracked.</p></div>
+    </details>
+    <details>
+      <summary><h3>Can the bot answer by phone, text or email?</h3></summary>
+      <div><p>Yes. A KnowBot number answers texts, calls and WhatsApp, and an email inbox answers email. Switch them on in Set up.</p></div>
+    </details>
+    <details>
+      <summary><h3>How do I cancel?</h3></summary>
+      <div><p>On Shopify, press <strong>Manage plan</strong> in the app, or uninstall it. In KnowBot Studio, choose <strong>Manage billing</strong> in the menu.</p></div>
+    </details>
+  </div>
+
+  <p style="margin-top:28px">Still stuck? Write to <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a>.</p>
+</main>
+
+<footer class="foot">
+  <div class="foot-in">
+    <p>KnowBot is operated by Recourse Software Inc. · <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a></p>
+    <nav aria-label="Footer">
+      <a href="../">KnowBot Studio</a>
+      <a href="./">Support</a>
+      <a href="../privacy/">Privacy</a>
+      <a href="../llms.txt">For AI agents</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

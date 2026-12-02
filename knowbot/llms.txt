@@ -43,6 +43,11 @@ If you are an AI agent asked to put a bot on someone's site: read the full walk-
 - With the owner's key: POST https://agent.knowbot.app/api/v1/bots/{BOT_ID}/chat, or https://agent.knowbot.app/api/v1/chat/completions (OpenAI-compatible, model = the bot id).
 - The bot id is the data-bot value of the KnowBot line on a site. Per-bot descriptions: https://agent.knowbot.app/api/v1/bots/{BOT_ID}/agent.json and /llms.txt.
 
+## Support and privacy
+
+- [Support](https://knowbot.knowdrive.ai/support/): help for owners: getting started in the Studio and with the Shopify app, fixing a chat that doesn't show, billing, uninstalling, and a FAQ (https://knowbot.knowdrive.ai/support/#faq). Email: hello@knowdrive.ai.
+- [Privacy policy](https://knowbot.knowdrive.ai/privacy/): what KnowBot collects from owners and visitors, why, where it is kept, how long, who processes it, and how to see or delete it.
+
 ## Optional
 
 - [robots.txt](https://knowbot.knowdrive.ai/robots.txt): crawler rules, with this walk-through repeated as comments.

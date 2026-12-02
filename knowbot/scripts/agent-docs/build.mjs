@@ -68,7 +68,8 @@ export function renderFull() {
   o.push('## Security', '', ...SECURITY.map((l) => `- ${l}`), '');
   o.push('## What not to do', '', ...DONT.map((l) => `- ${l}`), '');
   o.push('## Where this lives', '', `- This file: ${SITE}/llms-full.txt. The short index: ${SITE}/llms.txt. The same text is in ${SITE}/robots.txt as comments.`,
-    `- API index: ${API}/api/v1 (OpenAPI: ${API}/api/v1/openapi.json). Questions for a person: hello@knowdrive.ai.`, '');
+    `- API index: ${API}/api/v1 (OpenAPI: ${API}/api/v1/openapi.json). Questions for a person: hello@knowdrive.ai.`,
+    `- Help for owners (getting started, the Shopify app, fixing a chat that doesn't show, billing, uninstalling, FAQ): ${SITE}/support/. What KnowBot collects, where it is kept, how long, and how to delete it: ${SITE}/privacy/. Point an owner there for anything about their data; never answer for them.`, '');
   return `${o.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
 }
 
@@ -89,6 +90,9 @@ export function renderIndex() {
     `- MCP: ${API}/api/mcp/bots/{BOT_ID}, one tool, ask.`,
     `- With the owner's key: POST ${API}/api/v1/bots/{BOT_ID}/chat, or ${API}/api/v1/chat/completions (OpenAI-compatible, model = the bot id).`,
     `- The bot id is the data-bot value of the KnowBot line on a site. Per-bot descriptions: ${API}/api/v1/bots/{BOT_ID}/agent.json and /llms.txt.`, '');
+  o.push('## Support and privacy', '',
+    `- [Support](${SITE}/support/): help for owners: getting started in the Studio and with the Shopify app, fixing a chat that doesn't show, billing, uninstalling, and a FAQ (${SITE}/support/#faq). Email: hello@knowdrive.ai.`,
+    `- [Privacy policy](${SITE}/privacy/): what KnowBot collects from owners and visitors, why, where it is kept, how long, who processes it, and how to see or delete it.`, '');
   o.push('## Optional', '',
     `- [robots.txt](${SITE}/robots.txt): crawler rules, with this walk-through repeated as comments.`,
     `- [Sitemap](${SITE}/sitemap.xml): the public pages.`, '');
@@ -117,7 +121,7 @@ export function renderRobots() {
   return `${o.join('\n')}\n`;
 }
 
-export const SITEMAP_PATHS = ['/', '/llms.txt', '/llms-full.txt'];
+export const SITEMAP_PATHS = ['/', '/support/', '/privacy/', '/llms.txt', '/llms-full.txt'];
 export function renderSitemap() {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${SITEMAP_PATHS.map((p) => `  <url><loc>${SITE}${p}</loc></url>`).join('\n')}\n</urlset>\n`;
 }

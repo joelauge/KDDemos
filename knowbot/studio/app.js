@@ -2739,6 +2739,8 @@ function openMoreMenu(anchor) {
   const t = getState().trial;
   const item = (ico, label, fn, extra = {}) => h('li', { role: 'none' }, h('button', { type: 'button', role: 'menuitem', class: 'st-menu-item', onclick: () => { closeMenu(); fn(); }, ...extra },
     h('span', { html: icon(ico, 16) }), h('span', { class: 'st-menu-main' }, label)));
+  const link = (ico, label, href) => h('li', { role: 'none' }, h('a', { role: 'menuitem', class: 'st-menu-item', href, target: '_blank', rel: 'noopener', onclick: () => setTimeout(() => closeMenu(), 0) },
+    h('span', { html: icon(ico, 16) }), h('span', { class: 'st-menu-main' }, label, h('span', { class: 'st-sr' }, ' (opens in a new tab)'))));
   const list = h('ul', { class: 'st-menu-list', role: 'menu', 'aria-label': 'More options' },
     botsSection(),
     h('li', { role: 'separator', class: 'st-menu-sep' }),
@@ -2753,6 +2755,10 @@ function openMoreMenu(anchor) {
     mods.checkout?.billing?.canManage ? item('card', 'Manage billing', () => mods.checkout.manageBilling()) : null,
     // Start over deletes the open bot and its files, so a live bot never offers it; "New bot" is in the list above
     t.converted ? null : item('refresh', 'Start over', () => confirmStartOver()),
+    h('li', { role: 'separator', class: 'st-menu-sep' }),
+    // the site's own pages, in a new tab so the open bot stays where it is
+    link('info', 'Help and support', './support/'),
+    link('shield', 'Privacy', './privacy/'),
     t.expiresAt ? h('li', { role: 'none', class: 'st-menu-note' }, h('span', { html: icon('checkCircle', 14) }), ` Saved until ${new Date(t.expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`) : null);
   openMenu(anchor, list);
 }

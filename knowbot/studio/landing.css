@@ -43,6 +43,10 @@
 .kl-word span { color: var(--accent-2); }
 
 .kl-main { position: relative; z-index: 1; flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; padding: 0 24px 56px; }
+.kl-foot { position: relative; z-index: 1; flex: none; padding: 0 16px 24px; font-size: 13px; }
+.kl-foot nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; }
+.kl-foot a { color: var(--dim); text-decoration: none; padding: 4px 0; }
+.kl-foot a:hover, .kl-foot a:focus-visible { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .kl-stage { position: relative; width: 100%; max-width: 1280px; display: flex; flex-direction: column; align-items: center; }
 .kl-hero { position: relative; z-index: 1; width: 100%; max-width: 760px; display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: clamp(0px, 1.2vh, 24px); }
 

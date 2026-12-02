@@ -44,6 +44,21 @@ try {
       await page.waitForURL((x) => x.pathname === '/', { timeout: 10000 }).catch(() => {});
       check(`${label}: ${p.split('?')[0]} lands on /`, new URL(page.url()).pathname === '/', page.url());
     }
+    // the public Support and Privacy pages (the Shopify listing links /support/#faq), light and dark
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const p of ['/support/#faq', '/privacy/']) {
+        const b0 = bad.length, e0 = errors.length;
+        await page.goto(`${S.url}${p}`, { waitUntil: 'load' });
+        const r = await page.evaluate(() => ({ h1: document.querySelectorAll('h1').length, title: document.title, faq: !!document.getElementById('faq'),
+          wide: document.documentElement.scrollWidth > window.innerWidth + 1, bg: getComputedStyle(document.body).backgroundColor }));
+        check(`${label} ${scheme}: ${p} loads with one h1 and a title`, r.h1 === 1 && /KnowBot/.test(r.title), JSON.stringify(r));
+        check(`${label} ${scheme}: ${p} has no sideways scroll`, !r.wide);
+        check(`${label} ${scheme}: ${p} follows the colour scheme`, scheme === 'dark' ? r.bg === 'rgb(11, 11, 18)' : r.bg === 'rgb(251, 250, 255)', r.bg);
+        if (p.startsWith('/support/')) check(`${label} ${scheme}: /support/ has the #faq section`, r.faq);
+        check(`${label} ${scheme}: ${p} loads every file, no page error`, bad.length === b0 && errors.length === e0, [...bad.slice(b0), ...errors.slice(e0)].join(', '));
+      }
+    }
     await ctx.close();
   }
 } finally { await browser.close(); await S.close(); }
