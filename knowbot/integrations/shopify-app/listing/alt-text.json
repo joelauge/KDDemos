@@ -1,0 +1,10 @@
+{
+  "00-feature.png": "The KnowBot chat open on a bike store, showing the Trail Pro product card, its price and the store page it came from.",
+  "01-answers-with-sources.png": "A shopper asks \"Do you carry city bikes?\" and KnowBot shows two bike cards, a short list and numbered sources.",
+  "02-says-so.png": "KnowBot answers a shipping question from the FAQ, then says \"Looks like we don't have that in our files.\" to another.",
+  "03-learns-your-store.png": "The KnowBot app home listing what it found in the store: products, collections, pages, blog posts and policies, all ticked.",
+  "04-top-questions.png": "The questions check: a common shopper question with a drafted answer, its blank highlighted, waiting for the merchant.",
+  "05-go-live.png": "The Go live card in the KnowBot app says the store is open and the theme embed is on, over the store with its chat open.",
+  "06-voice-and-search.png": "Two phone screens: KnowBot search over the bike store's home page, and voice mode showing the Commuter Lite card.",
+  "07-sales.png": "KnowBot Studio Stats & Leads: the shopper questions that led to clicks and orders, and each order after a chat."
+}
