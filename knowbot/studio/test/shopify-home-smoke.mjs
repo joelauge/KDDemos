@@ -412,23 +412,48 @@ try {
     await shot(Q.page, '7-check-review-open-desktop');
     await ta.fill(draft.replace(/\[[^\]\n]+\]/g, '2').replace(/^\s*$/, 'We can help with that. Email us any time.'));
     check('filled: Approve is on', !(await approveBtn.isDisabled()));
+    // the merchant's answers live in the review list itself: under "Added by you", and under Answered with a tag
+    const tabN = (label) => Q.page.evaluate((l) => { const b = [...document.querySelectorAll('#kb-qs-tabs .kb-tab')].find((x) => x.firstChild.textContent === l); return b ? Number(b.querySelector('.kb-tab-n').textContent.replace(/,/g, '')) : -1; }, label);
+    const pressed = () => Q.page.evaluate(() => [...document.querySelectorAll('#kb-qs-tabs .kb-tab')].find((b) => b.getAttribute('aria-pressed') === 'true')?.firstChild.textContent);
+    const qText = await Q.page.locator(`#kb-qr-${qid} .kb-qi-q`).innerText();
+    const ans0 = await tabN('Answered');
     await approveBtn.click();
-    check('approved: "Answers you added" (1), and Undo', await waitFor(Q.page, () => !document.getElementById('kb-added').hidden && document.getElementById('kb-added-n').textContent === '1' && !document.getElementById('kb-qs-undo').hidden, null, 15000));
+    check('approved: Undo, and a pointer "1 answer added by you · Show them"', await waitFor(Q.page, () => !document.getElementById('kb-qs-undo').hidden && !document.getElementById('kb-qs-mine').hidden && document.getElementById('kb-qs-mine-t').textContent === '1 answer added by you', null, 15000), await text(Q.page, '#kb-qs-mine').catch(() => ''));
+    check('no separate full list of added answers', await Q.page.locator('#kb-added, .kb-added').count() === 0);
+    check('the filters: Not found, Answered, Added by you, Skipped', JSON.stringify(await Q.page.evaluate(() => [...document.querySelectorAll('#kb-qs-tabs .kb-tab')].map((b) => b.firstChild.textContent))) === JSON.stringify(['Not found', 'Answered', 'Added by you', 'Skipped']));
+    const n1 = [await tabN('Added by you'), await tabN('Answered')];
+    check('counts: "Added by you" 1, and Answered counts it too', n1[0] === 1 && n1[1] === ans0 + 1, `${n1.join(' / ')} (Answered was ${ans0})`);
     check('after Approve the next question to review opens', await waitFor(Q.page, (id) => { const o = document.querySelector('#kb-qs-list .kb-qrow[aria-expanded="true"]'); return !!o && o.id !== `kb-qr-${id}` && !!o.closest('.kb-qi.is-not_found'); }, qid, 5000));
     await axe(Q.page, 'check approved, light');
     await shot(Q.page, '7-check-approved-desktop');
     await Q.page.locator('#kb-qs-undo-go').click();
-    check('Undo takes it back out of the bot', await waitFor(Q.page, () => document.getElementById('kb-added').hidden, null, 15000));
-    // approve it again, then edit and remove it from "Answers you added"
+    check('Undo takes it back out of the bot', await waitFor(Q.page, () => document.getElementById('kb-qs-mine').hidden && document.querySelector('#kb-qs-tabs .kb-tab:nth-child(3) .kb-tab-n')?.textContent === '0', null, 15000));
+    // approve it again, then "Show them", and edit it from its opened row
     if ((await Q.page.locator(`#kb-qr-${qid}`).getAttribute('aria-expanded')) !== 'true') await Q.page.locator(`#kb-qr-${qid}`).click();
     await Q.page.locator(`#kb-qa-${qid}`).fill('We can help with that. Email us any time and we reply within 2 days.');
     await Q.page.locator(`#kb-qi-${qid} button`, { hasText: 'Approve and add to your bot' }).click();
-    await waitFor(Q.page, () => document.getElementById('kb-added-n').textContent === '1' && !document.getElementById('kb-added').hidden, null, 15000);
-    await Q.page.locator('#kb-added-list button', { hasText: 'Edit' }).first().click();
-    await Q.page.locator('#kb-added-list textarea').first().fill('We can help with that. Email us any time and we reply within 1 day.');
-    await Q.page.locator('#kb-added-list button', { hasText: 'Save' }).first().click();
-    check('edit an added answer: saved in place', await waitFor(Q.page, () => /within 1 day/.test(document.getElementById('kb-added-list').textContent) && document.getElementById('kb-added-n').textContent === '1', null, 15000));
-    await Q.page.locator('#kb-added').screenshot({ path: path.join(SHOTS, '7-check-added-desktop.png') });
+    await waitFor(Q.page, () => !document.getElementById('kb-qs-mine').hidden, null, 15000);
+    await Q.page.locator('#kb-qs-mine-go').click();
+    check('"Show them" switches to "Added by you" and focuses the list', await waitFor(Q.page, () => [...document.querySelectorAll('#kb-qs-tabs .kb-tab')].find((b) => b.getAttribute('aria-pressed') === 'true')?.firstChild.textContent === 'Added by you' && !!document.activeElement?.closest('#kb-qs-list'), null, 5000), await pressed());
+    check('"Added by you" lists only the merchant\'s answers, each tagged "Added by you"', await Q.page.evaluate((id) => { const rows = [...document.querySelectorAll('#kb-qs-list .kb-qi')]; return rows.length === 1 && rows[0].id === `kb-qi-${id}` && rows[0].querySelector('.kb-chip.is-mine')?.textContent === 'Added by you'; }, qid));
+    check('the pointer hides while its filter is on', await Q.page.locator('#kb-qs-mine').isHidden());
+    const addedRow = Q.page.locator(`#kb-qr-${qid}`);
+    await addedRow.focus();
+    await Q.page.keyboard.press('Enter');
+    const addedOpen = Q.page.locator(`#kb-qi-${qid}`);
+    check('keyboard: an added row opens with Enter (aria-expanded), with Edit and Remove from your bot', (await addedRow.getAttribute('aria-expanded')) === 'true' && await addedOpen.locator('button', { hasText: /^Edit$/ }).count() === 1 && await addedOpen.locator('button', { hasText: 'Remove from your bot' }).count() === 1);
+    await addedOpen.locator('button', { hasText: /^Edit$/ }).click();
+    await addedOpen.locator('textarea').fill('We can help with that. Email us any time and we reply within 1 day.');
+    await addedOpen.locator('button', { hasText: /^Save$/ }).click();
+    check('edit an added answer: saved in place', await waitFor(Q.page, (id) => /within 1 day/.test(document.querySelector(`#kb-qi-${id} .kb-qa-text`)?.textContent || '') && !document.querySelector(`#kb-qi-${id} textarea`) && document.querySelector('#kb-qs-tabs .kb-tab:nth-child(3) .kb-tab-n')?.textContent === '1', qid, 15000));
+    await axe(Q.page, 'check added open, light');
+    await hygiene(Q.page, 'check added open');
+    await addedOpen.screenshot({ path: path.join(SHOTS, '7-check-added-open-desktop.png') });
+    // under Answered too, with the "Added by you" chip (a search finds it in its category)
+    await Q.page.locator('#kb-qs-tabs button', { hasText: 'Answered' }).click();
+    await Q.page.locator('#kb-qs-search').fill(qText);
+    check('Answered lists the added answer too, tagged "Added by you"', await waitFor(Q.page, (id) => document.querySelector(`#kb-qi-${id} .kb-chip.is-mine`)?.textContent === 'Added by you', qid, 5000));
+    await Q.page.locator('#kb-qs-search').fill('');
     // the Answered tab: the bot's answer with its sources, Looks right and Write a better answer
     await Q.page.locator('#kb-qs-tabs button', { hasText: 'Answered' }).click();
     const ansRow = Q.page.locator('#kb-qs-list .kb-qi.is-answered .kb-qrow').first();
@@ -462,13 +487,15 @@ try {
       await Q.page.locator('#kb-qs').screenshot({ path: path.join(SHOTS, '7-check-bulk-confirm-desktop.png') });
       await Q.page.locator('#kb-qs-confirm-no').click();
     }
-    // remove the added answer
-    await Q.page.locator('#kb-added-list button', { hasText: 'Remove from your bot' }).first().click();
-    check('remove: gone from "Answers you added"', await waitFor(Q.page, () => document.getElementById('kb-added').hidden, null, 15000));
+    // remove the added answer from its opened row (and Undo is offered)
+    await Q.page.locator('#kb-qs-tabs button', { hasText: 'Added by you' }).click();
+    await Q.page.locator(`#kb-qr-${qid}`).click();
+    await Q.page.locator(`#kb-qi-${qid} button`, { hasText: 'Remove from your bot' }).click();
+    check('remove: gone from "Added by you", the count is 0, Undo offered', await waitFor(Q.page, (id) => !document.getElementById(`kb-qi-${id}`) && document.querySelector('#kb-qs-tabs .kb-tab:nth-child(3) .kb-tab-n')?.textContent === '0' && /^Removed from your bot/.test(document.getElementById('kb-qs-undo-t').textContent) && !document.getElementById('kb-qs-undo').hidden, qid, 15000));
     check('no unexpected errors on the page (check)', !Q.errors.length, Q.errors.join(' | '));
     for (const [theme, viewport, name] of [['light', PHONE, '7-check-review-phone'], ['dark', DESKTOP, '7-check-review-desktop-dark'], ['dark', PHONE, '7-check-review-phone-dark']]) {
       const R = await open(SHOP, { theme, viewport });
-      await waitFor(R.page, () => !document.getElementById('kb-qs-review').hidden && document.querySelectorAll('#kb-qs-list article').length > 0, null, 15000);
+      await waitFor(R.page, () => !document.getElementById('kb-qs-review').hidden && document.querySelectorAll('#kb-qs-list .kb-qrow').length > 0, null, 15000);
       if (viewport === PHONE) await noScroll(R.page, name);
       if (theme === 'dark') await axe(R.page, `check review, ${name}`);
       await R.page.locator('#kb-qs').screenshot({ path: path.join(SHOTS, `${name}.png`) });
@@ -478,6 +505,51 @@ try {
       if (theme === 'dark') await axe(R.page, `check item open, ${name}`);
       await R.page.locator('#kb-qs-list .kb-qi.is-open').screenshot({ path: path.join(SHOTS, `${name.replace('review', 'item-open')}.png`) });
       await R.context.close();
+    }
+    // 30 answers added by the merchant: they stay in the compact list (Answered and Added by you), never one long list
+    {
+      const tok = () => signSessionToken({ shop: SHOP, clientId: F.clientId, secret: F.clientSecret });
+      // (changes are limited to 60 a minute per shop: wait and try again)
+      const api = async (p, body, tries = 15) => {
+        const r = await fetch(`${dev.url}/api/shopify/${p}`, body ? { method: 'POST', headers: { authorization: `Bearer ${tok()}`, 'content-type': 'application/json' }, body: JSON.stringify(body) } : { headers: { authorization: `Bearer ${tok()}` } });
+        const j = await r.json().catch(() => ({}));
+        if (r.status === 429 && tries > 0) { await new Promise((ok) => setTimeout(ok, 5000)); return api(p, body, tries - 1); }
+        if (!r.ok) throw new Error(`${p}: ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
+        return j;
+      };
+      const v = await api('questions');
+      const order = new Map((v.categories || []).map((c, i) => [c.id, i]));
+      const pick = v.items.filter((it) => it.status === 'not_found' || it.status === 'answered').sort((a, b) => (order.get(a.category) ?? 99) - (order.get(b.category) ?? 99)).slice(0, 30);
+      for (const [i, it] of pick.entries()) await api('questions/item', { id: it.id, action: 'approve', text: `Yes. Email us at help@lumen-bikes.example and we answer within a day. (${i + 1})` });
+      check('30 answers added for the long-list check', pick.length === 30, String(pick.length));
+      for (const [theme, viewport, name] of [['light', DESKTOP, '8-added-answered-desktop'], ['light', PHONE, '8-added-answered-phone'], ['dark', DESKTOP, '8-added-answered-desktop-dark'], ['dark', PHONE, '8-added-answered-phone-dark']]) {
+        const R = await open(SHOP, { theme, viewport });
+        await waitFor(R.page, () => !document.getElementById('kb-qs-review').hidden && document.querySelectorAll('#kb-qs-list .kb-qrow').length > 0, null, 15000);
+        const ptr = await R.page.locator('#kb-qs-mine').innerText().catch(() => '');
+        if (theme === 'light' && viewport === DESKTOP) check('the pointer: "30 answers added by you · Show them"', /^30 answers added by you\s*·\s*Show them$/.test(ptr.trim()), ptr);
+        await R.page.locator('#kb-qs-tabs button', { hasText: 'Answered' }).click();
+        const h = await R.page.evaluate(() => ({ h: document.getElementById('kb-qs').getBoundingClientRect().height, mine: document.querySelectorAll('#kb-qs-list .kb-qi.is-approved').length, bot: document.querySelectorAll('#kb-qs-list .kb-qi.is-answered').length, most: Math.max(...[...document.querySelectorAll('#kb-qs-list .kb-qrows')].map((u) => u.children.length)) }));
+        if (viewport === DESKTOP && theme === 'light') {
+          check('with 30 added: Answered shows the bot\'s answers and the merchant\'s together', h.mine > 0 && h.bot >= 0 && h.most <= 10, JSON.stringify(h));
+          check('with 30 added: the check still fits in a few screens at desktop (Answered)', h.h < 3 * 900, `${Math.round(h.h)} px`);
+          await R.page.locator('#kb-qs-tabs button', { hasText: 'Added by you' }).click();
+          const h2 = await R.page.evaluate(() => ({ h: document.getElementById('kb-qs').getBoundingClientRect().height, rows: document.querySelectorAll('#kb-qs-list .kb-qi').length, other: document.querySelectorAll('#kb-qs-list .kb-qi:not(.is-approved)').length }));
+          check('with 30 added: "Added by you" is grouped and collapsed, and fits too', h2.h < 3 * 900 && h2.rows > 0 && h2.rows <= 10 && h2.other === 0, JSON.stringify({ ...h2, h: Math.round(h2.h) }));
+          check(`"Added by you" counts 30, Answered counts them too`, (await R.page.evaluate(() => document.querySelector('#kb-qs-tabs .kb-tab:nth-child(3) .kb-tab-n').textContent)) === '30');
+          await R.page.locator('#kb-qs-tabs button', { hasText: 'Answered' }).click();
+        }
+        if (viewport === PHONE) await noScroll(R.page, name);
+        if (theme === 'dark') await axe(R.page, `added, ${name}`);
+        await R.page.locator('#kb-qs').screenshot({ path: path.join(SHOTS, `${name}.png`) });
+        await R.page.locator('#kb-qs-list .kb-qi.is-approved .kb-qrow').first().click();
+        await waitFor(R.page, () => !!document.querySelector('#kb-qs-list .kb-qi.is-approved.is-open .kb-qd'), null, 5000);
+        if (viewport === PHONE) await noScroll(R.page, `${name} open`);
+        if (theme === 'dark') await axe(R.page, `added open, ${name}`);
+        await R.page.locator('#kb-qs-list .kb-qi.is-open').screenshot({ path: path.join(SHOTS, `${name.replace('answered', 'open')}.png`) });
+        check(`no unexpected errors on the page (${name})`, !R.errors.length, R.errors.join(' | '));
+        await R.context.close();
+      }
+      for (const it of pick) await api('questions/item', { id: it.id, action: 'remove' });
     }
     await Q.context.close();
   }

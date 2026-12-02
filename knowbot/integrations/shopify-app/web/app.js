@@ -13,7 +13,8 @@
 //   4. Check your bot against the questions shoppers ask most (server/shopifyqs.mjs, GET/PUT/POST questions*): choose
 //      the questions, run them (live, cancellable, resumable), then review: Not found items with a suggested answer to
 //      complete (every [blank] filled before Approve), Answered items (Looks right, or Write a better answer), bulk
-//      approve with a confirmed count, Skip, Edit question, the audit trail, Undo; "Answers you added" below it
+//      approve with a confirmed count, Skip, Edit question, the audit trail, Undo. The merchant's own answers are in the
+//      same list: under Answered (tagged "Added by you") and under their own "Added by you" filter, each with Edit and Remove
 //   The store is read through Shopify (the Admin API), so a storefront password never stops it: the bot is built, stays
 //   private while the password is on, and goes live by itself when the store opens.
 //   Errors: a failed import (Try again); an install without the read access falls back to reading the storefront, and
@@ -52,7 +53,7 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const k of kids) if (k != null) n.append(k);
   return n;
 };
-const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-status']) $(id).hidden = !ids.includes(id); if (!ids.includes('kb-qs')) $('kb-added').hidden = true; };
+const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-status']) $(id).hidden = !ids.includes(id); };
 const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
 function bar(node, done, total) {
   const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
@@ -181,7 +182,7 @@ function renderDone(s) {
   $('kb-map').replaceChildren(...(imp.map || []).map(([k, st]) => el('i', { class: `is-${st}`, style: `--k:${TYPE_COLOR[KIND_TYPE[order[k]] || 'pages']}` })));
   const types = typesOf(s);
   // the answers the merchant added in "Check your bot" are on the map too
-  const added = imp.answers?.total ? [{ type: 'answers', label: 'Answers you added', done: imp.answers.total }] : [];
+  const added = imp.answers?.total ? [{ type: 'answers', label: 'Added by you', done: imp.answers.total }] : [];
   $('kb-map').setAttribute('aria-label', `Knowledge map: ${[...types, ...added].map((t) => `${fmt(t.done)} ${t.label.toLowerCase()}`).join(', ')}`);
   $('kb-legend').replaceChildren(...[...types, ...added].map((t) => el('li', {}, el('span', { class: 'kb-swatch', style: `--k:${TYPE_COLOR[t.type]}`, 'aria-hidden': 'true' }), t.label, el('span', { class: 'kb-mono', text: fmt(t.done) }))));
   const notes = [];
@@ -278,7 +279,7 @@ function render(s) {
   show(['kb-done', 'kb-try', 'kb-qs', 'kb-status']);
   renderDone(s);
   // the review keeps what the merchant is typing: the status polls never rebuild it
-  if (!qs) qsLoad(); else $('kb-added').hidden = !qs.added?.length;
+  if (!qs) qsLoad();
   if ((imp.files?.reading || 0) + (imp.files?.waiting || 0) > 0) poll(2000);
 }
 function poll(ms) {
@@ -393,8 +394,8 @@ async function ask(question) {
 $('kb-ask').addEventListener('submit', (ev) => { ev.preventDefault(); ask($('kb-q').value); });
 
 // ---------------------------------------------------------------- 4. Check your bot against the questions shoppers ask most
-const QS_FILTERS = [['not_found', 'Not found'], ['answered', 'Answered'], ['approved', 'Approved'], ['skipped', 'Skipped']];
-const QS_STATUS = { not_found: ['Not found', 'is-todo'], answered: ['Answered', 'is-done'], approved: ['In your bot', 'is-live'], skipped: ['Skipped', ''], pending: ['Not asked yet', ''] };
+const QS_FILTERS = [['not_found', 'Not found'], ['answered', 'Answered'], ['approved', 'Added by you'], ['skipped', 'Skipped']];
+const QS_STATUS = { not_found: ['Not found', 'is-todo'], answered: ['Answered', 'is-done'], approved: ['Added by you', 'is-mine'], skipped: ['Skipped', ''], pending: ['Not asked yet', ''] };
 const BLANK_RE = /\[(?!\d{1,3}\])([^[\]\n]{1,120})\](?!\()/g;
 const blanksOf = (t) => [...String(t || '').matchAll(BLANK_RE)].map((m) => m[0]);
 const plain = (t) => String(t || '').replace(/\s*\[\d{1,3}\]/g, '').replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g, '$1').replace(/\*\*/g, '').trim();
@@ -405,8 +406,8 @@ const qsEdits = new Map();    // item id -> the text in its editor (kept across 
 const qsOpen = new Set();     // item ids whose editor is open (Write a better answer, Edit)
 const qsAskOpen = new Set();  // item ids whose question editor is open
 function qsSummaryText(sm) {
-  const parts = [`${fmt(sm.answered)} answered`, `${fmt(sm.notFound)} to review`];
-  if (sm.approved) parts.push(`${fmt(sm.approved)} added`);
+  // the same count as the Answered tab: the bot's answers and the merchant's added ones
+  const parts = [`${fmt((sm.answered || 0) + (sm.approved || 0))} answered`, `${fmt(sm.notFound)} to review`];
   if (sm.skipped) parts.push(`${fmt(sm.skipped)} skipped`);
   return parts.join(' · ');
 }
@@ -445,7 +446,6 @@ function qsRender() {
   if (running) qsRenderRun();
   if (ran && !running) qsRenderReview();
   qsRenderUndo();
-  qsRenderAdded();
 }
 // ---- choose the questions
 function qsRenderPick() {
@@ -518,12 +518,17 @@ $('kb-qs-cancel').addEventListener('click', async (ev) => {
 function qsRenderReview() {
   const sm = qs.summary;
   if (!qsFilter) qsFilter = sm.notFound ? 'not_found' : 'answered';
-  const counts = { not_found: sm.notFound, answered: sm.answered, approved: sm.approved, skipped: sm.skipped };
+  // the merchant's own answers answer their questions now: Answered lists them too (tagged), and "Added by you" only them
+  const counts = { not_found: sm.notFound, answered: sm.answered + sm.approved, approved: sm.approved, skipped: sm.skipped };
   $('kb-qs-tabs').replaceChildren(...QS_FILTERS.map(([k, label]) => {
     const b = el('button', { type: 'button', class: 'kb-tab', 'aria-pressed': String(qsFilter === k) }, label, el('span', { class: 'kb-tab-n kb-mono', text: fmt(counts[k] || 0) }));
-    b.addEventListener('click', () => { qsFilter = k; qsCatShown.clear(); qsCatOpen.clear(); qsCatInit = false; qsOpenId = null; $('kb-qs-confirm').hidden = true; qsRenderReview(); });
+    b.addEventListener('click', () => qsSetFilter(k));
     return b;
   }));
+  // a short pointer to the merchant's own answers (the list itself is the review below)
+  const mine = $('kb-qs-mine');
+  mine.hidden = !sm.approved || qsFilter === 'approved';
+  $('kb-qs-mine-t').textContent = `${fmt(sm.approved)} ${sm.approved === 1 ? 'answer' : 'answers'} added by you`;
   const st = qs.run?.state;
   const stopped = $('kb-qs-stopped');
   stopped.textContent = st === 'cancelled' ? `The check was cancelled after ${fmt(qs.run.done)} of ${fmt(qs.run.total)} questions. Run it again to ask the rest.` : st === 'error' ? (qs.run.error?.message || 'The check stopped.') : `${qsSummaryText(sm)}.`;
@@ -556,7 +561,7 @@ function qsRenderReview() {
       el('div', { class: 'kb-qgroup-top' }, el('h3', { class: 'kb-h3' }, head), openCat ? skipAll : null),
       openCat ? el('ul', { class: 'kb-qrows', id: `kb-qgl-${c.id}` }, ...its.map((it) => el('li', {}, qsItem(it)))) : null, openCat ? more : null));
   }
-  const empty = { not_found: 'Nothing to review. Every question was answered, added or skipped.', answered: 'No answered questions here.', approved: 'No answers added yet. Approve a suggested answer to add it to your bot.', skipped: 'No skipped questions.' }[qsFilter];
+  const empty = { not_found: 'Nothing to review. Every question was answered, added or skipped.', answered: 'No answered questions here.', approved: 'No answers added by you yet. Approve a suggested answer to add it to your bot.', skipped: 'No skipped questions.' }[qsFilter];
   $('kb-qs-list').replaceChildren(...(groups.length ? groups : [el('p', { class: 'kb-empty-note', text: q ? 'No questions match your search.' : empty })]));
   $('kb-qs-more').hidden = true;
 }
@@ -565,11 +570,20 @@ const qsCatShown = new Map();   // category -> rows shown
 const qsCatOpen = new Set();    // categories the merchant opened
 let qsCatInit = false;
 let qsOpenId = null;            // the one item open (expanded) in the review
+function qsSetFilter(k) { qsFilter = k; qsCatShown.clear(); qsCatOpen.clear(); qsCatInit = false; qsOpenId = null; $('kb-qs-confirm').hidden = true; qsRenderReview(); }
+$('kb-qs-mine-go').addEventListener('click', () => {
+  qsSetFilter('approved');
+  $('kb-qs-tabs').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  ($('kb-qs-list').querySelector('.kb-qrow') || [...$('kb-qs-tabs').children].find((b) => b.getAttribute('aria-pressed') === 'true'))?.focus({ preventScroll: true });
+  announce(`Showing the ${fmt(qs.summary.approved)} ${qs.summary.approved === 1 ? 'answer' : 'answers'} added by you.`);
+});
+/** Does an item belong under the current filter? Answered also holds the answers the merchant added. */
+const qsInFilter = (it) => it.status === qsFilter || (qsFilter === 'answered' && it.status === 'approved');
 /** The items the review lists now (the filter and the search), in category order. */
 function qsVisible() {
   const q = qsSearch.toLowerCase();
   const order = new Map((qs.categories || []).map((c, i) => [c.id, i]));
-  return (qs.items || []).filter((it) => it.status === qsFilter && (!q || it.q.toLowerCase().includes(q)))
+  return (qs.items || []).filter((it) => qsInFilter(it) && (!q || it.q.toLowerCase().includes(q)))
     .map((it, i) => [it, i]).sort((x, y) => (order.get(x[0].category) ?? 99) - (order.get(y[0].category) ?? 99) || x[1] - y[1]).map((x) => x[0]);
 }
 function qsToggle(id, { focus = 'row' } = {}) {
@@ -679,7 +693,7 @@ function qsDetail(it) {
   kids.push(history(it));
   return kids.filter(Boolean);
 }
-/** An answer in the bot: its text, then Edit (a new version in place) and Remove. Shared by the review and "Answers you added". */
+/** An answer the merchant added: its text, then Edit (a new version in place) and Remove. */
 function approvedBody(it, { where = 'review' } = {}) {
   const text = it.file?.text ?? it.text ?? '';
   const key = `${where}:${it.id}`;
@@ -767,19 +781,6 @@ $('kb-qs-undo-go').addEventListener('click', async (ev) => {
   } catch (e) { say(e.code === 'nothing_to_undo' ? e.message : "Couldn't undo that. Try again.", true); await qsLoad(true); }
   finally { b.disabled = false; }
 });
-function qsRenderAdded() {
-  const added = qs.added || [];
-  $('kb-added').hidden = !added.length || $('kb-qs').hidden;
-  $('kb-added-n').textContent = fmt(added.length);
-  // rebuilt only when what it shows changed (an open editor keeps its text while the check runs)
-  const sig = JSON.stringify([added, [...qsOpen].filter((k) => k.startsWith('added:'))]);
-  if ($('kb-added-list').dataset.sig === sig) return;
-  $('kb-added-list').dataset.sig = sig;
-  $('kb-added-list').replaceChildren(...added.map((a) => {
-    const it = (qs.items || []).find((x) => x.id === a.id) || { id: a.id, q: a.q, text: a.text, check: a.check, file: { text: a.text } };
-    return el('li', { class: 'kb-added-i' }, el('h3', { class: 'kb-added-q', text: a.q }), ...approvedBody(it, { where: 'added' }));
-  }));
-}
 
 // ---------------------------------------------------------------- actions
 async function load() {
