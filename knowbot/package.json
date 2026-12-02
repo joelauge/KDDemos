@@ -30,7 +30,8 @@
     "bots:smoke": "node studio/test/bots-smoke.mjs",
     "expiry:smoke": "node studio/test/expiry-smoke.mjs",
     "builder:eval": "node scripts/builder-eval.mjs",
-    "onboarding:e2e": "node studio/test/onboarding-e2e.mjs"
+    "onboarding:e2e": "node studio/test/onboarding-e2e.mjs",
+    "publish": "bash scripts/publish.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.3.0"

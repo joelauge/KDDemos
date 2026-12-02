@@ -527,6 +527,9 @@ export function createKnowBotServer(opts = {}) {
       return;
     }
 
+    // the build this container runs (the Worker passes KNOWBOT_BUILD, the published commit): scripts/publish.sh waits for it
+    if (p === '/api/version' && m === 'GET') return send(res, 200, { build: process.env.KNOWBOT_BUILD || null });
+
     if (p === '/healthz' && m === 'GET') {
       return send(res, 200, { ok: true, retrieval: mode, files: local.fileCount, chunks: local.chunkCount, llm: await llmReachable(), llmBase, sseClients: clients.size });
     }

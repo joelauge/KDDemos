@@ -20,7 +20,13 @@ This folder holds what Shopify needs on its side: the app config (`shopify.app.t
 4. **Restrict API access to the API's IP addresses** in the Dev Dashboard (Shopify requires this for public apps from
    2026-11-20): list the egress addresses the Cloudflare container uses. Check with Cloudflare which addresses those
    are; if they are not fixed, ask Shopify Partner support before submitting.
-5. **Deploy the config and extensions** with Shopify CLI, from this folder, on your own machine:
+5. **Automatic deploys (recommended).** Create an app automation token for the KnowBot app (Dev Dashboard > KnowBot >
+   Settings > App automation tokens) and save it as the GitHub secret `SHOPIFY_APP_AUTOMATION_TOKEN` on
+   Recourse-Software-Inc/knowbot (environment `github-pages`, beside `KNOWBOT_SHOPIFY_CLIENT_ID`). From then on every publish
+   (`npm run publish` from a kddemos checkout, `scripts/publish.sh`) that changes `shopify.app.toml` or `extensions/`
+   releases a new app version (`.github/workflows/deploy-shopify-app.yml`); "Run workflow" on that workflow deploys by hand.
+   The step below is only needed without the token.
+6. **Deploy the config and extensions by hand** with Shopify CLI, from this folder, on your own machine:
    ```bash
    npm i -g @shopify/cli@latest
    git clone https://github.com/Recourse-Software-Inc/knowbot.git knowbot-app   # a fresh copy, not an old kddemos checkout
@@ -36,17 +42,17 @@ This folder holds what Shopify needs on its side: the app config (`shopify.app.t
    in this folder. The theme check's `RemoteAsset` warning is expected (the chat script is served from the KnowBot site).
    After a deploy that adds scopes, open the app in each store and approve the new permissions.
    The embed's handle is `knowbot-embed` (its file name); if Shopify reports another, set `KNOWBOT_SHOPIFY_EMBED_HANDLE`.
-6. **Development store.** Dev Dashboard > Dev stores > Create. Install the app from the Dev Dashboard ("Test on dev
+7. **Development store.** Dev Dashboard > Dev stores > Create. Install the app from the Dev Dashboard ("Test on dev
    store"), open it in the store's admin, and check: the plan page opens, "Build your bot" makes the bot, the Studio
    opens, the theme editor link switches the embed on, the chat shows on the storefront, a test order after a chat
    click shows in Stats & Leads (sale tracking), and uninstalling pauses the bot.
-7. **Plans** (Shopify App Pricing): in the Partner Dashboard, Apps > KnowBot > Distribution > Manage listing >
+8. **Plans** (Shopify App Pricing): in the Partner Dashboard, Apps > KnowBot > Distribution > Manage listing >
    Pricing, choose **Shopify App Pricing (managed pricing)** and add the plan(s). The price is higher than the Studio's
    $549/month plan and is not decided yet: put the decided amount here only. Add the free trial days if any. Test with
    the dev store (test charges are free).
-8. **Listing.** Fill the listing from `LISTING.md`: name, tagline, description, screenshots, demo video, privacy
+9. **Listing.** Fill the listing from `LISTING.md`: name, tagline, description, screenshots, demo video, privacy
    policy, support and FAQ URLs, the review instructions and a test store login without 2FA.
-9. **Submit** for review. When the listing is live, set `KNOWBOT_SHOPIFY_INSTALL_URL` to its App Store URL
+10. **Submit** for review. When the listing is live, set `KNOWBOT_SHOPIFY_INSTALL_URL` to its App Store URL
    (`https://apps.shopify.com/knowbot` or what Shopify gives) and redeploy: the Studio's Shopify card then offers
    "Install the KnowBot app".
 

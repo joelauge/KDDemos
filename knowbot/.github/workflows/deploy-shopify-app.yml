@@ -1,0 +1,53 @@
+# Deploys the KnowBot Shopify app's configuration and extensions (integrations/shopify-app: shopify.app.toml, the theme
+# app embed "Chat and search", the web pixel) to Shopify as a new released app version, with Shopify CLI.
+# The app's home page is NOT part of this: it is served by the KnowBot API (deploy-cloudflare.yml).
+#
+# Secrets (on the github-pages environment, or as repository secrets):
+#   SHOPIFY_APP_AUTOMATION_TOKEN  an app automation token for the KnowBot app (Dev Dashboard > the app > Settings >
+#                                 App automation tokens). App-scoped: it can deploy this app and nothing else.
+#   KNOWBOT_SHOPIFY_CLIENT_ID     the app's client id (already set for the API); written into shopify.app.toml here,
+#                                 because the committed file carries a placeholder.
+# Without the token the job is skipped with a warning.
+#
+# Runs on a push to main that changes the app's config or extensions, and by hand (Actions > Run workflow). Only
+# --allow-updates: a deploy can add and update config and extensions but never delete one (deleting an extension
+# deletes its data on every store). A deletion is done by hand: shopify app deploy --allow-deletes.
+name: Deploy KnowBot Shopify app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['integrations/shopify-app/shopify.app.toml', 'integrations/shopify-app/extensions/**', 'integrations/shopify-app/package.json', '.github/workflows/deploy-shopify-app.yml']
+concurrency: { group: shopify-app-deploy, cancel-in-progress: false }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - name: Check secrets
+        id: guard
+        env: { T: '${{ secrets.SHOPIFY_APP_AUTOMATION_TOKEN }}', C: '${{ secrets.KNOWBOT_SHOPIFY_CLIENT_ID }}' }
+        run: |
+          if [ -z "$T" ] || [ -z "$C" ]; then echo "::warning::SHOPIFY_APP_AUTOMATION_TOKEN / KNOWBOT_SHOPIFY_CLIENT_ID not set; skipping the Shopify app deploy"; echo "ok=false" >> "$GITHUB_OUTPUT"; else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.guard.outputs.ok == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.guard.outputs.ok == 'true'
+        with: { node-version: 22 }
+      - name: Install the extensions' dependencies
+        if: steps.guard.outputs.ok == 'true'
+        working-directory: integrations/shopify-app
+        run: npm install --no-audit --no-fund
+      - name: Write the app's client id into shopify.app.toml
+        if: steps.guard.outputs.ok == 'true'
+        working-directory: integrations/shopify-app
+        env: { C: '${{ secrets.KNOWBOT_SHOPIFY_CLIENT_ID }}' }
+        run: |
+          grep -q 'REPLACE_WITH_KNOWBOT_SHOPIFY_CLIENT_ID' shopify.app.toml
+          sed -i "s/REPLACE_WITH_KNOWBOT_SHOPIFY_CLIENT_ID/${C}/" shopify.app.toml
+      - name: Deploy and release a new app version
+        if: steps.guard.outputs.ok == 'true'
+        working-directory: integrations/shopify-app
+        env:
+          SHOPIFY_APP_AUTOMATION_TOKEN: ${{ secrets.SHOPIFY_APP_AUTOMATION_TOKEN }}
+        run: npx --yes @shopify/cli@5.0.2 app deploy --allow-updates --message "${GITHUB_SHA::7}" --source-control-url "${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}"
