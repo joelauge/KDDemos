@@ -1,6 +1,8 @@
 # Deploys the KnowBot API (cloudflare/: Worker + Container with llama-server and the Node server).
 # Secrets (on the github-pages environment, or as repository secrets): CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
 # KNOWDRIVE_API_KEY (the store the bot answers from) and KNOWBOT_ADMIN_TOKEN (dashboard instance management).
+# Optional (connected stores, server/instances.mjs external buckets): KNOWDRIVE_PUBLIC_API_KEY, a read-only key for
+# public.knowdrive.ai, referenced by the canada-public bucket's keyRef (scripts/connect-store.mjs).
 # Optional (phone/SMS channels): GEMINI_API_KEY, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER.
 # Optional (KnowBot numbers bought in the Studio): STRIPE_RESTRICTED_KEY (preferred) or STRIPE_SECRET_KEY, STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET.
 # Optional (the KnowBot plan's own checkout, server/billing.mjs): the payments key above (STRIPE_RESTRICTED_KEY or
@@ -46,6 +48,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           KNOWDRIVE_API_KEY: ${{ secrets.KNOWDRIVE_API_KEY }}
+          KNOWDRIVE_PUBLIC_API_KEY: ${{ secrets.KNOWDRIVE_PUBLIC_API_KEY }}
           KNOWBOT_ADMIN_TOKEN: ${{ secrets.KNOWBOT_ADMIN_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
@@ -76,6 +79,7 @@ jobs:
           KNOWBOT_SHOPIFY_PARTNER_TOKEN: ${{ secrets.KNOWBOT_SHOPIFY_PARTNER_TOKEN }}
         run: |
           if [ -n "$KNOWDRIVE_API_KEY" ]; then printf '%s' "$KNOWDRIVE_API_KEY" | npx wrangler secret put KNOWDRIVE_API_KEY; else echo "::warning::KNOWDRIVE_API_KEY not set; the container will answer from the bundled corpus"; fi
+          if [ -n "$KNOWDRIVE_PUBLIC_API_KEY" ]; then printf '%s' "$KNOWDRIVE_PUBLIC_API_KEY" | npx wrangler secret put KNOWDRIVE_PUBLIC_API_KEY; else echo "::notice::KNOWDRIVE_PUBLIC_API_KEY not set; connected-store bots on public.knowdrive.ai refuse every question"; fi
           if [ -n "$ANTHROPIC_API_KEY" ]; then printf '%s' "$ANTHROPIC_API_KEY" | npx wrangler secret put ANTHROPIC_API_KEY; else echo "::notice::ANTHROPIC_API_KEY not set; the Studio Builder uses its scripted engine"; fi
           if [ -n "$RESEND_API_KEY" ]; then printf '%s' "$RESEND_API_KEY" | npx wrangler secret put RESEND_API_KEY; else echo "::notice::RESEND_API_KEY not set; bots offer to send answers by text only"; fi
           # Phone + SMS channels (optional; each feature stays off without its secret)

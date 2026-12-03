@@ -535,7 +535,7 @@ export function createDevApi(o = {}) {
     const guard = final.guard || null;
     // A courtesy opener never hedges right before a verbatim quote on the API and channels ("I think I found …" → "Good news, I found …").
     const text = refused && !guard ? NOT_IN_DATA : String(final.text || '').replace(/^I think I found what you(?:'|’)re looking for!/, "Good news, I found what you're looking for!");
-    const cites = (final.citations || []).map((c) => ({ n: c.n, filename: c.file, file_id: c.fileId, title: c.title, url: c.url, page: c.page, section: c.section, snippet: c.excerpt, similarity: c.similarity }));
+    const cites = (final.citations || []).map((c) => ({ n: c.n, filename: c.file, file_id: c.fileId, title: c.title, url: c.url, page: c.page, section: c.section, snippet: c.excerpt, similarity: c.similarity, sourceLabel: c.sourceLabel }));
     const passages = (final.hits || []).map((h) => ({ file_id: h.fileId, text: h.text, content_hash: h.contentHash || null }));
     const lines = refused ? [] : answerLines(text, { markdown: true });
     // The verbatim quote of a cited line is the span inside “…” right before its [n] (the librarian voice wraps the source's
@@ -558,6 +558,7 @@ export function createDevApi(o = {}) {
       const snip = String(c.snippet || '').replace(/\s+/g, ' ').trim();
       return { n: c.n, file: c.filename, title: docTitle(c.title, c.filename), excerpt: qs[0] || snip, spans: qs.length ? qs : snip ? [snip] : [], ...(c.url ? { url: c.url } : {}),
         ...(Number.isInteger(c.page) && c.page > 0 ? { page: c.page } : {}), ...(typeof c.section === 'string' && c.section.trim() ? { section: c.section.trim() } : {}),
+        ...(typeof c.sourceLabel === 'string' && c.sourceLabel ? { sourceLabel: c.sourceLabel } : {}), // a connected store's source:<host>
         similarity: round4(c.similarity ?? null) };
     });
     const rv = last && !last.guard ? last : null;
@@ -1665,7 +1666,8 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
     const Citation = { type: 'object', description: 'One source the answer cites as [n]. Optional fields appear only when the source really carries them.',
       properties: { n: int('Footnote number used in the answer text as [n]', { minimum: 1 }), file: str('Path of the cited file in the bot\'s store'), title: str('Human title of the document'),
         excerpt: str('One verbatim line quoted under [n] (never two lines joined)'), spans: arr({ type: 'string' }, 'Every line quoted under [n], each verbatim'),
-        page: int('Page of the quote, when the document has pages', { minimum: 1 }), section: str('Heading the quote sits under, when known'), url: str('Link to open or download the source (http/https)', { format: 'uri' }) },
+        page: int('Page of the quote, when the document has pages', { minimum: 1 }), section: str('Heading the quote sits under, when known'), url: str('Link to open or download the source (http/https)', { format: 'uri' }),
+        sourceLabel: str('Where a connected store\'s document came from (its pipeline\'s source host), when known') },
       required: ['n', 'file', 'title', 'excerpt', 'spans'], example: exampleCitation };
     const Hit = { type: 'object', properties: { file: str(), similarity: { type: ['number', 'null'], minimum: 0, maximum: 1, description: 'Vector similarity 0-1 (1 - distance/2), never a rank-fusion score; null with label "keyword match" when unknown.' }, label: str('"keyword match" when only keyword search found it'), excerpt: str('First 200 characters of the passage') }, required: ['file', 'similarity'] };
     const Quoted = { type: 'object', properties: { n: int(), text: str('Verbatim quote'), file: { type: ['string', 'null'] }, fileId: str() }, required: ['n', 'text'] };

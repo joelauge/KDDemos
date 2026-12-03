@@ -11,6 +11,9 @@ export class KnowBotContainer extends Container {
     // Secrets live in the Worker (wrangler secret put) and reach the container only as env vars.
     this.envVars = {
       KNOWDRIVE_API_KEY: env.KNOWDRIVE_API_KEY || '',
+      // A read-only key for a connected store on another KnowDrive deployment (server/instances.mjs external buckets name
+      // it by keyRef; the registry never stores it). Part of the env fingerprint below, so a new key restarts the container.
+      ...(env.KNOWDRIVE_PUBLIC_API_KEY ? { KNOWDRIVE_PUBLIC_API_KEY: env.KNOWDRIVE_PUBLIC_API_KEY } : {}),
       KNOWBOT_RATE_LIMIT: env.KNOWBOT_RATE_LIMIT || '30',
       // The commit being deployed: part of the env fingerprint, so a new deploy restarts a warm container on the new image.
       ...(env.KNOWBOT_BUILD ? { KNOWBOT_BUILD: env.KNOWBOT_BUILD } : {}),

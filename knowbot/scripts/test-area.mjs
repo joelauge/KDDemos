@@ -45,7 +45,7 @@ export const AREAS = {
   numbers: { about: 'KnowBot numbers and the KnowDrive account step', aka: ['kdaccount'], tests: T('numbers', 'kdaccount', 'kdaccount-store'), smokes: ['kd:smoke'],
     src: [/^server\/(?:numbers|kdaccount|oauthstate)\.mjs$/, /^studio\/(?:numbers|kdaccount)\.js$/, /^studio\/test\/kd-smoke/, /^server\/test\/fake-stripe/] },
   studio: { about: 'Studio core: trials, uploads, events, launch, the server itself', aka: ['core'],
-    tests: T('server', 'instances', 'providers', 'trials', 'trials-launch', 'trials-modes', 'expiry-warning', 'scripts/test/bots.test.mjs', 'scripts/test/agent-docs.test.mjs'), smokes: ['studio:smoke', 'ftue:smoke', 'onboarding:e2e', 'expiry:smoke', 'bots:smoke'],
+    tests: T('server', 'instances', 'connected-store', 'providers', 'trials', 'trials-launch', 'trials-modes', 'expiry-warning', 'scripts/test/bots.test.mjs', 'scripts/test/agent-docs.test.mjs'), smokes: ['studio:smoke', 'ftue:smoke', 'onboarding:e2e', 'expiry:smoke', 'bots:smoke'],
     src: [/^server\/(?:trials|server|instances|providers|expiry-warning)\.mjs$/, /^studio\/[^/]+\.(?:js|css|html)$/, /^studio\/samples\//, /^studio\/test\/[^/]+\.mjs$/, /^dashboard\//] },
   sources: { about: 'Manage files: the files view, on/off, Markdown edits, new versions and refreshing imported pages', aka: ['files', 'manage-files', 'refresh'],
     tests: T('trials-sources', 'storeimport'), smokes: ['files:smoke'],

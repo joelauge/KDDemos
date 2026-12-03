@@ -328,7 +328,7 @@ export class KnowDriveRetriever {
   /**
    * @param {{ baseUrl: string, apiKey: string, store: string, local: LocalRetriever, timeoutMs?: number, logger?: Function }} opts
    */
-  constructor({ baseUrl, apiKey, store, tag = 'bucket:ugm', prefix = '', local, timeoutMs = 8000, logger = () => {}, minSimilarity = 0, canonicalMargin = -0.01, rescueMargin = -0.03, exclude = [], cards = true, include = [], dirFilter = true, prefixFilter = true, resolver = null, botId = null, fetchVia = null }) {
+  constructor({ baseUrl, apiKey, store, tag = 'bucket:ugm', prefix = '', local, timeoutMs = 8000, logger = () => {}, minSimilarity = 0, canonicalMargin = -0.01, rescueMargin = -0.03, exclude = [], cards = true, include = [], dirFilter = true, prefixFilter = true, resolver = null, botId = null, fetchVia = null, any = [], citeFromTags = false }) {
     this.baseUrl = String(baseUrl || 'https://knowdrive.ai').replace(/\/+$/, '');
     // fetchVia(path, init) → Response: a store reached through someone else's sign-in (a launched bot's customer store,
     // server/kdaccount.mjs), which brings its own Authorization and refreshes it; apiKey is then unused
@@ -336,7 +336,11 @@ export class KnowDriveRetriever {
     this.apiKey = apiKey; this.store = store; this.local = local; this.timeoutMs = timeoutMs; this.log = logger;
     this.minSimilarity = Number(minSimilarity) || 0; this.canonicalMargin = Number(canonicalMargin) || 0; this.rescueMargin = Number(rescueMargin) || 0; this.cards = cards !== false;
     this.exclude = (Array.isArray(exclude) ? exclude : String(exclude || '').split(',')).map((t) => t.trim()).filter(Boolean);
-    this.tag = tag;
+    this.tag = tag; // null: no bucket tag (a connected store searched whole, or by its scope tags only)
+    // a connected store (server/instances.mjs external buckets): hits are cited from the pipeline's own metadata
+    // (title: tag, breadcrumb, source:<host>), since its files carry no title or URL attributes
+    this.citeFromTags = !!citeFromTags;
+    this.anyOf = (Array.isArray(any) ? any : []).map((t) => String(t).trim().toLowerCase()).filter(Boolean);
     this.prefix = String(prefix || '').replace(/^\/+/, '');
     // KnowDrive tags every file with its folders (dir:<segment>), so the prefix is enforced in the search itself:
     // a same-named file outside the folder can't take a result slot.
@@ -368,7 +372,7 @@ export class KnowDriveRetriever {
    */
   resolveWindow(query, extraAllOf = []) {
     if (!this.resolver) return Promise.resolve(null);
-    const scope = { tags_all: [...this.allOf, ...extraAllOf], tags_none: [...this.exclude] };
+    const scope = { tags_all: [...this.allOf, ...extraAllOf], ...(this.anyOf.length ? { tags_any: [...this.anyOf] } : {}), tags_none: [...this.exclude] };
     const key = JSON.stringify([query, scope]);
     const now = Date.now();
     for (const [k, v] of this.resolved) if (now - v.at > 10000) this.resolved.delete(k);
@@ -391,7 +395,9 @@ export class KnowDriveRetriever {
       }
     }
     const p = `/api/v1/vector_stores/${encodeURIComponent(this.store)}/search`;
-    const body = JSON.stringify({ query, max_num_results: k, mode, text: 'raw', ...(this.prefixFilter ? {} : { fields: 'tags,uri,score,text,file_id,metadata' }), ...(this.allOf.length || this.exclude.length || extraAllOf.length ? { filter: { ...(this.allOf.length || extraAllOf.length ? { all_of: [...this.allOf, ...extraAllOf] } : {}), ...(this.exclude.length ? { none_of: this.exclude } : {}) } } : {}) });
+    const all = [...this.allOf, ...extraAllOf];
+    const body = JSON.stringify({ query, max_num_results: k, mode, text: 'raw', ...(this.prefixFilter ? {} : { fields: 'tags,uri,score,text,file_id,metadata' }),
+      ...(all.length || this.anyOf.length || this.exclude.length ? { filter: { ...(all.length ? { all_of: all } : {}), ...(this.anyOf.length ? { any_of: this.anyOf } : {}), ...(this.exclude.length ? { none_of: this.exclude } : {}) } } : {}) });
     const res = this.fetchVia ? await this.fetchVia(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body, timeout: this.timeoutMs }) : await fetch(`${this.baseUrl}${p}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${typeof this.apiKey === 'function' ? this.apiKey() : this.apiKey}` },
@@ -479,8 +485,9 @@ export class KnowDriveRetriever {
     if (!this.prefixFilter) {
       const tags = Array.isArray(d.tags) ? d.tags.map((t) => String(t).toLowerCase()) : null;
       if (!tags || !this.allOf.every((t) => tags.includes(t)) || this.exclude.some((t) => tags.includes(t))) return null;
+      if (this.anyOf.length && !this.anyOf.some((t) => tags.includes(t))) return null;
     }
-    let full = String(d.filename || attrs.path || attrs.filename || '').replace(/^\/+/, '');
+    let full = String(d.filename || d.uri || attrs.path || attrs.filename || '').replace(/^\/+/, '');
     // Production search returns bare file names. The dir: tags in the filter already keep hits inside the
     // folder, so a bare name is resolved to its corpus path through the local mirror.
     if (this.prefix && this.dirFilter && !full.includes('/') && this.allOf.some((t) => t.startsWith('dir:'))) {
@@ -491,16 +498,51 @@ export class KnowDriveRetriever {
     const filename = this.prefix && full.startsWith(this.prefix) ? full.slice(this.prefix.length) : full;
     if (!filename) return null;
     const local = this.local?.lookup(filename);
-    const title = pickStr(attrs.title) || local?.title || titleFromFilename(filename);
+    const cite = this.citeFromTags ? citeFromPipeline(Array.isArray(d.tags) ? d.tags : [], attrs, filename) : null;
+    const title = cite?.title || pickStr(attrs.title) || local?.title || titleFromFilename(filename);
     const url = pickStr(attrs.url) || local?.url || null;
     // Where the hit sits: its page (only when knowDrive reports one, e.g. PDFs; never guessed) and its section heading.
     const page = hitPage(attrs), section = hitSection(attrs, title);
     return { file_id: d.file_id || d.id || `kd:${filename}`, filename, title, url, score: Number(d.score) || 0, text,
-      ...(page ? { page } : {}), ...(section ? { section } : {}), ...(d.resolved && d.content_hash ? { content_hash: d.content_hash } : {}) };
+      ...(cite?.sourceLabel ? { sourceLabel: cite.sourceLabel } : {}), ...(page ? { page } : {}), ...(section ? { section } : {}), ...(d.resolved && d.content_hash ? { content_hash: d.content_hash } : {}) };
   }
 }
 
 function pickStr(v) { return typeof v === 'string' && v.trim() ? v.trim() : null; }
+
+// Short words a pipeline slug keeps that read as acronyms (title:scc-form-affidavit-of-service → "SCC form affidavit of service").
+const SLUG_ACRONYMS = new Set(['scc', 'csc', 'ei', 'cra', 'arc', 'ircc', 'cpp', 'rpc', 'oas', 'gst', 'hst', 'tps', 'tvq', 'ltb', 'tal', 'fca', 'caf', 'irb', 'cisr', 'cbsa', 'asfc', 'rcmp', 'grc', 'faq', 'pdf', 'cfr', 'qc', 'bc', 'ns', 'nb', 'nl', 'pei', 'nwt', 'usa', 'uk', 'un', 'eu', 'ai', 'id', 'sin', 'nas']);
+/** A slug as a title: words spaced, the first capitalised, acronyms upper-cased ("scc-form-…" → "SCC form …"). */
+export function deslug(slug) {
+  const words = String(slug || '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (!words.length) return '';
+  const out = words.map((w, i) => {
+    const lw = w.toLowerCase();
+    if (SLUG_ACRONYMS.has(lw) || (/^[a-z]{2,5}$/.test(lw) && !/[aeiouy]/.test(lw))) return lw.toUpperCase();
+    return i === 0 ? lw.charAt(0).toUpperCase() + lw.slice(1) : lw;
+  });
+  return out.join(' ');
+}
+
+/**
+ * A connected store's citation from the pipeline's own metadata: the title: tag (de-slugged), else the breadcrumb's
+ * first segment (the document's own heading, e.g. "Residential Tenancy Act"), else the file name; and a source label
+ * from source:<host> (plus via:<collector>). Returns { title, sourceLabel } (either may be null).
+ */
+export function citeFromPipeline(tags, attrs = {}, filename = '') {
+  const tagVal = (k) => { for (const t of tags || []) { const m = new RegExp(`^${k}:(.+)$`, 'i').exec(String(t)); if (m) return m[1].trim(); } return null; };
+  const slug = tagVal('title');
+  let title = slug ? deslug(slug) : null;
+  if (!title) {
+    const crumb = String(attrs.breadcrumb ?? '').split(' > ')[0].replace(/[*_`#]+/g, '').replace(/\s+/g, ' ').trim();
+    if (crumb.length >= 3 && crumb.length <= 160) title = crumb;
+  }
+  if (!title && filename) title = path.basename(String(filename), path.extname(String(filename))).replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim() || null;
+  const host = tagVal('source');
+  const via = tagVal('via');
+  const sourceLabel = host ? `${host.toLowerCase().replace(/^www\./, '')}${via ? ` (via ${via})` : ''}` : null;
+  return { title, sourceLabel };
+}
 
 // Production home: "Joel's Store" on knowdrive.ai, windowed to the knowbot/ugm/ folder and bucket:ugm tag.
 export const DEFAULT_STORE = 'vs_97c857474b1f4e8892b134c283cf9849';

@@ -395,7 +395,7 @@ export async function runAnswer(o) {
     const citations = fin.citations.map((c) => {
       const qs = quotes.filter((q) => q.n === c.n);
       const h = qs[0]?.hit || srcHit.find((x) => x && x.fileId === c.file_id);
-      return { n: c.n, fileId: c.file_id, file: c.filename, title: c.title, ...(c.url ? { url: c.url } : {}), ...(c.page ? { page: c.page } : {}), ...(c.section ? { section: c.section } : {}), atomId: h?.atomId ?? null, seq: h?.seq ?? null, excerpt: clip(oneLine(h?.text || c.snippet || ''), 240),
+      return { n: c.n, fileId: c.file_id, file: c.filename, title: c.title, ...(c.url ? { url: c.url } : {}), ...(h?._r?.sourceLabel ? { sourceLabel: h._r.sourceLabel } : {}), ...(c.page ? { page: c.page } : {}), ...(c.section ? { section: c.section } : {}), atomId: h?.atomId ?? null, seq: h?.seq ?? null, excerpt: clip(oneLine(h?.text || c.snippet || ''), 240),
         offset: qs[0]?.offset ?? null, locator: h ? locatorOf(h, h.atomsTotal) : null, similarity: h?.similarity == null ? null : round4(h.similarity), match: pct(h?.similarity),
         quotes: qs.map((q) => ({ L: q.L, text: q.text, offset: q.offset, derived: q.derived })) };
     });

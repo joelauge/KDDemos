@@ -109,6 +109,8 @@ export function createKnowBotServer(opts = {}) {
   const builtinOrg = env.KNOWBOT_ORG || DEFAULT_PERSONA.org;
   const registry = opts.registry || new InstanceRegistry({
     kd, dataDir, logger: log, builtinRetriever: retriever,
+    // connected stores read their key from here by name (keyRef) at search time; tests may redirect their https host
+    env, resolveExtBase: opts.resolveExtBase,
     // The built-in floor (0.745) is calibrated for its corpus; smaller uploaded folders score lower, so new instances start at 0.70.
     defaultMinSimilarity: Number(env.KNOWBOT_INSTANCE_MIN_SIMILARITY ?? 0.7),
     models: models.map((x) => x.id),
@@ -309,7 +311,7 @@ export function createKnowBotServer(opts = {}) {
     // type stays 'openai' (the wire protocol) for the local model; hosted platforms also name the provider.
     const engine = { type: 'openai', model: inst.model || llmModel, ...(inst.provider ? { provider: inst.provider } : {}) };
     const latencyMs = { retrieval: a.retrievalMs, generation: Math.max(0, a.latencyMs - a.retrievalMs), total: a.latencyMs };
-    const citations = a.citations.map((c) => ({ n: c.n, filename: c.file, title: c.title, url: c.url ?? null, snippet: c.excerpt, ...(c.page ? { page: c.page } : {}), ...(c.section ? { section: c.section } : {}) }));
+    const citations = a.citations.map((c) => ({ n: c.n, filename: c.file, title: c.title, url: c.url ?? null, snippet: c.excerpt, ...(c.page ? { page: c.page } : {}), ...(c.section ? { section: c.section } : {}), ...(c.sourceLabel ? { sourceLabel: c.sourceLabel } : {}) }));
     const answer = {
       text: a.answer, citations, grounded: a.grounded, refused: a.refused, fallback: false, ...(a.guard ? { guard: a.guard } : {}), ...(a.products?.length ? { products: a.products } : {}),
       ...(a.proof.receipt ? { receipt: a.proof.receipt } : {}),
@@ -431,7 +433,7 @@ export function createKnowBotServer(opts = {}) {
         requireAdmin(req);
         if (!fileId && m === 'GET') return send(res, 200, { files: await registry.listFiles(id) });
         if (!fileId && m === 'POST') {
-          registry.bucket(id); // 404 before reading a large body
+          registry.sharedBucket(id); // 404 (or 409 for a read-only connected store) before reading a large body
           const name = decodeURIComponent(String(req.headers['x-filename'] || url.searchParams.get('name') || ''));
           const bytes = await readRaw(req, MAX_UPLOAD_BYTES);
           return send(res, 201, await registry.upload(id, name, String(req.headers['content-type'] || '').split(';')[0].trim(), bytes));

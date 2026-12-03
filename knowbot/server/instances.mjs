@@ -18,7 +18,48 @@ const ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const RESERVED = new Set(['_config', 'api', 'new']);
 
 export class InstanceError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, extra) { super(message); this.status = status; if (extra) this.extra = extra; }
+}
+
+// ---------------------------------------------------------------- connected stores (read-only external buckets)
+// A bucket can be a whole store (or a tag-scoped part of one) that some other pipeline filled, on any KnowDrive
+// deployment: { source: 'external', ext: { baseUrl, store, keyRef, scope }, readOnly: true }. KnowBot only ever
+// searches it; nothing is written to that store (no tags, uploads, moves or deletes). The key is never stored: keyRef
+// names a server env var (a Worker secret) read at search time, and only KnowDrive keys can be named, only for
+// KnowDrive hosts, so a registry edit can't send a key anywhere else or read any other secret.
+export const EXT_HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*knowdrive\.ai$/;
+export const KEYREF_RE = /^KNOWDRIVE_[A-Z0-9_]*API_KEY$/;
+const STORE_RE = /^vs_[A-Za-z0-9_-]{4,80}$/;
+const SCOPE_KEYS = { tagsAll: 'all_of', tagsAny: 'any_of', tagsNone: 'none_of' };
+export const isExternal = (b) => b?.source === 'external';
+
+/** Validates a connected store's settings; returns the clean copy that is stored (never a key). */
+export function cleanExt(ext) {
+  const bad = (m) => new InstanceError(400, m);
+  if (!ext || typeof ext !== 'object' || Array.isArray(ext)) throw bad('ext must be {baseUrl, store, keyRef, scope?}');
+  for (const k of Object.keys(ext)) if (!['baseUrl', 'store', 'keyRef', 'scope'].includes(k)) throw bad(`ext.${k} is not a connected-store setting`);
+  let u = null;
+  try { u = new URL(String(ext.baseUrl || '')); } catch { /* invalid */ }
+  if (!u || u.protocol !== 'https:' || u.username || u.password || u.port || !['', '/'].includes(u.pathname) || u.search || u.hash || !EXT_HOST_RE.test(u.hostname)) {
+    throw bad('ext.baseUrl must be https://knowdrive.ai or an https://<name>.knowdrive.ai deployment');
+  }
+  const store = String(ext.store || '');
+  if (!STORE_RE.test(store)) throw bad('ext.store must be a vector store id (vs_…)');
+  const keyRef = String(ext.keyRef || '');
+  if (!KEYREF_RE.test(keyRef)) throw bad('ext.keyRef must name a KnowDrive key variable such as KNOWDRIVE_PUBLIC_API_KEY');
+  const scope = {};
+  const sc = ext.scope ?? {};
+  if (!sc || typeof sc !== 'object' || Array.isArray(sc)) throw bad('ext.scope must be {tagsAll?, tagsAny?, tagsNone?}');
+  for (const [k, v] of Object.entries(sc)) {
+    if (k === 'tagQuery' || k === 'tag_query') throw bad('ext.scope.tagQuery is not supported yet; use tagsAll, tagsAny and tagsNone');
+    if (!SCOPE_KEYS[k]) throw bad(`ext.scope.${k} is not a scope setting (tagsAll, tagsAny, tagsNone)`);
+    if (!Array.isArray(v)) throw bad(`ext.scope.${k} must be a list of tags`);
+    const list = [...new Set(v.map((t) => String(t).trim().toLowerCase()).filter(Boolean))];
+    for (const t of list) if (!TAG_RE.test(t) || t.length > 80) throw bad(`"${t}" is not a tag`);
+    if (list.length > 12) throw bad(`ext.scope.${k}: at most 12 tags`);
+    if (list.length) scope[k] = list;
+  }
+  return { baseUrl: u.origin, store, keyRef, scope };
 }
 
 export const slugify = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim()
@@ -67,8 +108,8 @@ function cleanMask(m) {
 }
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
-const BOT_KEYS = ['id', 'flow', 'name', 'org', 'botName', 'greeting', 'instructions', 'provider', 'model', 'answerMode', 'starters', 'guards', 'minSimilarity', 'shopDomain', 'numberTrial', 'sendInfo', 'voiceSetup', 'buckets', 'builtin', 'createdAt', 'updatedAt'];
-const BUCKET_KEYS = ['id', 'flow', 'name', 'tag', 'builtin', 'createdAt', 'updatedAt'];
+const BOT_KEYS = ['id', 'flow', 'name', 'org', 'botName', 'subtitle', 'greeting', 'instructions', 'provider', 'model', 'answerMode', 'starters', 'guards', 'minSimilarity', 'shopDomain', 'numberTrial', 'sendInfo', 'voiceSetup', 'buckets', 'builtin', 'createdAt', 'updatedAt'];
+const BUCKET_KEYS = ['id', 'flow', 'name', 'tag', 'source', 'ext', 'readOnly', 'builtin', 'createdAt', 'updatedAt'];
 const now = () => new Date().toISOString();
 
 function cleanName(v) {
@@ -114,7 +155,9 @@ function cleanBot(body, { partial = false, models = [] } = {}) {
     out.answerMode = body.answerMode || undefined;
   }
   if (body.name !== undefined || !partial) out.name = cleanName(body.name);
-  for (const k of ['org', 'botName', 'greeting']) {
+  // subtitle: the line under the bot's name in the chat (a disclaimer such as "Information Only - Not legal advice");
+  // absent: "Answers from <org>"
+  for (const k of ['org', 'botName', 'subtitle', 'greeting']) {
     if (body[k] === undefined) continue;
     const v = String(body[k] ?? '').trim();
     if (v.length > (k === 'greeting' ? 300 : 80)) throw new InstanceError(400, `${k} too long`);
@@ -218,8 +261,12 @@ export class InstanceRegistry {
    * @param {{ kd?: { baseUrl: string, apiKey: string|Function, store: string } | null, dataDir: string,
    *           builtin: object, builtinRetriever: object, defaultMinSimilarity: number, logger?: Function }} o
    */
-  constructor({ kd = null, dataDir, builtin, builtinRetriever, defaultMinSimilarity = 0.7, models = [], secret = 'knowbot-local-dev', logger = () => {} }) {
+  constructor({ kd = null, dataDir, builtin, builtinRetriever, defaultMinSimilarity = 0.7, models = [], secret = 'knowbot-local-dev', logger = () => {}, env = {}, resolveExtBase = null }) {
     this.kd = kd; this.dataDir = dataDir; this.log = logger; this.models = models; this.secret = secret;
+    // connected stores: their keys are read from this env at search time (keyRef), never copied into the registry
+    this.env = env || {};
+    // tests only (never from env): where a connected store's validated https://*.knowdrive.ai address is actually fetched
+    this.resolveExtBase = typeof resolveExtBase === 'function' ? resolveExtBase : (u) => u;
     this.providerKeys = {}; // provider id → { sealed, last4, updatedAt }
     // The built-in bot and bucket come from the server config. Only the bot's bucket links can be changed.
     // root: where knowDrive stores a bucket's uploads. Never shown; membership is the tag.
@@ -269,8 +316,14 @@ export class InstanceRegistry {
     }
     const builtinId = this.builtinBucket.id;
     // v2 buckets named a folder; now a bucket is its tag, and the old folder is just where its uploads live.
-    this.buckets = new Map(buckets.filter((x) => x && ID_RE.test(x.id) && x.id !== builtinId).map(({ folder, ...x }) => [x.id,
-      { ...x, tag: x.tag || `bucket:${x.id}`, root: x.root || folder || `knowbot/${x.id}/` }]));
+    this.buckets = new Map(buckets.filter((x) => x && ID_RE.test(x.id) && x.id !== builtinId).map(({ folder, ...x }) => {
+      if (isExternal(x)) {
+        // a connected store: no tag, no folder; settings re-checked on every load (an invalid one is dropped)
+        try { const { tag, root, kd, ...rest } = x; return [x.id, { ...rest, ext: cleanExt(x.ext), readOnly: true }]; }
+        catch (e) { this.log(`[instances] connected store ${x.id} dropped: ${e.message}`); return null; }
+      }
+      return [x.id, { ...x, tag: x.tag || `bucket:${x.id}`, root: x.root || folder || `knowbot/${x.id}/` }];
+    }).filter(Boolean));
     this.migrated = doc.migrated && typeof doc.migrated === 'object' ? doc.migrated : {};
     this.botTagged = doc.botTagged && typeof doc.botTagged === 'object' ? doc.botTagged : {};
     this.flows = new Map((Array.isArray(doc.flows) ? doc.flows : []).filter((f) => f && ID_RE.test(f.id) && f.id !== this.demoFlow.id).map((f) => [f.id, { id: f.id, name: String(f.name || f.id).slice(0, 80), createdAt: f.createdAt }]));
@@ -294,7 +347,7 @@ export class InstanceRegistry {
   async migrateTags() {
     let changed = false;
     for (const b of [this.builtinBucket, ...this.buckets.values()]) {
-      if (this.migrated[b.id] || !b.root) continue;
+      if (this.migrated[b.id] || !b.root || isExternal(b)) continue; // a connected store is never written to
       const rows = await this.listRows({ prefix: b.root });
       const groups = new Map(); // tag set → file ids
       for (const r of rows) {
@@ -410,7 +463,10 @@ export class InstanceRegistry {
     this.botTagging = this.tagChain = this.tagChain.catch(() => {}).then(async () => {
       const want = new Map();
       for (const bot of [{ id: this.builtinBotBase.id, buckets: this.builtinLinks }, ...this.bots.values()]) {
-        for (const l of bot.buckets || []) { const b = l.id === this.builtinBucket.id ? this.builtinBucket : this.buckets.get(l.id); if (b) want.set(`${bot.id}>${b.id}`, b.tag); }
+        for (const l of bot.buckets || []) {
+          const b = l.id === this.builtinBucket.id ? this.builtinBucket : this.buckets.get(l.id);
+          if (b && !isExternal(b)) want.set(`${bot.id}>${b.id}`, b.tag); // a connected store's files are never tagged
+        }
       }
       let changed = false;
       const batch = async (ids, body) => {
@@ -510,7 +566,9 @@ export class InstanceRegistry {
   }
 
   // ---------------------------------------------------------------- reads
-  bucketList() { return [{ ...this.builtinBucket, flow: this.demoFlow.id }, ...[...this.buckets.values()].sort((a, b) => a.name.localeCompare(b.name))].map((x) => pick(x, BUCKET_KEYS)); }
+  bucketList() { return [{ ...this.builtinBucket, flow: this.demoFlow.id }, ...[...this.buckets.values()].sort((a, b) => a.name.localeCompare(b.name))].map((x) => this.bucketView(x)); }
+  /** A bucket as the API shows it. A connected store says whether its key is set, never the key. */
+  bucketView(x) { return { ...pick(x, BUCKET_KEYS), ...(isExternal(x) ? { keyConfigured: !!this.env[x.ext.keyRef] } : {}) }; }
   builtinBot() { return { ...this.builtinBotBase, ...this.builtinSettings, builtin: true, id: this.builtinBotBase.id, flow: this.demoFlow.id, buckets: this.builtinLinks }; }
   list() { return [this.builtinBot(), ...[...this.bots.values()].sort((a, b) => a.name.localeCompare(b.name))].map((x) => pick(x, BOT_KEYS)); }
 
@@ -533,6 +591,22 @@ export class InstanceRegistry {
   /** A bucket's retriever, narrowed by the link's mask. Scope is the bucket tag (enforced by knowDrive's filter). */
   bucketRetriever(b, minSimilarity, mask) {
     if (b.builtin) return this.builtinRetriever.withMask ? this.builtinRetriever.withMask(mask || {}) : this.builtinRetriever;
+    if (isExternal(b)) {
+      // a connected store: searched with its own deployment, store and key (read from env at search time); scoped by its
+      // tags, or the whole store (no bucket: filter); citations come from the pipeline's tags and breadcrumbs
+      const { baseUrl, store, keyRef, scope = {} } = b.ext;
+      const key = `${b.id}@ext@${baseUrl}@${store}@${keyRef}@${JSON.stringify(scope)}@${minSimilarity}`;
+      if (!this.retrievers.has(key)) {
+        const env = this.env;
+        this.retrievers.set(key, new KnowDriveRetriever({
+          baseUrl: this.resolveExtBase(baseUrl), store, tag: null, prefix: '', dirFilter: false, prefixFilter: false,
+          apiKey: () => { const v = env[keyRef]; if (!v) throw new Error(`the connected store's key (${keyRef}) is not set`); return v; },
+          include: scope.tagsAll || [], any: scope.tagsAny || [], exclude: ['kind:config', 'questions', ...(scope.tagsNone || [])],
+          local: null, minSimilarity, cards: false, logger: this.log, resolver: null, citeFromTags: true,
+        }));
+      }
+      return this.retrievers.get(key).withMask(mask || {});
+    }
     if (b.kd) {
       // a launched bot's own KnowDrive store: searched through its customer's sign-in (server.mjs sets kdOwnedFetch from the
       // Studio); a sign-in that no longer works is a failed search, so the bot refuses instead of answering
@@ -620,6 +694,7 @@ export class InstanceRegistry {
     if (!ID_RE.test(bid) || bid === this.builtinBucket.id) throw new InstanceError(400, `bucket id "${id}" is not valid`);
     const t = now();
     const cur = this.buckets.get(bid);
+    if (isExternal(cur)) throw new InstanceError(409, `"${bid}" is a connected store`, { code: 'read_only' });
     const kd = { trial: String(trial), store: String(store) };
     if (cur) return this.commit(() => { const b = { ...cur, kd, tag: tag || cur.tag, root: root || cur.root, updatedAt: t }; this.buckets.set(bid, b); this.retrievers.clear(); return pick(b, BUCKET_KEYS); });
     const [flow, newFlow] = this.flowFor({}, cleanName(name || bid));
@@ -632,6 +707,7 @@ export class InstanceRegistry {
   sharedBucket(id) {
     const b = this.bucket(id);
     if (b.kd) throw new InstanceError(409, "this bot's files live in its owner's KnowDrive account; manage them there");
+    if (isExternal(b)) throw new InstanceError(409, 'this bucket is a read-only connected store; its files are managed where they live', { code: 'read_only' });
     return b;
   }
 
@@ -641,20 +717,26 @@ export class InstanceRegistry {
     // The bucket IS its tag: "Access to Justice" → bucket:access-to-justice. (body.tag may name it explicitly.)
     const id = newId({ id: body.tag ? String(body.tag).replace(/^bucket:/, '') : body.id }, name, (x) => x === this.builtinBucket.id || this.buckets.has(x));
     const t = now();
+    if (body.source !== undefined && body.source !== 'external') throw new InstanceError(400, 'source must be "external" (a connected store) or left out');
+    if (body.source !== 'external' && body.ext !== undefined) throw new InstanceError(400, 'ext is only for a connected store (source "external")');
+    const ext = body.source === 'external' ? cleanExt(body.ext) : null;
     const [flow, newFlow] = this.flowFor(body, name);
-    const b = { id, flow, name, tag: `bucket:${id}`, root: `knowbot/${id}/`, createdAt: t, updatedAt: t };
+    const b = ext ? { id, flow, name, source: 'external', ext, readOnly: true, createdAt: t, updatedAt: t }
+      : { id, flow, name, tag: `bucket:${id}`, root: `knowbot/${id}/`, createdAt: t, updatedAt: t };
     this.migrated[id] = t; // new: every file gets its tags at upload
-    return this.commit(() => { if (newFlow) this.flows.set(newFlow.id, newFlow); this.buckets.set(id, b); return pick(b, BUCKET_KEYS); });
+    return this.commit(() => { if (newFlow) this.flows.set(newFlow.id, newFlow); this.buckets.set(id, b); return this.bucketView(b); });
   }
 
   async updateBucket(id, body) {
     this.needWrite();
     const b = this.bucket(id);
     if (b.builtin) throw new InstanceError(403, 'the built-in bucket is managed by the corpus sync script');
-    if (body.tag !== undefined && `bucket:${String(body.tag).replace(/^bucket:/, '')}` !== b.tag) throw new InstanceError(400, "a bucket's tag can't change; create a new bucket instead");
-    const next = { ...b, ...(body.name !== undefined ? { name: cleanName(body.name) } : {}), updatedAt: now() };
+    if (body.source !== undefined && !(body.source === 'external' && isExternal(b))) throw new InstanceError(400, "a bucket's kind can't change; create a new bucket instead");
+    if (body.ext !== undefined && !isExternal(b)) throw new InstanceError(400, 'ext is only for a connected store (source "external")');
+    if (body.tag !== undefined && (isExternal(b) || `bucket:${String(body.tag).replace(/^bucket:/, '')}` !== b.tag)) throw new InstanceError(400, "a bucket's tag can't change; create a new bucket instead");
+    const next = { ...b, ...(body.name !== undefined ? { name: cleanName(body.name) } : {}), ...(body.ext !== undefined ? { ext: cleanExt(body.ext) } : {}), updatedAt: now() };
     if (body.flow !== undefined) next.flow = this.checkFlow(body.flow);
-    return this.commit(() => { this.buckets.set(b.id, next); return pick(next, BUCKET_KEYS); });
+    return this.commit(() => { this.buckets.set(b.id, next); return this.bucketView(next); });
   }
 
   /** Removes the bucket and every link to it. The files stay in knowDrive. */

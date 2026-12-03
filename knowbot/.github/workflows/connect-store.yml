@@ -1,0 +1,25 @@
+# Manually connect the "Canada" store on public.knowdrive.ai to KnowBot: creates or updates (idempotent) the read-only
+# connected-store bucket canada-public and the owner bot canada-public-data through the admin API, then asks one
+# question and prints the first cited sources. Run it after a deploy that set the Worker secret
+# KNOWDRIVE_PUBLIC_API_KEY (deploy-cloudflare.yml); the key itself never passes through this workflow.
+name: Connect store
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only report what would be created or updated
+        type: boolean
+        default: false
+jobs:
+  connect:
+    runs-on: ubuntu-latest
+    environment: github-pages # holds KNOWBOT_ADMIN_TOKEN
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Create or update the bucket and bot, then a sanity question
+        env:
+          KNOWBOT_API: https://knowbot-api.joelauge.workers.dev
+          KNOWBOT_ADMIN_TOKEN: ${{ secrets.KNOWBOT_ADMIN_TOKEN }}
+        run: node scripts/connect-store.mjs ${{ inputs.dry_run && '--dry-run' || '' }}

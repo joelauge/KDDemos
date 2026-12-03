@@ -127,6 +127,7 @@ const startChat = async ({ voice = null } = {}) => {
     persona: { name: d.name || inst?.botName || 'KnowBot', org: d.org || inst?.org || inst?.name || siteName() || document.title || 'this organization' },
     dev: flag(d.dev) === true,
     title: d.title,
+    subtitle: d.subtitle || inst?.subtitle || undefined,
     greeting: d.greeting || inst?.greeting || undefined,
     starters: d.starters ? d.starters.split('|').map((s) => s.trim()).filter(Boolean) : inst?.starters || [],
     open: d.open === 'true',
