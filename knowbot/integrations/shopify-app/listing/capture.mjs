@@ -186,7 +186,7 @@ export async function capture(RAW) {
     await storeChat(['How much is the Trail Pro?'], 'trail', { click: true });
     await storeChat(['Do you carry city bikes?'], 'city', { click: true });
     await storeChat(['Do you ship to Canada?', 'Do you rent bikes?'], 'honest');
-    // Homepage search on a phone (the theme embed's "Homepage search"), a question typed, then voice mode from its mic.
+    // Homepage search on a phone (the theme embed's "Homepage search"), a question answered, then voice mode from its mic.
     try {
       const c = await ctx({ viewport: { width: 390, height: 844 }, mobile: true }); const page = await c.newPage();
       await page.goto(`${storeUrl}/search`, { waitUntil: 'load' });
@@ -194,8 +194,15 @@ export async function capture(RAW) {
       await q.waitFor({ state: 'visible', timeout: 20000 });
       await sleep(800);
       await q.fill('Bikes for kids?');
-      await page.evaluate(() => document.activeElement?.blur());
-      await sleep(300);
+      await q.press('Enter');
+      // the answer: wait until it has its sources (the end of the answer), then show the question and the answer's start
+      await page.waitForFunction(() => { const a = document.querySelector('knowbot-overlay')?.shadowRoot?.querySelector('.answer') || document.querySelector('knowbot-overlay .answer');
+        return a && !a.hidden && /Sources/i.test(a.textContent || ''); }, null, { timeout: 30000 }).catch(() => log('phone search: no answer'));
+      await sleep(1200);
+      await page.evaluate(() => { document.activeElement?.blur(); const root = document.querySelector('knowbot-overlay')?.shadowRoot || document;
+        // the search box at the top, the answer below it (whatever element scrolls the panel)
+        const q = root.querySelector('#kb-q'); const field = q?.closest('form') || q?.parentElement; if (field) field.scrollIntoView({ block: 'start' }); });
+      await sleep(400);
       await shot(page, 'phone-search');
       await page.locator('knowbot-overlay .mic').click();
       const vin = page.locator('knowbot-overlay .kbvm input');
