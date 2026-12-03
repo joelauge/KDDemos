@@ -404,7 +404,8 @@ export function createDevApi(o = {}) {
   async function liveSimilarities(retriever, question) {
     const sims = new Map();
     const parts = Array.isArray(retriever?.parts) ? retriever.parts.map((p) => p.retriever) : [retriever];
-    await Promise.all(parts.filter((r) => r && typeof r.query === 'function' && typeof r.mapResult === 'function').map(async (r) => {
+    // a connected store (oneSearch): no extra request; its results already carry their similarity (from the one hybrid search)
+    await Promise.all(parts.filter((r) => r && !r.oneSearch && typeof r.query === 'function' && typeof r.mapResult === 'function').map(async (r) => {
       try {
         // production: a pure vector search under a narrow tag filter can come back empty while hybrid (same filter) still
         // finds the atoms, each hit carrying its vector `distance`; only that distance is a similarity (RRF never is)
@@ -443,12 +444,14 @@ export function createDevApi(o = {}) {
     return {
       fileName: (id) => seen.get(id)?.filename || String(id || ''),
       searched: () => ({ atoms: 0, files: 0 }),
-      async retrieve(q, { variant = false } = {}) {
+      // a connected store: one search per question, so no rewritten or alternative phrasings are searched
+      expandable: !retriever?.oneSearch,
+      async retrieve(q, { variant = false, signal = null } = {}) {
         // each live search applies the bot's own floor; a hit's similarity is its own chunk's vector similarity (never
         // RRF); a hit only the keyword side found is labelled, not scored
-        const [ret, sims] = await Promise.all([retriever.search(q, 6), variant ? new Map() : liveSimilarities(retriever, q)]);
+        const [ret, sims] = await Promise.all([retriever.search(q, 6, signal), variant ? new Map() : liveSimilarities(retriever, q)]);
         if (!variant) { floorMin = ret.floor?.min ?? null; source = ret.source || null; }
-        const vector = clean(ret.results).map((r) => toHit(r, sims.get(chunkKey(r.filename, r.text)) ?? null));
+        const vector = clean(ret.results).map((r) => toHit(r, sims.get(chunkKey(r.filename, r.text)) ?? (typeof r.similarity === 'number' ? r.similarity : null)));
         const known = vector.map((h) => h.similarity).filter((x) => typeof x === 'number');
         const top = typeof ret.floor?.top === 'number' ? ret.floor.top : known.length ? Math.max(...known) : null;
         return { vector, hybridOnly: [], top, floorMin, receipt: ret.receipt || null };
@@ -1773,7 +1776,7 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
           const hit = (ret?.results || []).find((r) => r && r.text && !isQuestionFile(r.filename));
           if (!hit) return null;
           const file = String(hit.filename || '').split('/').pop();
-          const sim = s.get(chunkKey(hit.filename, hit.text)) ?? s.get(hit.filename) ?? null;
+          const sim = s.get(chunkKey(hit.filename, hit.text)) ?? s.get(hit.filename) ?? (typeof hit.similarity === 'number' ? hit.similarity : null);
           // the other close passages only decide whether the question is on-topic at all (off-topic: refused correctly)
           const context = (ret?.results || []).filter((r) => r && r !== hit && r.text && !isQuestionFile(r.filename)).map((r) => `${r.title || ''} ${String(r.text).slice(0, 400)}`).join(' ').slice(0, 1600);
           return { file, title: docTitle(hit.title, file), similarity: round4(sim), text: String(hit.text).slice(0, 400), context };

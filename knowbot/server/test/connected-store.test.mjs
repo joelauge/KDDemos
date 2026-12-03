@@ -10,7 +10,7 @@ import { promises as fsp } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createKnowBotServer } from '../server.mjs';
 import { cleanExt } from '../instances.mjs';
-import { deslug, citeFromPipeline } from '../retrievers.mjs';
+import { deslug, citeFromPipeline, KnowDriveRetriever } from '../retrievers.mjs';
 import { startFakeKnowDrive } from './fake-knowdrive.mjs';
 import { startFakeLLM } from './fake-llm.mjs';
 import { _resetQuestions, configureQuestions, flushQuestions } from '../questions.mjs';
@@ -42,18 +42,29 @@ const STOP = new Set('a an the to of for in on by is are do does i my must how w
 const words = (s) => new Set(String(s).toLowerCase().match(/[a-z]+/g)?.filter((w) => w.length > 2 && !STOP.has(w)) || []);
 
 /** The connected KnowDrive deployment: answers reads only; any write would be recorded (and the test fails on it). */
+// Knobs (set on the returned object): delayMs before each answer (a slow store), busy = how many searches answer 503
+// memory_busy (busyStatus 429 for a rate limit), rejectEffort = answer 400 to a body that carries `effort`,
+// noDistance = hybrid hits without a vector distance (the vector branch didn't run).
 function startPublicKnowDrive() {
   const calls = [];
+  const ctl = { delayMs: 0, busy: 0, busyStatus: 503, rejectEffort: false, noDistance: false };
   const srv = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
+    req.on('end', async () => {
       const raw = Buffer.concat(chunks).toString('utf8');
       const url = new URL(req.url, 'http://x');
-      calls.push({ method: req.method, path: url.pathname, search: url.search, auth: req.headers.authorization || '', body: raw });
-      const json = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+      calls.push({ method: req.method, path: url.pathname, search: url.search, auth: req.headers.authorization || '', body: raw, at: Date.now() });
+      const json = (status, body) => { if (res.destroyed) return; res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+      if (ctl.delayMs) await new Promise((r) => setTimeout(r, ctl.delayMs));
       if (req.headers.authorization !== `Bearer ${PUBLIC_KEY}`) return json(401, { error: { message: 'unauthorized' } });
       if (req.method === 'POST' && url.pathname === `/api/v1/vector_stores/${STORE}/search`) {
+        if (ctl.busy > 0) {
+          ctl.busy--;
+          return ctl.busyStatus === 429 ? json(429, { error: { message: 'rate limited' } })
+            : json(503, { error: 'memory_busy', message: 'The server is under memory pressure; retry shortly' });
+        }
+        if (ctl.rejectEffort && raw.includes('"effort"')) return json(400, { error: { message: 'unknown field `effort`' } });
         // like production, scope filters are honoured; a hit is close (distance 0.5, similarity 0.75) when it shares
         // two words with the question, far (distance 1.5, similarity 0.25) otherwise
         const b = JSON.parse(raw);
@@ -62,18 +73,20 @@ function startPublicKnowDrive() {
         const data = ATOMS.filter((a) => (f.all_of || []).every((t) => a.tags.includes(t)) && (!(f.any_of || []).length || f.any_of.some((t) => a.tags.includes(t)))
           && !(f.none_of || []).some((t) => a.tags.includes(t)))
           .map((a) => { const n = [...words(a.text)].filter((w) => q.has(w)).length; const distance = n >= 2 ? 0.5 - n / 100 : 1.5;
-            // like production: vector mode scores by similarity (1 - distance/2), hybrid by rank fusion
-            return { ...a, distance, score: b.mode === 'vector' ? 1 - distance / 2 : 0.03 + n / 1000 }; })
+            // like production: vector mode scores by similarity (1 - distance/2), hybrid by rank fusion; hybrid hits
+            // carry fts_rank when the full-text side matched
+            return { ...a, distance, score: b.mode === 'vector' ? 1 - distance / 2 : 0.03 + n / 1000, ...(b.mode === 'hybrid' ? { fts_rank: n >= 1 ? 1 : null } : {}) }; })
           .filter((a) => b.mode !== 'vector' || a.distance < 1)
           .sort((x, y) => x.distance - y.distance).slice(0, b.max_num_results || 6);
         // one hit outside every scope (no tags at all): KnowBot must drop it (fail closed)
         data.push({ file_id: 'file-untagged', filename: 'stray/untagged.md', metadata: {}, text: 'tenant notice landlord tenancy end periodic', distance: 0.4, score: 1 });
+        if (ctl.noDistance) for (const d of data) delete d.distance;
         return json(200, { object: 'vector_store.search_results.page', data });
       }
       json(404, { error: { message: 'not found' } });
     });
   });
-  return new Promise((r) => srv.listen(0, '127.0.0.1', () => r({ srv, calls, url: `http://127.0.0.1:${srv.address().port}`, close: () => new Promise((c) => srv.close(() => c())) })));
+  return new Promise((r) => srv.listen(0, '127.0.0.1', () => r({ srv, calls, ctl, url: `http://127.0.0.1:${srv.address().port}`, close: () => new Promise((c) => srv.close(() => c())) })));
 }
 
 describe('connected stores: read-only external buckets', () => {
@@ -84,7 +97,8 @@ describe('connected stores: read-only external buckets', () => {
   const env = () => ({ KNOWDRIVE_BASE_URL: kd.url, KNOWDRIVE_API_KEY: 'own-store-key', KNOWDRIVE_STORE: 'vs_own', KNOWBOT_TRIAL_STORE: 'vs_own_trials',
     KNOWBOT_ADMIN_TOKEN: 'dev-admin', KNOWBOT_SECRET_KEY: 'dev-secret', LLM_BASE_URL: `${llm.url}/v1`, LLM_MODEL: 'fake-qwen', KNOWDRIVE_PUBLIC_API_KEY: PUBLIC_KEY });
   const boot = async () => {
-    const s = createKnowBotServer({ root: ROOT, dataDir, quiet: false, watch: false, env: env(), resolveExtBase: () => pub.url, studio: { sweep: false } });
+    // a short busy-retry pause keeps the suite quick (the default, 1 s, is checked below)
+    const s = createKnowBotServer({ root: ROOT, dataDir, quiet: false, watch: false, env: env(), resolveExtBase: () => pub.url, extOptions: { retryDelayMs: 40 }, studio: { sweep: false } });
     await new Promise((r) => s.server.listen(0, '127.0.0.1', r));
     await s.registry.ready;
     return s;
@@ -257,6 +271,162 @@ describe('connected stores: read-only external buckets', () => {
     assert.deepEqual(off.citations, []);
     await flushQuestions();
     assert.deepEqual(writes(), [], 'answering only searched');
+  });
+
+  // ---------------------------------------------------------------- search timeouts on a big connected store
+  const searchesSince = (n) => pub.calls.slice(n).filter((c) => c.method === 'POST' && /\/search$/.test(c.path));
+  const chatKey = async () => (await (await post('/api/instances/canada-public-data/keys', { name: 'timeouts' })).json()).key;
+  const ask = async (K, question) => (await api('/v1/bots/canada-public-data/chat', { method: 'POST', headers: { authorization: `Bearer ${K}`, 'content-type': 'application/json' }, body: JSON.stringify({ question }) })).json();
+  const Q = 'How much notice must a tenant give the landlord to end a periodic tenancy?';
+  const extRetriever = (o = {}) => new KnowDriveRetriever({ baseUrl: pub.url, apiKey: () => PUBLIC_KEY, store: STORE, tag: null, prefix: '', dirFilter: false, prefixFilter: false,
+    exclude: ['kind:config', 'questions'], local: null, minSimilarity: 0.6, cards: false, citeFromTags: true, external: true, retryDelayMs: 20, logger: (m) => logs.push(m), ...o });
+
+  test('a connected store: exactly ONE light search per question (hybrid, effort low, 12 results, citation fields only)', async () => {
+    const K = await chatKey();
+    const n = pub.calls.length;
+    const j = await ask(K, Q);
+    assert.equal(j.refused, false, j.answer);
+    assert.ok(j.citations.some((c) => c.file === 'legislation/bc/eng/acts/SBC_2002_c_78.md'));
+    const s = searchesSince(n);
+    assert.equal(s.length, 1, `one search request per question, got ${s.length}: ${s.map((c) => c.body).join(' | ')}`);
+    const body = JSON.parse(s[0].body);
+    assert.deepEqual(body, { query: Q, max_num_results: 12, mode: 'hybrid', text: 'raw', fields: 'tags,uri,score,text,file_id,metadata',
+      filter: { none_of: ['kind:config', 'questions'] }, effort: 'low' });
+    // off-topic: the floor read from the same one search's distances refuses it
+    const m = pub.calls.length;
+    const off = await ask(K, 'What is the best recipe for chocolate chip cookies?');
+    assert.equal(off.refused, true);
+    assert.equal(searchesSince(m).length, 1);
+    // /api/search too
+    const k = pub.calls.length;
+    await post('/api/search', { query: 'tenant notice end periodic tenancy', instance: 'canada-public-data' });
+    assert.equal(searchesSince(k).length, 1);
+  });
+
+  test('a busy connected store (one 503 memory_busy) is retried once and the question is answered: exactly 2 requests', async () => {
+    const K = await chatKey();
+    const n = pub.calls.length;
+    pub.ctl.busy = 1;
+    try {
+      const j = await ask(K, Q);
+      assert.equal(j.refused, false, j.answer);
+      assert.ok(j.citations.length >= 1);
+      const s = searchesSince(n);
+      assert.equal(s.length, 2, 'the busy answer, then one retry');
+      assert.equal(s[0].body, s[1].body, 'the same request again');
+      assert.ok(s[1].at - s[0].at >= 30, 'after a pause');
+      // busy twice: no third try, the bot refuses instead of answering from nothing
+      const m = pub.calls.length;
+      pub.ctl.busy = 2;
+      const again = await ask(K, Q);
+      assert.equal(again.refused, true);
+      assert.equal(searchesSince(m).length, 2);
+    } finally { pub.ctl.busy = 0; }
+    // 429 is retried the same way; the default pause is about a second
+    const r = extRetriever();
+    pub.ctl.busy = 1; pub.ctl.busyStatus = 429;
+    try {
+      const m = pub.calls.length;
+      const res = await r.search('tenant notice end periodic tenancy', 6);
+      assert.equal(res.source, 'knowdrive');
+      assert.ok(res.results.length >= 1);
+      assert.equal(searchesSince(m).length, 2);
+    } finally { pub.ctl.busy = 0; pub.ctl.busyStatus = 503; }
+    assert.equal(new KnowDriveRetriever({ store: STORE, local: null, external: true }).retryDelayMs, 1000);
+  });
+
+  test('timeouts: a connected store waits 20 s by default (ext.timeoutMs, 2000..30000); KnowBot\'s own buckets keep 8 s', async () => {
+    const reg = kb.registry;
+    assert.equal(reg.bucketRetriever(reg.bucket('canada-public'), 0.6).timeoutMs, 20000);
+    // a slow store (scaled down: 250 ms against a 1 s connected-store deadline and a 100 ms own-store deadline, the
+    // same shape as a 9 s answer against 20 s and 8 s)
+    pub.ctl.delayMs = 250;
+    try {
+      const slowOk = await extRetriever({ timeoutMs: 1000 }).search('tenant notice end periodic tenancy', 6);
+      assert.equal(slowOk.source, 'knowdrive', slowOk.error);
+      assert.ok(slowOk.results.some((x) => x.file_id === 'file-bc-rta'));
+      const internal = extRetriever({ external: false, timeoutMs: 100 });
+      const t0 = Date.now();
+      const slowFail = await internal.search('tenant notice end periodic tenancy', 6);
+      assert.equal(slowFail.source, 'error');
+      assert.ok(Date.now() - t0 < 240, 'gave up at its own deadline');
+      assert.ok(logs.some((l) => /knowDrive search failed \(timeout\)/.test(l)));
+      // the visitor leaving aborts the search at once
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(), 30);
+      const t1 = Date.now();
+      const gone = await extRetriever({ timeoutMs: 5000 }).search('tenant notice end periodic tenancy', 6, ac.signal);
+      assert.equal(gone.source, 'error');
+      assert.ok(Date.now() - t1 < 200, 'aborted with the request');
+    } finally { pub.ctl.delayMs = 0; }
+    // the setting: validated, stored only when set, used by the bucket's retriever
+    const ok = { baseUrl: 'https://public.knowdrive.ai', store: STORE, keyRef: 'KNOWDRIVE_PUBLIC_API_KEY' };
+    assert.equal(cleanExt(ok).timeoutMs, undefined);
+    assert.equal(cleanExt({ ...ok, timeoutMs: 5000 }).timeoutMs, 5000);
+    for (const timeoutMs of [1999, 30001, 'soon', 2500.5, -1]) assert.throws(() => cleanExt({ ...ok, timeoutMs }), /timeoutMs/, String(timeoutMs));
+    const c = await post('/api/buckets', { id: 'canada-slow', name: 'Canada (slow)', source: 'external', ext: { ...ok, timeoutMs: 25000 } });
+    assert.equal(c.status, 201);
+    assert.equal((await c.json()).ext.timeoutMs, 25000);
+    assert.equal(reg.bucketRetriever(reg.bucket('canada-slow'), 0.6).timeoutMs, 25000);
+    assert.equal((await api('/api/buckets/canada-slow', { method: 'PATCH', headers: admin, body: JSON.stringify({ ext: { ...ok, timeoutMs: 40000 } }) })).status, 400);
+    await api('/api/buckets/canada-slow', { method: 'DELETE', headers: admin });
+  });
+
+  test('effort: a deployment that rejects it (400) is asked once more without it, and not again', async () => {
+    const r = extRetriever();
+    pub.ctl.rejectEffort = true;
+    try {
+      const n = pub.calls.length;
+      const res = await r.search('tenant notice end periodic tenancy', 6);
+      assert.equal(res.source, 'knowdrive');
+      const s = searchesSince(n);
+      assert.equal(s.length, 2);
+      assert.equal(JSON.parse(s[0].body).effort, 'low');
+      assert.equal(JSON.parse(s[1].body).effort, undefined);
+      const m = pub.calls.length;
+      await r.withMask({ require: [] }).search('tenant notice end periodic tenancy', 6);
+      const s2 = searchesSince(m);
+      assert.equal(s2.length, 1);
+      assert.equal(JSON.parse(s2[0].body).effort, undefined, 'remembered');
+    } finally { pub.ctl.rejectEffort = false; }
+  });
+
+  test('the floor from the hybrid hits: similarity = 1 - distance/2; without distances only full-text matches stay', async () => {
+    const r = extRetriever();
+    const on = await r.search('tenant notice end periodic tenancy', 6);
+    assert.ok(on.floor.top >= 0.6);
+    const hit = on.results.find((x) => x.file_id === 'file-bc-rta');
+    assert.ok(Math.abs(hit.similarity - (1 - (0.5 - 4 / 100) / 2)) < 0.02, String(hit.similarity));
+    const off = await r.search('chocolate chip cookies recipe', 6);
+    assert.deepEqual(off.results, []);
+    assert.ok(off.floor.top < 0.6);
+    pub.ctl.noDistance = true;
+    try {
+      const fts = await r.search('affidavit service registrar', 6);
+      assert.deepEqual(fts.results.map((x) => x.file_id), ['file-scc-aff'], 'only the hit the full-text side matched');
+      assert.equal(fts.floor.top, null, 'no distance: the floor is unknown');
+      assert.equal(fts.results[0].similarity, undefined);
+    } finally { pub.ctl.noDistance = false; }
+  });
+
+  test('KnowBot\'s own buckets are unchanged: hybrid + vector, the same request bodies, 8 s', async () => {
+    const b = await post('/api/buckets', { id: 'own-docs', name: 'Own docs' });
+    assert.equal(b.status, 201);
+    assert.equal((await post('/api/instances', { id: 'own-bot', name: 'Own bot', minSimilarity: 0.6, buckets: ['own-docs'] })).status, 201);
+    const reg = kb.registry;
+    const r = reg.bucketRetriever(reg.bucket('own-docs'), 0.6);
+    assert.equal(r.timeoutMs, 8000);
+    assert.equal(r.external, false);
+    assert.equal(r.oneSearch, false);
+    const n = kd.calls.length;
+    await post('/api/search', { query: 'own docs question', instance: 'own-bot' });
+    const bodies = kd.calls.slice(n).filter((c) => /\/search$/.test(c.url) && c.body?.query === 'own docs question').map((c) => c.body).sort((x, y) => x.mode.localeCompare(y.mode));
+    assert.deepEqual(bodies, [
+      { query: 'own docs question', max_num_results: 6, mode: 'hybrid', text: 'raw', fields: 'tags,uri,score,text,file_id,metadata', filter: { all_of: ['bucket:own-docs'], none_of: ['kind:config', 'questions'] } },
+      { query: 'own docs question', max_num_results: 5, mode: 'vector', text: 'raw', fields: 'tags,uri,score,text,file_id,metadata', filter: { all_of: ['bucket:own-docs'], none_of: ['kind:config', 'questions'] } },
+    ]);
+    await api('/api/instances/own-bot', { method: 'DELETE', headers: admin });
+    await api('/api/buckets/own-docs', { method: 'DELETE', headers: admin });
   });
 
   test('a restart (registry load, tag migration, full bot-tag sync) never writes to the connected store', async () => {

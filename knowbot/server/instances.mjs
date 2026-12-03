@@ -31,13 +31,15 @@ export const EXT_HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*knowdriv
 export const KEYREF_RE = /^KNOWDRIVE_[A-Z0-9_]*API_KEY$/;
 const STORE_RE = /^vs_[A-Za-z0-9_-]{4,80}$/;
 const SCOPE_KEYS = { tagsAll: 'all_of', tagsAny: 'any_of', tagsNone: 'none_of' };
+// a connected store's search deadline: a big store on another deployment answers slower than KnowBot's own (8 s)
+export const EXT_TIMEOUT_MS = 20000, EXT_TIMEOUT_MIN = 2000, EXT_TIMEOUT_MAX = 30000;
 export const isExternal = (b) => b?.source === 'external';
 
 /** Validates a connected store's settings; returns the clean copy that is stored (never a key). */
 export function cleanExt(ext) {
   const bad = (m) => new InstanceError(400, m);
-  if (!ext || typeof ext !== 'object' || Array.isArray(ext)) throw bad('ext must be {baseUrl, store, keyRef, scope?}');
-  for (const k of Object.keys(ext)) if (!['baseUrl', 'store', 'keyRef', 'scope'].includes(k)) throw bad(`ext.${k} is not a connected-store setting`);
+  if (!ext || typeof ext !== 'object' || Array.isArray(ext)) throw bad('ext must be {baseUrl, store, keyRef, scope?, timeoutMs?}');
+  for (const k of Object.keys(ext)) if (!['baseUrl', 'store', 'keyRef', 'scope', 'timeoutMs'].includes(k)) throw bad(`ext.${k} is not a connected-store setting`);
   let u = null;
   try { u = new URL(String(ext.baseUrl || '')); } catch { /* invalid */ }
   if (!u || u.protocol !== 'https:' || u.username || u.password || u.port || !['', '/'].includes(u.pathname) || u.search || u.hash || !EXT_HOST_RE.test(u.hostname)) {
@@ -59,7 +61,13 @@ export function cleanExt(ext) {
     if (list.length > 12) throw bad(`ext.scope.${k}: at most 12 tags`);
     if (list.length) scope[k] = list;
   }
-  return { baseUrl: u.origin, store, keyRef, scope };
+  let timeoutMs;
+  if (ext.timeoutMs !== undefined && ext.timeoutMs !== null) {
+    timeoutMs = Number(ext.timeoutMs);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < EXT_TIMEOUT_MIN || timeoutMs > EXT_TIMEOUT_MAX) throw bad(`ext.timeoutMs must be a whole number of milliseconds from ${EXT_TIMEOUT_MIN} to ${EXT_TIMEOUT_MAX} (default ${EXT_TIMEOUT_MS})`);
+  }
+  // timeoutMs is stored only when set (the default applies at search time)
+  return { baseUrl: u.origin, store, keyRef, scope, ...(timeoutMs !== undefined ? { timeoutMs } : {}) };
 }
 
 export const slugify = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim()
@@ -234,13 +242,15 @@ export function fileStage(f) {
 class LinkedRetriever {
   constructor(parts) { this.parts = parts; }
   get name() { return 'knowdrive'; }
-  async search(query, k = 6) {
+  /** Every bucket is a connected store: one search request per bucket per question (server/devapi.mjs skips the extras). */
+  get oneSearch() { return this.parts.length > 0 && this.parts.every((p) => p.retriever?.oneSearch === true); }
+  async search(query, k = 6, signal = null) {
     if (!this.parts.length) return { source: 'none', results: [], floor: { top: 0, min: null, buckets: [] } };
     if (this.parts.length === 1) {
-      const r = await this.parts[0].retriever.search(query, k);
+      const r = await this.parts[0].retriever.search(query, k, signal);
       return { ...r, results: r.results.map((x) => ({ ...x, bucket: this.parts[0].bucket })) };
     }
-    const all = await Promise.all(this.parts.map(async ({ bucket, retriever }) => ({ bucket, r: await retriever.search(query, k) })));
+    const all = await Promise.all(this.parts.map(async ({ bucket, retriever }) => ({ bucket, r: await retriever.search(query, k, signal) })));
     const results = [];
     // Interleave by rank so no single bucket crowds the others out; answer cards keep their lead.
     for (let i = 0; i < k; i++) for (const { bucket, r } of all) if (r.results[i]) results.push({ ...r.results[i], bucket });
@@ -261,12 +271,14 @@ export class InstanceRegistry {
    * @param {{ kd?: { baseUrl: string, apiKey: string|Function, store: string } | null, dataDir: string,
    *           builtin: object, builtinRetriever: object, defaultMinSimilarity: number, logger?: Function }} o
    */
-  constructor({ kd = null, dataDir, builtin, builtinRetriever, defaultMinSimilarity = 0.7, models = [], secret = 'knowbot-local-dev', logger = () => {}, env = {}, resolveExtBase = null }) {
+  constructor({ kd = null, dataDir, builtin, builtinRetriever, defaultMinSimilarity = 0.7, models = [], secret = 'knowbot-local-dev', logger = () => {}, env = {}, resolveExtBase = null, extOptions = null }) {
     this.kd = kd; this.dataDir = dataDir; this.log = logger; this.models = models; this.secret = secret;
     // connected stores: their keys are read from this env at search time (keyRef), never copied into the registry
     this.env = env || {};
     // tests only (never from env): where a connected store's validated https://*.knowdrive.ai address is actually fetched
     this.resolveExtBase = typeof resolveExtBase === 'function' ? resolveExtBase : (u) => u;
+    // tests only: overrides for connected-store retrievers (e.g. a short retryDelayMs)
+    this.extOptions = extOptions && typeof extOptions === 'object' ? { ...extOptions } : {};
     this.providerKeys = {}; // provider id → { sealed, last4, updatedAt }
     // The built-in bot and bucket come from the server config. Only the bot's bucket links can be changed.
     // root: where knowDrive stores a bucket's uploads. Never shown; membership is the tag.
@@ -595,7 +607,8 @@ export class InstanceRegistry {
       // a connected store: searched with its own deployment, store and key (read from env at search time); scoped by its
       // tags, or the whole store (no bucket: filter); citations come from the pipeline's tags and breadcrumbs
       const { baseUrl, store, keyRef, scope = {} } = b.ext;
-      const key = `${b.id}@ext@${baseUrl}@${store}@${keyRef}@${JSON.stringify(scope)}@${minSimilarity}`;
+      const timeoutMs = b.ext.timeoutMs || EXT_TIMEOUT_MS;
+      const key = `${b.id}@ext@${baseUrl}@${store}@${keyRef}@${JSON.stringify(scope)}@${minSimilarity}@${timeoutMs}`;
       if (!this.retrievers.has(key)) {
         const env = this.env;
         this.retrievers.set(key, new KnowDriveRetriever({
@@ -603,6 +616,7 @@ export class InstanceRegistry {
           apiKey: () => { const v = env[keyRef]; if (!v) throw new Error(`the connected store's key (${keyRef}) is not set`); return v; },
           include: scope.tagsAll || [], any: scope.tagsAny || [], exclude: ['kind:config', 'questions', ...(scope.tagsNone || [])],
           local: null, minSimilarity, cards: false, logger: this.log, resolver: null, citeFromTags: true,
+          external: true, timeoutMs, ...this.extOptions,
         }));
       }
       return this.retrievers.get(key).withMask(mask || {});

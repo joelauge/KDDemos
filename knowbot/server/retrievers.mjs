@@ -328,7 +328,8 @@ export class KnowDriveRetriever {
   /**
    * @param {{ baseUrl: string, apiKey: string, store: string, local: LocalRetriever, timeoutMs?: number, logger?: Function }} opts
    */
-  constructor({ baseUrl, apiKey, store, tag = 'bucket:ugm', prefix = '', local, timeoutMs = 8000, logger = () => {}, minSimilarity = 0, canonicalMargin = -0.01, rescueMargin = -0.03, exclude = [], cards = true, include = [], dirFilter = true, prefixFilter = true, resolver = null, botId = null, fetchVia = null, any = [], citeFromTags = false }) {
+  constructor({ baseUrl, apiKey, store, tag = 'bucket:ugm', prefix = '', local, timeoutMs = 8000, logger = () => {}, minSimilarity = 0, canonicalMargin = -0.01, rescueMargin = -0.03, exclude = [], cards = true, include = [], dirFilter = true, prefixFilter = true, resolver = null, botId = null, fetchVia = null, any = [], citeFromTags = false,
+    external = false, effort = 'low', maxResults = 12, retryDelayMs = 1000 }) {
     this.baseUrl = String(baseUrl || 'https://knowdrive.ai').replace(/\/+$/, '');
     // fetchVia(path, init) → Response: a store reached through someone else's sign-in (a launched bot's customer store,
     // server/kdaccount.mjs), which brings its own Authorization and refreshes it; apiKey is then unused
@@ -340,6 +341,14 @@ export class KnowDriveRetriever {
     // a connected store (server/instances.mjs external buckets): hits are cited from the pipeline's own metadata
     // (title: tag, breadcrumb, source:<host>), since its files carry no title or URL attributes
     this.citeFromTags = !!citeFromTags;
+    // a connected store (external: true) is a big store on someone else's deployment: ONE light hybrid search per question
+    // (effort, maxResults; the relevance floor read from its hits' vector distance), one retry after retryDelayMs on a
+    // busy answer (503 memory_busy, 429), and the visitor's abort honoured. KnowBot's own stores keep the old path.
+    this.external = !!external;
+    this.effort = this.external && effort ? String(effort) : null;
+    this.maxResults = this.external ? Math.max(1, Math.min(50, Number(maxResults) || 12)) : null;
+    this.retryDelayMs = Math.max(0, Number(retryDelayMs) || 0);
+    this.extState = { effortOk: true }; // shared by withMask copies: a deployment that rejects `effort` is asked without it
     this.anyOf = (Array.isArray(any) ? any : []).map((t) => String(t).trim().toLowerCase()).filter(Boolean);
     this.prefix = String(prefix || '').replace(/^\/+/, '');
     // KnowDrive tags every file with its folders (dir:<segment>), so the prefix is enforced in the search itself:
@@ -384,7 +393,10 @@ export class KnowDriveRetriever {
     return hit.p;
   }
 
-  async query(query, k, mode, extraAllOf = []) {
+  /** One search request per question (connected stores): the answer pipeline then skips its extra similarity and rewrite searches. */
+  get oneSearch() { return this.external; }
+
+  async query(query, k, mode, extraAllOf = [], signal = null) {
     if (this.resolver && (mode === 'hybrid' || mode === 'vector')) {
       const w = await this.resolveWindow(query, extraAllOf);
       if (w) {
@@ -396,8 +408,9 @@ export class KnowDriveRetriever {
     }
     const p = `/api/v1/vector_stores/${encodeURIComponent(this.store)}/search`;
     const all = [...this.allOf, ...extraAllOf];
-    const body = JSON.stringify({ query, max_num_results: k, mode, text: 'raw', ...(this.prefixFilter ? {} : { fields: 'tags,uri,score,text,file_id,metadata' }),
-      ...(all.length || this.anyOf.length || this.exclude.length ? { filter: { ...(all.length ? { all_of: all } : {}), ...(this.anyOf.length ? { any_of: this.anyOf } : {}), ...(this.exclude.length ? { none_of: this.exclude } : {}) } } : {}) });
+    const filter = all.length || this.anyOf.length || this.exclude.length ? { filter: { ...(all.length ? { all_of: all } : {}), ...(this.anyOf.length ? { any_of: this.anyOf } : {}), ...(this.exclude.length ? { none_of: this.exclude } : {}) } } : {};
+    if (this.external) return this.queryExternal(p, { query, max_num_results: k, mode, text: 'raw', fields: 'tags,uri,score,text,file_id,metadata', ...filter }, signal);
+    const body = JSON.stringify({ query, max_num_results: k, mode, text: 'raw', ...(this.prefixFilter ? {} : { fields: 'tags,uri,score,text,file_id,metadata' }), ...filter });
     const res = this.fetchVia ? await this.fetchVia(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body, timeout: this.timeoutMs }) : await fetch(`${this.baseUrl}${p}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${typeof this.apiKey === 'function' ? this.apiKey() : this.apiKey}` },
@@ -409,9 +422,71 @@ export class KnowDriveRetriever {
     return Array.isArray(json?.data) ? json.data : [];
   }
 
-  async search(query, k = 6) {
+  /**
+   * A connected store's search request: one deadline (timeoutMs) for the whole call, the caller's abort signal, one
+   * retry after retryDelayMs on 503/429 (the store's memory_busy), and, if the deployment rejects `effort` (400), one
+   * retry without it (remembered).
+   */
+  async queryExternal(p, req, signal) {
+    const deadline = AbortSignal.timeout(this.timeoutMs);
+    const sig = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    let busyRetried = false;
+    for (;;) {
+      const withEffort = !!this.effort && this.extState.effortOk;
+      const body = JSON.stringify(withEffort ? { ...req, effort: this.effort } : req);
+      const res = await fetch(`${this.baseUrl}${p}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${typeof this.apiKey === 'function' ? this.apiKey() : this.apiKey}` },
+        body, signal: sig,
+      });
+      if (res.ok) { const json = await res.json(); return Array.isArray(json?.data) ? json.data : []; }
+      const text = (await res.text()).slice(0, 200);
+      if (res.status === 400 && withEffort && /effort/i.test(text)) {
+        this.extState.effortOk = false;
+        this.log(`[retriever] the connected store rejected effort=${this.effort}; searching without it`);
+        continue;
+      }
+      if ((res.status === 503 || res.status === 429) && !busyRetried) {
+        busyRetried = true;
+        this.log(`[retriever] the connected store is busy (HTTP ${res.status}); retrying once`);
+        await sleepAbortable(this.retryDelayMs, sig);
+        continue;
+      }
+      throw new Error(`knowDrive HTTP ${res.status}: ${text}`);
+    }
+  }
+
+  /**
+   * A connected store: ONE hybrid search. Its hits carry the vector branch's `distance` (similarity = 1 - distance/2),
+   * which is the relevance floor; a hit without a distance (the vector branch did not reach it) is kept only when the
+   * full-text side matched it (`fts_rank`). Each result carries its `similarity` when known.
+   */
+  async searchExternal(query, k, signal) {
+    const hits = await this.query(query, Math.max(k, this.maxResults), 'hybrid', [], signal);
+    const results = [];
+    for (const d of hits) {
+      const r = d ? this.mapResult(d) : null;
+      if (!r || !r.text) continue;
+      const dist = d.distance != null && Number.isFinite(Number(d.distance)) ? Number(d.distance) : null;
+      if (dist == null && d.fts_rank == null) continue;
+      results.push(dist == null ? r : { ...r, similarity: 1 - dist / 2 });
+    }
+    results.sort((a, b) => b.score - a.score);
+    if (!(this.minSimilarity > 0)) return { source: 'knowdrive', results: results.slice(0, k) };
+    const sims = results.map((r) => r.similarity).filter((x) => typeof x === 'number');
+    if (!sims.length) {
+      // no vector distances at all: the floor can't be measured; only full-text matches remain (top unknown)
+      return { source: 'knowdrive', results: results.slice(0, k), floor: { top: null, min: this.minSimilarity, canonical: [] } };
+    }
+    const top = Math.max(...sims);
+    if (top < this.minSimilarity) return { source: 'knowdrive', results: [], floor: { top, min: this.minSimilarity } };
+    return { source: 'knowdrive', results: results.slice(0, k), floor: { top, min: this.minSimilarity, canonical: [] } };
+  }
+
+  async search(query, k = 6, signal = null) {
     k = Math.max(1, Math.min(50, Number(k) || 6));
     try {
+      if (this.external) return await this.searchExternal(query, k, signal && typeof signal.addEventListener === 'function' ? signal : null);
       // Hybrid ranks; a parallel vector query supplies an absolute similarity (hybrid scores are rank fusion and
       // ignore max_distance), used for the relevance floor and to surface canonical answer cards first.
       const floor = this.minSimilarity > 0;
@@ -506,6 +581,16 @@ export class KnowDriveRetriever {
     return { file_id: d.file_id || d.id || `kd:${filename}`, filename, title, url, score: Number(d.score) || 0, text,
       ...(cite?.sourceLabel ? { sourceLabel: cite.sourceLabel } : {}), ...(page ? { page } : {}), ...(section ? { section } : {}), ...(d.resolved && d.content_hash ? { content_hash: d.content_hash } : {}) };
   }
+}
+
+/** Waits ms, or rejects at once when the signal aborts (the visitor left, or the deadline passed). */
+function sleepAbortable(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const t = setTimeout(() => { signal?.removeEventListener?.('abort', on); resolve(); }, ms);
+    const on = () => { clearTimeout(t); reject(signal.reason); };
+    signal?.addEventListener?.('abort', on, { once: true });
+  });
 }
 
 function pickStr(v) { return typeof v === 'string' && v.trim() ? v.trim() : null; }

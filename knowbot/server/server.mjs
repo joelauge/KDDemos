@@ -110,7 +110,7 @@ export function createKnowBotServer(opts = {}) {
   const registry = opts.registry || new InstanceRegistry({
     kd, dataDir, logger: log, builtinRetriever: retriever,
     // connected stores read their key from here by name (keyRef) at search time; tests may redirect their https host
-    env, resolveExtBase: opts.resolveExtBase,
+    env, resolveExtBase: opts.resolveExtBase, extOptions: opts.extOptions,
     // The built-in floor (0.745) is calibrated for its corpus; smaller uploaded folders score lower, so new instances start at 0.70.
     defaultMinSimilarity: Number(env.KNOWBOT_INSTANCE_MIN_SIMILARITY ?? 0.7),
     models: models.map((x) => x.id),
