@@ -17,6 +17,6 @@ jobs:
         with: { node-version: 22 }
       - name: Run the check against the live API
         env:
-          KNOWBOT_API: https://knowbot-api.joelauge.workers.dev
+          KNOWBOT_API: https://agent.knowbot.app
           KNOWBOT_ADMIN_TOKEN: ${{ secrets.KNOWBOT_ADMIN_TOKEN }}
         run: node scripts/live-admin-check.mjs ${{ inputs.keep && '--keep' || '' }}

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Connects the "Canada" store on public.knowdrive.ai to KnowBot as an owner bot (no Studio trial), through the admin API.
-//   KNOWBOT_API=https://knowbot-api.….workers.dev KNOWBOT_ADMIN_TOKEN=… node scripts/connect-store.mjs [--dry-run]
+//   KNOWBOT_API=https://agent.knowbot.app KNOWBOT_ADMIN_TOKEN=… node scripts/connect-store.mjs [--dry-run]
 // Idempotent: creates the read-only connected-store bucket and the bot, or updates them to the settings below. The
 // store's read-only key is never handled here: the bucket names it (keyRef KNOWDRIVE_PUBLIC_API_KEY), and the server
 // reads it from its own env (a Worker secret set by deploy-cloudflare.yml). Never prints the admin token.
