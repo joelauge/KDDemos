@@ -57,6 +57,7 @@ import { orbOf, SITE_HOST } from './site.mjs';
 import { campaignOf, contactOf, newClickId, LINK_ID_RE, trackAnswer } from './leads.mjs';
 import { storePageHead } from './trials.mjs';
 import { websiteLineText, websiteSwitches } from '../lib/website-line.js';
+import { publicLook } from './look.mjs';
 import { runAnswer, AnswerError } from './answer.mjs';
 import { createInstantAnswers, voiceSetupOf } from './channels/voice-brain.mjs';
 import { AGENT_CHANNEL, agentLimits, agentSettings, agentResult, toolResult, limitedResult, readAsk, mcpDispatch, agentManifest, llmsTxt, secondsToReset,
@@ -78,7 +79,7 @@ export const EXPOSE_HEADERS = 'content-type, retry-after, x-request-id, mcp-sess
 // Every /v1 route is also served under /api/v1 (and /p under /api/p): the production Worker forwards only /api/*.
 export const isDevApiPath = (p) => p === '/v1' || p.startsWith('/v1/') || p === '/api/v1' || p.startsWith('/api/v1/') || /^\/(?:api\/)?[pr]\/[A-Za-z0-9_-]+$/.test(p)
   || /^\/(?:api\/)?mcp\/bots\/[^/]+\/?$/.test(p)
-  || /^\/api\/instances\/[^/]+\/(?:keys|insights)(?:\/[^/]*)?$/.test(p) || /^\/api\/studio\/trials\/[^/]+\/devkey$/.test(p) || /^\/api\/site\/[^/]+(?:\/logo)?$/.test(p);
+  || /^\/api\/instances\/[^/]+\/(?:keys|insights)(?:\/[^/]*)?$/.test(p) || /^\/api\/studio\/trials\/[^/]+\/devkey$/.test(p) || /^\/api\/site\/[^/]+(?:\/logo|\/look-logo)?$/.test(p);
 
 /** What a public endpoint says while a Shopify store still has its password (no bot, store or product named). */
 export const PRIVATE_MESSAGE = 'Chat opens when the store opens.';
@@ -1613,6 +1614,9 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
       website: Array.isArray(target?.spec?.surfaces)
         ? { chat: target.spec.surfaces.includes('webchat'), voice: target.spec.surfaces.includes('webvoice'), homepage: target.spec.surfaces.includes('site') }
         : null,
+      // the chat's look (server/look.mjs: the owner's title, subtitle, greeting, computed hex colours, the logo's path on
+      // this origin); null when the owner changed nothing. lib/embed.js applies it; the page's data-* attributes win.
+      look: publicLook(target?.spec?.look, { botId }),
       // "send me this": which media a visitor can ask to be sent this bot's answers by (both false: never offered)
       sendInfo: sendInfo.media(botFromNumber(target), siAllow(target)),
     };
@@ -1815,6 +1819,20 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
     // the Homepage search (server/site.mjs): its public view and a key that can only ask questions. Published sites
     // only; the owner's own trial key (the Studio's preview) also opens a site that is not published yet.
     // the Homepage search's logo (uploaded in the Studio): bytes, cached by its ?v= digest
+    // the chat's logo (server/look.mjs, uploaded in the Shopify app home): bytes from our own origin, cached by ?v=
+    if ((mt = /^\/api\/site\/([^/]+)\/look-logo$/.exec(p))) {
+      if (m !== 'GET' && m !== 'HEAD') throw new ApiError(405, 'method_not_allowed', 'GET only');
+      const id = decodeURIComponent(mt[1]).toLowerCase();
+      const ip = typeof o.clientIp === 'function' ? o.clientIp(req) : (req.socket?.remoteAddress || 'unknown');
+      const rl = limit(`looklogo:${ip}`, 120);
+      if (rl.limited) throw new ApiError(429, 'rate_limit_exceeded', `Too many requests. Try again in ${rl.retryAfter}s.`, {}, { 'retry-after': String(rl.retryAfter) });
+      const lg = TRIAL_ID_RE.test(id) && studio?.lookLogoPublic ? await studio.lookLogoPublic(id) : null;
+      if (!lg) throw new ApiError(404, 'not_found', 'No logo.');
+      const fresh = url.searchParams.get('v') === lg.v;
+      res.writeHead(200, { 'content-type': lg.type, 'content-length': String(lg.bytes.length), 'cache-control': fresh ? 'public, max-age=31536000, immutable' : 'public, max-age=60',
+        'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'", 'cross-origin-resource-policy': 'cross-origin', 'access-control-allow-origin': '*' });
+      return res.end(m === 'HEAD' ? undefined : lg.bytes);
+    }
     if ((mt = /^\/api\/site\/([^/]+)\/logo$/.exec(p))) {
       if (m !== 'GET' && m !== 'HEAD') throw new ApiError(405, 'method_not_allowed', 'GET only');
       const id = decodeURIComponent(mt[1]).toLowerCase();

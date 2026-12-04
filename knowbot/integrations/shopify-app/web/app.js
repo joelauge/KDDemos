@@ -15,10 +15,16 @@
 //      complete (every [blank] filled before Approve), Answered items (Looks right, or Write a better answer), bulk
 //      approve with a confirmed count, Skip, Edit question, the audit trail, Undo. The merchant's own answers are in the
 //      same list: under Answered (tagged "Added by you") and under their own "Added by you" filter, each with Edit and Remove
+//   5. Chat appearance (GET/PUT look, POST/DELETE look/logo, POST look/brand): the chat's title, subtitle, greeting,
+//      accent and header colours and logo, with a live preview of the store's chat bubble and contrast warnings
+//      (./look.js is lib/look.js: the same colour rules as the storefront's bubble); Save, Reset to defaults, and "Use my
+//      store's brand" where the store's brand settings can be read
 //   The store is read through Shopify (the Admin API), so a storefront password never stops it: the bot is built, stays
 //   private while the password is on, and goes live by itself when the store opens.
 //   Errors: a failed import (Try again); an install without the read access falls back to reading the storefront, and
 //   only then a storefront password stops it (how to turn it off, then Check again).
+import { lookPalette, lookCssVars, normHex, LOOK_DEFAULT_ACCENT } from './look.js';
+
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
@@ -53,7 +59,7 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const k of kids) if (k != null) n.append(k);
   return n;
 };
-const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-status']) $(id).hidden = !ids.includes(id); };
+const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-status']) $(id).hidden = !ids.includes(id); };
 const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
 function bar(node, done, total) {
   const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
@@ -293,8 +299,10 @@ function render(s) {
     return;
   }
   // done: keep the numbers fresh while the last items are still learning
-  show(['kb-done', 'kb-try', 'kb-qs', 'kb-status']);
+  show(['kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-status']);
   renderDone(s);
+  lookSample(s);
+  if (!look) lookLoad();
   // the review keeps what the merchant is typing: the status polls never rebuild it
   if (!qs) qsLoad();
   if ((imp.files?.reading || 0) + (imp.files?.waiting || 0) > 0) poll(2000);
@@ -796,6 +804,179 @@ $('kb-qs-undo-go').addEventListener('click', async (ev) => {
     qsStatusSoon();
     announce('Undone.');
   } catch (e) { say(e.code === 'nothing_to_undo' ? e.message : "Couldn't undo that. Try again.", true); await qsLoad(true); }
+  finally { b.disabled = false; }
+});
+
+// ---------------------------------------------------------------- Chat appearance
+let look = null;            // the saved look (GET look): text, colours, logo, defaults, limits, brand availability
+let pendingLogo;            // undefined: no change · a data URL: a new logo to upload on Save · null: remove it on Save
+const LOGO_BOX = 256, LOGO_MAX = 150 * 1024;
+const lookSay = (t, bad = false) => { const n = $('kb-look-status'); n.textContent = t || ''; n.classList.toggle('is-bad', !!bad); };
+const logoUrl = (path) => { try { return new URL(path, location.origin).href; } catch { return null; } };
+/** The logo the preview shows now: a new one waiting for Save, else the saved one (none after Remove). */
+const currentLogo = () => (pendingLogo === null ? null : pendingLogo || (look?.logo?.path ? logoUrl(look.logo.path) : null));
+/** A logo file (or a data URL from the store's brand) → a PNG (else WebP) data URL fitted inside 256 × 256, at most 150 KB. */
+async function fitLogo(src) {
+  const isFile = typeof src !== 'string';
+  if (isFile && !/^image\/(png|jpeg|webp|svg\+xml)$/.test(src.type)) throw new Error('Use a PNG, JPG, WebP or SVG image.');
+  if (isFile && src.size > 5 * 1024 * 1024) throw new Error('That image is over 5 MB. Use a smaller file.');
+  const url = isFile ? URL.createObjectURL(src) : src;
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    await img.decode();
+    let w = img.naturalWidth || LOGO_BOX, h = img.naturalHeight || LOGO_BOX;
+    if (w < 16 || h < 16) throw new Error('That image is too small. Use one at least 64 px wide.');
+    const k = Math.min(1, LOGO_BOX / w, LOGO_BOX / h);
+    w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(img, 0, 0, w, h);
+    for (const [type, q] of [['image/png'], ['image/webp', 0.92], ['image/webp', 0.8]]) {
+      const d = c.toDataURL(type, q);
+      if (d.startsWith(`data:${type}`) && Math.floor((d.length - d.indexOf(',') - 1) * 3 / 4) <= LOGO_MAX) return d;
+    }
+    throw new Error('That image is too detailed to fit in 150 KB. Try a simpler logo.');
+  } catch (e) {
+    if (e instanceof Error && /Use|too/.test(e.message)) throw e;
+    throw new Error("That image couldn't be read. Try a PNG or JPG.");
+  } finally { if (isFile) URL.revokeObjectURL(url); }
+}
+/** The form's values as they would be saved. */
+function lookForm() {
+  return { title: $('kb-look-title').value.trim(), subtitle: $('kb-look-sub').value.trim(), greeting: $('kb-look-greet').value.trim(),
+    accent: $('kb-look-accent').value.trim(), header: $('kb-look-header').value.trim(), launcherLogo: $('kb-look-launcher').checked };
+}
+/** A store product's title for the preview's sample card (from the import), else a neutral one. */
+let sampleProduct = '';
+function lookSample(s) {
+  const p = (s?.import?.recent || []).find((r) => r.kind === 'product' && r.title);
+  if (p && !sampleProduct) { sampleProduct = String(p.title).slice(0, 60); lookPreview(); }
+}
+/** The preview and the contrast notes, from the form as it is now (nothing is saved). */
+function lookPreview() {
+  if (!look) return;
+  const f = lookForm(), d = look.defaults || {};
+  const accentOk = !f.accent || !!normHex(f.accent), headerOk = !f.header || !!normHex(f.header);
+  $('kb-look-accent').setAttribute('aria-invalid', String(!accentOk));
+  $('kb-look-header').setAttribute('aria-invalid', String(!headerOk));
+  const p = lookPalette({ accent: normHex(f.accent) || LOOK_DEFAULT_ACCENT, header: normHex(f.header) });
+  const box = $('kb-look-preview');
+  for (const [k] of lookCssVars(lookPalette({ header: '#000000' }))) box.style.removeProperty(k);
+  for (const [k, v] of lookCssVars(p)) box.style.setProperty(k, v);
+  const title = f.title || d.title || 'KnowBot';
+  $('kb-lk-title').textContent = title;
+  $('kb-lk-sub').textContent = f.subtitle || d.subtitle || '';
+  $('kb-lk-greet').textContent = f.greeting || d.greeting || '';
+  $('kb-lk-prod').textContent = sampleProduct || 'Your product';
+  $('kb-lk-prod2').textContent = sampleProduct || 'Your product';
+  $('kb-look-greet-n').textContent = String($('kb-look-greet').value.length);
+  const logo = currentLogo();
+  const av = $('kb-lk-av');
+  av.classList.toggle('has-logo', !!logo);
+  if (logo) av.replaceChildren(el('img', { src: logo, alt: '' })); else av.textContent = title.slice(0, 1);
+  const launch = $('kb-lk-launch');
+  const chat = '<svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.6 3.8c-.5.4-1.4.1-1.4-.6z" fill="currentColor"/></svg>';
+  if (logo && f.launcherLogo) launch.replaceChildren(el('span', { class: 'lk-lg' }, el('img', { src: logo, alt: '' }))); else launch.innerHTML = chat;
+  $('kb-look-launcher').disabled = !logo;
+  // the logo tile in the form
+  const tile = $('kb-look-tile');
+  tile.replaceChildren(logo ? el('img', { src: logo, alt: 'Your logo' }) : el('span', { text: 'No logo' }));
+  $('kb-look-rm').hidden = !logo;
+  $('kb-look-pick').textContent = logo ? 'Replace logo' : 'Choose a logo';
+  // contrast: the pairs that read poorly, and a note when links use a deeper shade of the accent
+  const notes = [];
+  if (!accentOk) notes.push(['is-weak', 'Accent: use a hex colour like #1a7f5a.']);
+  if (!headerOk) notes.push(['is-weak', 'Header: use a hex colour like #0f172a, or leave it empty.']);
+  for (const w of p.warnings) notes.push(['is-weak', `${w.field === 'header' ? 'Header' : 'Accent'}: ${w.message}`]);
+  if (!p.warnings.length && accentOk && p.adjusted) notes.push(['is-info', 'Links and source numbers use a deeper shade of the accent so they stay easy to read.']);
+  $('kb-look-warn').replaceChildren(...notes.map(([c, t]) => el('p', { class: c, text: t })));
+  if (normHex(f.accent)) $('kb-look-accent-pick').value = normHex(f.accent);
+  if (normHex(f.header)) $('kb-look-header-pick').value = normHex(f.header);
+}
+/** The saved look into the form (what the server keeps). */
+function lookFill(v) {
+  look = v;
+  const d = v.defaults || {};
+  $('kb-look-title').value = v.title || ''; $('kb-look-title').placeholder = d.title || 'KnowBot';
+  $('kb-look-sub').value = v.subtitle || ''; $('kb-look-sub').placeholder = d.subtitle || '';
+  $('kb-look-greet').value = v.greeting || ''; $('kb-look-greet').placeholder = d.greeting || '';
+  $('kb-look-accent').value = v.accent || ''; $('kb-look-accent').placeholder = d.accent || LOOK_DEFAULT_ACCENT;
+  $('kb-look-accent-pick').value = v.accent || d.accent || LOOK_DEFAULT_ACCENT;
+  $('kb-look-header').value = v.header || '';
+  $('kb-look-header-pick').value = v.header || '#ffffff';
+  $('kb-look-launcher').checked = !!v.launcherLogo;
+  $('kb-look-brand').hidden = !v.brand?.available;
+  pendingLogo = undefined;
+  lookPreview();
+}
+async function lookLoad() {
+  try { lookFill(await call('look', { method: 'GET' })); }
+  catch (e) { lookSay(e.code === 'rate_limited' ? e.message : "Couldn't load your chat's look. Reload the page to try again.", true); }
+}
+const LOOK_FIELD = { title: 'kb-look-title', subtitle: 'kb-look-sub', greeting: 'kb-look-greet', accent: 'kb-look-accent', header: 'kb-look-header', logo: 'kb-look-pick' };
+async function lookSave() {
+  const f = lookForm();
+  for (const k of ['accent', 'header']) if (f[k] && !normHex(f[k])) { lookSay(`${k === 'accent' ? 'Accent' : 'Header'}: use a hex colour like #1a7f5a.`, true); $(LOOK_FIELD[k]).focus(); return; }
+  const btn = $('kb-look-save');
+  btn.disabled = true; lookSay('Saving…');
+  try {
+    let v = null;
+    if (pendingLogo === null) v = await call('look/logo', { method: 'DELETE' });
+    else if (typeof pendingLogo === 'string') v = await call('look/logo', { body: { logo: pendingLogo } });
+    const accent = normHex(f.accent);
+    v = await call('look', { method: 'PUT', body: { title: f.title || null, subtitle: f.subtitle || null, greeting: f.greeting || null,
+      accent: accent && accent !== (look?.defaults?.accent || LOOK_DEFAULT_ACCENT) ? accent : null, header: normHex(f.header) || null, launcherLogo: !!(f.launcherLogo && (v || look)?.logo) } });
+    lookFill(v);
+    lookSay('Saved. Your store\'s chat shows it the next time a page opens.');
+    announce('Chat appearance saved.');
+  } catch (e) {
+    const field = e.data?.field;
+    lookSay(e.code === 'rate_limited' ? e.message : field ? e.message.replace(/^(\w)/, (c) => c.toUpperCase()) : "Couldn't save. Try again in a minute.", true);
+    if (field && LOOK_FIELD[field]) $(LOOK_FIELD[field]).focus();
+  } finally { btn.disabled = false; }
+}
+async function lookPick(file) {
+  if (!file) return;
+  lookSay('Preparing your logo…');
+  try { pendingLogo = await fitLogo(file); lookPreview(); lookSay('Logo ready. Press Save to use it.'); }
+  catch (e) { lookSay(e.message, true); }
+}
+$('kb-look-form').addEventListener('submit', (ev) => { ev.preventDefault(); lookSave(); });
+$('kb-look-form').addEventListener('input', (ev) => { if (ev.target.type !== 'file') lookPreview(); });
+$('kb-look-accent-pick').addEventListener('input', (ev) => { $('kb-look-accent').value = ev.target.value; lookPreview(); });
+$('kb-look-header-pick').addEventListener('input', (ev) => { $('kb-look-header').value = ev.target.value; lookPreview(); });
+$('kb-look-header-clear').addEventListener('click', () => { $('kb-look-header').value = ''; lookPreview(); $('kb-look-header').focus(); });
+$('kb-look-pick').addEventListener('click', () => $('kb-look-file').click());
+$('kb-look-file').addEventListener('change', (ev) => { const f = ev.target.files?.[0]; ev.target.value = ''; lookPick(f); });
+$('kb-look-rm').addEventListener('click', () => { pendingLogo = null; $('kb-look-launcher').checked = false; lookPreview(); lookSay('Logo removed. Press Save to keep this.'); $('kb-look-pick').focus(); });
+{
+  const drop = $('kb-look-drop');
+  for (const t of ['dragenter', 'dragover']) drop.addEventListener(t, (ev) => { ev.preventDefault(); drop.classList.add('is-over'); });
+  for (const t of ['dragleave', 'dragend']) drop.addEventListener(t, () => drop.classList.remove('is-over'));
+  drop.addEventListener('drop', (ev) => { ev.preventDefault(); drop.classList.remove('is-over'); lookPick(ev.dataTransfer?.files?.[0]); });
+}
+$('kb-look-reset').addEventListener('click', async (ev) => {
+  const b = ev.currentTarget; b.disabled = true; lookSay('Resetting…');
+  try { lookFill(await call('look', { method: 'PUT', body: { reset: true } })); lookSay('Back to the defaults. Your store\'s chat shows them the next time a page opens.'); announce('Chat appearance reset.'); }
+  catch (e) { lookSay(e.code === 'rate_limited' ? e.message : "Couldn't reset. Try again in a minute.", true); }
+  finally { b.disabled = false; }
+});
+$('kb-look-brand').addEventListener('click', async (ev) => {
+  const b = ev.currentTarget; b.disabled = true; lookSay('Reading your store\'s brand…');
+  try {
+    const r = await call('look/brand', { body: {} });
+    if (!r.available) { lookSay("Your store's brand settings can't be read yet. Choose your colours and logo here instead."); return; }
+    if (!r.found) { lookSay("Your store's brand settings have no colours or logo yet. Add them in Shopify under Settings > Brand, or choose them here."); return; }
+    if (r.accent) $('kb-look-accent').value = r.accent;
+    if (r.header) $('kb-look-header').value = r.header;
+    let logoNote = '';
+    if (r.logo) { try { pendingLogo = await fitLogo(r.logo); } catch { logoNote = ' Your logo could not be used; choose one below.'; } }
+    else if (r.logoSkipped) logoNote = ' Your logo could not be used; choose one below.';
+    lookPreview();
+    lookSay(`Filled from your store's brand.${logoNote} Press Save to use it.`);
+  } catch (e) { lookSay(e.code === 'rate_limited' ? e.message : "Couldn't read your store's brand. Try again in a minute.", true); }
   finally { b.disabled = false; }
 });
 

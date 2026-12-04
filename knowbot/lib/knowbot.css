@@ -15,6 +15,7 @@
   --kb-accent: #4f46e5;       /* fills behind white text: 6.3:1 */
   --kb-accent-2: #6366f1;
   --kb-accent-text: #4338ca;  /* links, labels, citation chips */
+  --kb-on-accent: #fff;       /* text and icons on the accent (the owner's look may make it dark: lib/look.js) */
   --kb-accent-soft: rgba(99, 102, 241, 0.10);
   --kb-accent-line: rgba(79, 70, 229, 0.35);
   --kb-cite-fg: #3730a3;
@@ -72,23 +73,39 @@
 .kb-root :focus-visible { outline: 2px solid var(--kb-accent-text); outline-offset: 2px; }
 .kb-sr { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
+/* ---- the owner's look (lib/look.js, applied by lib/widget.js applyLook): the accent and its text colour are set on the
+   root itself; links and citation chips take the accent's readable shade for the theme ---- */
+.kb-root.kb-look {
+  --kb-accent-text: var(--kb-look-ink); --kb-cite-fg: var(--kb-look-ink); --kb-cite-bg: var(--kb-look-soft);
+  --kb-accent-soft: var(--kb-look-soft); --kb-accent-line: var(--kb-look-line);
+}
+:root[data-theme="dark"] .kb-root.kb-look, [data-kb-theme="dark"] .kb-root.kb-look, .kb-root.kb-look[data-kb-theme="dark"] {
+  --kb-accent-text: var(--kb-look-ink-dark); --kb-cite-fg: var(--kb-look-cite-dark); --kb-cite-bg: var(--kb-look-soft-dark);
+  --kb-accent-soft: var(--kb-look-soft-dark); --kb-accent-line: var(--kb-look-line-dark);
+}
+
 /* ---- panel ---- */
 .kb-panel {
   display: flex; flex-direction: column; min-height: 0;
   background: var(--kb-panel); border: 1px solid var(--kb-line); border-radius: var(--kb-radius);
   overflow: hidden; color: var(--kb-text);
 }
-.kb-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--kb-line); background: var(--kb-bg); }
+.kb-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--kb-line); background: var(--kb-head-bg, var(--kb-bg)); }
 .kb-avatar {
   flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
-  background: linear-gradient(135deg, var(--kb-accent), var(--kb-accent-2)); color: #fff;
+  background: linear-gradient(135deg, var(--kb-accent), var(--kb-accent-2)); color: var(--kb-on-accent);
   font: 800 16px/1 var(--kb-display);
 }
+.kb-avatar--logo { background: #fff; padding: 2px; overflow: hidden; box-shadow: 0 0 0 1px var(--kb-line); }
+.kb-avatar--logo img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 8px; }
 .kb-head-text { flex: 1; min-width: 0; }
-.kb-title { font: 700 15px/1.2 var(--kb-display); color: var(--kb-head); letter-spacing: -0.2px; }
-.kb-sub { font-size: 12px; color: var(--kb-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kb-close { flex: none; background: none; border: 0; padding: 6px; border-radius: 8px; color: var(--kb-dim); }
-.kb-close:hover { color: var(--kb-head); background: var(--kb-raise); }
+.kb-title { font: 700 15px/1.2 var(--kb-display); color: var(--kb-head-fg, var(--kb-head)); letter-spacing: -0.2px; overflow-wrap: anywhere; }
+.kb-sub { font-size: 12px; color: var(--kb-head-fg, var(--kb-dim)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-close { flex: none; background: none; border: 0; padding: 6px; border-radius: 8px; color: var(--kb-head-fg, var(--kb-dim)); }
+.kb-close:hover { color: var(--kb-head-fg, var(--kb-head)); background: var(--kb-raise); }
+.kb-look-head .kb-close, .kb-look-head .kb-close:hover { color: var(--kb-head-fg); }
+.kb-look-head .kb-close:hover { background: rgba(127, 127, 127, 0.2); }
+.kb-look-head .kb-head :focus-visible { outline-color: var(--kb-head-fg); }
 
 .kb-progress { padding: 10px 16px; border-bottom: 1px solid var(--kb-line); background: var(--kb-bg); }
 .kb-bar { height: 6px; border-radius: 3px; background: var(--kb-raise); overflow: hidden; }
@@ -101,7 +118,7 @@
 /* ---- messages ---- */
 .kb-msg { display: flex; flex-direction: column; gap: 8px; max-width: 100%; }
 .kb-user { align-items: flex-end; }
-.kb-user .kb-bubble { background: var(--kb-accent); color: #fff; border-radius: 14px 14px 4px 14px; max-width: 85%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb-user .kb-bubble { background: var(--kb-accent); color: var(--kb-on-accent); border-radius: 14px 14px 4px 14px; max-width: 85%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .kb-bot .kb-bubble { background: var(--kb-raise); border: 1px solid var(--kb-line); border-radius: 14px 14px 14px 4px; max-width: 100%; }
 .kb-bubble { padding: 10px 14px; }
 .kb-md { overflow-wrap: anywhere; }
@@ -120,7 +137,7 @@
   color: var(--kb-cite-fg); background: var(--kb-cite-bg); border: 1px solid var(--kb-accent-line);
   text-decoration: none !important;
 }
-a.kb-cite:hover { background: var(--kb-accent); color: #fff; }
+a.kb-cite:hover { background: var(--kb-accent); color: var(--kb-on-accent); }
 .kb-cite--pending { opacity: 0.6; }
 
 .kb-status { color: var(--kb-dim); font-size: 13px; }
@@ -191,8 +208,9 @@ a.kb-src-title:hover { color: var(--kb-accent-text); text-decoration: underline;
 }
 .kb-input::placeholder { color: var(--kb-mute); }
 .kb-input:focus { outline: none; border-color: var(--kb-accent-text); box-shadow: 0 0 0 3px var(--kb-accent-soft); }
-.kb-send { flex: none; width: 42px; height: 42px; border-radius: 12px; border: 0; display: grid; place-items: center; background: var(--kb-accent); color: #fff; }
+.kb-send { flex: none; width: 42px; height: 42px; border-radius: 12px; border: 0; display: grid; place-items: center; background: var(--kb-accent); color: var(--kb-on-accent); }
 .kb-send:hover { background: #4338ca; }
+.kb-look .kb-send:hover { background: var(--kb-accent); filter: brightness(0.9); }
 .kb-mic { flex: none; width: 42px; height: 42px; border-radius: 12px; border: 0; display: grid; place-items: center; background: transparent; color: var(--kb-mute); cursor: pointer; }
 .kb-mic svg { width: 22px; height: 22px; }
 .kb-mic:hover { background: var(--kb-line); color: inherit; }
@@ -205,9 +223,14 @@ a.kb-src-title:hover { color: var(--kb-accent-text); text-decoration: underline;
 .kb-mode-widget.kb-left { right: auto; left: 20px; align-items: flex-start; }
 .kb-launcher {
   order: 2; width: 58px; height: 58px; border-radius: 50%; border: 0; display: grid; place-items: center;
-  background: linear-gradient(135deg, var(--kb-accent), var(--kb-accent-2)); color: #fff;
+  background: linear-gradient(135deg, var(--kb-accent), var(--kb-accent-2)); color: var(--kb-on-accent);
   box-shadow: var(--kb-launcher-shadow); transition: transform 0.15s;
 }
+.kb-launcher-logo { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: #fff; overflow: hidden; }
+.kb-launcher-logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.kb-open .kb-launcher .kb-launcher-logo { display: none; }
+.kb-launcher-logo + svg { display: none; }
+.kb-open .kb-launcher .kb-launcher-logo + svg { display: block; }
 .kb-launcher:hover { transform: scale(1.05); }
 .kb-launcher svg { width: 26px; height: 26px; }
 .kb-launcher svg + svg, .kb-open .kb-launcher svg:first-child { display: none; }

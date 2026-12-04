@@ -206,6 +206,97 @@
     </div>
   </section>
 
+  <section class="kb-card" id="kb-look" hidden aria-labelledby="kb-look-t">
+    <div class="kb-card-head">
+      <span class="kb-eyebrow">Your chat</span>
+      <h2 id="kb-look-t">Chat appearance</h2>
+      <p class="kb-p">Choose the name, words, colours and logo shoppers see in the chat on your store. The preview changes as you type; press Save to put it on your store.</p>
+    </div>
+    <div class="kb-look">
+      <form class="kb-look-form" id="kb-look-form" novalidate>
+        <div class="kb-field">
+          <label class="kb-label" for="kb-look-title">Title</label>
+          <input id="kb-look-title" name="title" class="kb-input" type="text" maxlength="40" autocomplete="off" aria-describedby="kb-look-title-h">
+          <p class="kb-small" id="kb-look-title-h">Your bot's name in the chat's header. Up to 40 characters.</p>
+        </div>
+        <div class="kb-field">
+          <label class="kb-label" for="kb-look-sub">Subtitle</label>
+          <input id="kb-look-sub" name="subtitle" class="kb-input" type="text" maxlength="60" autocomplete="off" aria-describedby="kb-look-sub-h">
+          <p class="kb-small" id="kb-look-sub-h">The line under the title. Up to 60 characters.</p>
+        </div>
+        <div class="kb-field">
+          <label class="kb-label" for="kb-look-greet">Greeting</label>
+          <textarea id="kb-look-greet" name="greeting" class="kb-ta" rows="2" maxlength="200" aria-describedby="kb-look-greet-h"></textarea>
+          <p class="kb-small" id="kb-look-greet-h"><span id="kb-look-greet-n">0</span> of 200 characters. The first message shoppers see.</p>
+        </div>
+        <fieldset class="kb-field kb-colors">
+          <legend class="kb-label">Colours</legend>
+          <div class="kb-color">
+            <input type="color" id="kb-look-accent-pick" class="kb-swatch-in" aria-label="Pick the accent colour" value="#4f46e5">
+            <div class="kb-color-t">
+              <label class="kb-color-l" for="kb-look-accent">Accent</label>
+              <input id="kb-look-accent" name="accent" class="kb-input kb-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off" placeholder="#4f46e5" aria-describedby="kb-look-accent-h">
+              <small id="kb-look-accent-h">The chat button, shoppers' messages, Send, links and source numbers.</small>
+            </div>
+          </div>
+          <div class="kb-color">
+            <input type="color" id="kb-look-header-pick" class="kb-swatch-in" aria-label="Pick the header colour" value="#ffffff">
+            <div class="kb-color-t">
+              <label class="kb-color-l" for="kb-look-header">Header <span class="kb-opt">(optional)</span></label>
+              <input id="kb-look-header" name="header" class="kb-input kb-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off" placeholder="None" aria-describedby="kb-look-header-h">
+              <small id="kb-look-header-h">Behind the title. Leave it empty to match the chat.</small>
+            </div>
+            <button type="button" class="kb-link-btn" id="kb-look-header-clear">No header colour</button>
+          </div>
+          <div class="kb-look-warn" id="kb-look-warn" aria-live="polite"></div>
+        </fieldset>
+        <div class="kb-field">
+          <span class="kb-label" id="kb-look-logo-l">Logo <span class="kb-opt">(optional)</span></span>
+          <div class="kb-drop" id="kb-look-drop" role="group" aria-labelledby="kb-look-logo-l" aria-describedby="kb-look-logo-h">
+            <div class="kb-logo-tile" id="kb-look-tile"></div>
+            <div class="kb-drop-t">
+              <p class="kb-small" id="kb-look-drop-t">Drag your logo here, or</p>
+              <div class="kb-drop-act">
+                <button type="button" class="kb-btn kb-btn-2 kb-btn-sm" id="kb-look-pick">Choose a logo</button>
+                <button type="button" class="kb-btn kb-btn-2 kb-btn-sm" id="kb-look-rm" hidden>Remove</button>
+              </div>
+            </div>
+          </div>
+          <input type="file" id="kb-look-file" class="kb-sr" accept="image/png,image/jpeg,image/webp,image/svg+xml" tabindex="-1" aria-hidden="true">
+          <label class="kb-check-row" for="kb-look-launcher"><input type="checkbox" id="kb-look-launcher"> Show the logo on the chat button too</label>
+          <p class="kb-small" id="kb-look-logo-h">PNG, JPG, WebP or SVG. A square logo works best. It is fitted to 256 × 256 px and saved as an image of 150 KB or less. Without a logo, the title's first letter shows.</p>
+        </div>
+        <div class="kb-row">
+          <button type="submit" class="kb-btn" id="kb-look-save">Save</button>
+          <button type="button" class="kb-btn kb-btn-2" id="kb-look-reset">Reset to defaults</button>
+          <button type="button" class="kb-btn kb-btn-2" id="kb-look-brand" hidden>Use my store's brand</button>
+        </div>
+        <p class="kb-small kb-look-status" id="kb-look-status" role="status" aria-live="polite"></p>
+      </form>
+      <div class="kb-look-prev">
+        <p class="kb-label" id="kb-look-prev-l">Preview</p>
+        <p class="kb-small kb-look-prev-h">How the chat looks on your store.</p>
+        <div class="lk" id="kb-look-preview" aria-hidden="true">
+          <div class="lk-panel">
+            <div class="lk-head">
+              <span class="lk-av" id="kb-lk-av">K</span>
+              <span class="lk-ht"><b class="lk-title" id="kb-lk-title">KnowBot</b><small class="lk-sub" id="kb-lk-sub"></small></span>
+              <svg class="lk-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </div>
+            <div class="lk-log">
+              <div class="lk-bot"><div class="lk-bub" id="kb-lk-greet"></div></div>
+              <div class="lk-user"><div class="lk-bub" id="kb-lk-q">Do you have this in stock?</div></div>
+              <div class="lk-card"><span class="lk-img"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg></span><span class="lk-ct" id="kb-lk-prod">Your product</span></div>
+              <div class="lk-bot"><div class="lk-bub">Yes, <span class="lk-a" id="kb-lk-prod2">Your product</span> is in stock and ships in 2 days. <span class="lk-cite">1</span></div></div>
+            </div>
+            <div class="lk-form"><span class="lk-in">Ask a question…</span><span class="lk-send"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z" fill="currentColor"/></svg></span></div>
+          </div>
+          <span class="lk-launch" id="kb-lk-launch"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.6 3.8c-.5.4-1.4.1-1.4-.6z" fill="currentColor"/></svg></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="kb-card" id="kb-status" hidden aria-labelledby="kb-status-t">
     <h2 id="kb-status-t">Go live on your store</h2>
     <ul class="kb-list" id="kb-list"></ul>

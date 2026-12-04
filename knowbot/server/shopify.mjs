@@ -66,9 +66,11 @@ import { fileURLToPath } from 'node:url';
 import { sealKey, openKey } from './providers.mjs';
 import { importShopifyAdmin, countAll, kindsAllowed, ADMIN_KINDS, AdminImportError } from './shopifyimport.mjs';
 import { createQuestionsCheck } from './shopifyqs.mjs';
+import { normHex } from '../lib/look.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WEB_DIR = path.resolve(__dirname, '..', 'integrations', 'shopify-app', 'web');
+const LOOK_JS = path.resolve(__dirname, '..', 'lib', 'look.js');
 export const API_VERSION = '2026-10';
 export const PARTNER_API_VERSION = '2026-10';
 export const METAFIELD_NS = 'knowbot';
@@ -128,6 +130,8 @@ export function shopifyConfigOf(env = {}) {
     supportUrl: httpsUrlOr(env.KNOWBOT_SHOPIFY_SUPPORT_URL, SUPPORT_URL),
     privacyUrl: httpsUrlOr(env.KNOWBOT_SHOPIFY_PRIVACY_URL, PRIVACY_URL),
     apiVersion: String(env.KNOWBOT_SHOPIFY_API_VERSION || API_VERSION),
+    // the store's brand settings (Shop.brand) are only in the Admin API's unstable version so far, behind read_brand
+    brandApiVersion: String(env.KNOWBOT_SHOPIFY_BRAND_API_VERSION || 'unstable'),
     apiBase: String(env.KNOWBOT_PUBLIC_URL || 'https://agent.knowbot.app').replace(/\/+$/, ''),
     partner: { orgId: String(env.KNOWBOT_SHOPIFY_PARTNER_ORG_ID || '').trim(), token: String(env.KNOWBOT_SHOPIFY_PARTNER_TOKEN || '').trim(), appGid: String(env.KNOWBOT_SHOPIFY_APP_GID || '').trim(),
       base: String(env.KNOWBOT_SHOPIFY_PARTNER_BASE || 'https://partners.shopify.com').replace(/\/+$/, '') },
@@ -298,12 +302,12 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
   }
 
   // ---- Admin GraphQL
-  async function admin(rec, query, variables = {}, idToken = null) {
+  async function admin(rec, query, variables = {}, idToken = null, version = cfg.apiVersion) {
     const token = await accessToken(rec, idToken);
     if (!token) fail(409, 'no_token', 'Open the KnowBot app in your Shopify admin again to reconnect it.');
     let res;
     try {
-      res = await fetchImpl(adminUrl(rec.shop, `/admin/api/${cfg.apiVersion}/graphql.json`), { method: 'POST', headers: { 'content-type': 'application/json', 'x-shopify-access-token': token },
+      res = await fetchImpl(adminUrl(rec.shop, `/admin/api/${version}/graphql.json`), { method: 'POST', headers: { 'content-type': 'application/json', 'x-shopify-access-token': token },
         body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(20000) });
     } catch (e) { fail(502, 'upstream', `Shopify did not answer (${e.name === 'TimeoutError' ? 'timed out' : 'network'}).`); }
     if (res.status === 401) { rec.token = null; await state.put(rec); fail(409, 'no_token', 'Open the KnowBot app in your Shopify admin again to reconnect it.'); }
@@ -699,6 +703,101 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     fail(404, 'not_found', 'no such endpoint');
   }
 
+  // ---- "Chat appearance": the chat's title, subtitle, greeting, colours and logo (server/look.mjs, stored with the bot)
+  /** A granted scope (a write scope implies its read). */
+  const hasScope = (rec, s) => String(rec?.scope || '').split(',').map((x) => x.trim()).some((x) => x === s || x === s.replace(/^read_/, 'write_'));
+  const BRAND_SCOPE = 'read_brand';
+  // https://shopify.dev/docs/api/admin-graphql/unstable/objects/BrandingBrand (read_brand): color.primary/secondary
+  // [{background, foreground}] as hex strings; logo(assetType: SQUARE_LOGO | DEFAULT_LOGO) { originalSrc }
+  const BRAND_Q = '{ shop { brand { color { primary { background foreground } secondary { background foreground } } squareLogo: logo(assetType: SQUARE_LOGO) { originalSrc } logo(assetType: DEFAULT_LOGO) { originalSrc } } } }';
+  const BRAND_IMG_MAX = 2 * 1024 * 1024;
+  /** Only Shopify's own CDN (and, in tests, the fake's address) is ever fetched for a brand logo. */
+  function brandImageUrl(raw) {
+    let u;
+    try { u = new URL(String(raw || '')); } catch { return null; }
+    if (u.protocol === 'https:' && u.hostname === 'cdn.shopify.com' && !u.username && !u.password && (!u.port || u.port === '443')) return u.href;
+    if (cfg.adminBase) { try { if (u.origin === new URL(cfg.adminBase).origin) return u.href; } catch { /* not the fake */ } }
+    return null;
+  }
+  const IMG_MAGIC = [['image/png', (b) => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47], ['image/jpeg', (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff],
+    ['image/webp', (b) => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP']];
+  /**
+   * The brand logo's bytes from Shopify's CDN → a data URL for the app home to fit and upload (it is never stored as it
+   * is). PNG, JPEG or WebP by their bytes; an SVG only when it has no script, foreign object, event handler or external
+   * reference (the app turns it into a PNG before it is saved). → { logo } or { skipped: why }.
+   */
+  async function brandLogo(src) {
+    const url = brandImageUrl(src);
+    if (!url) return { skipped: 'host' };
+    let res;
+    try { res = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(10000) }); } catch { return { skipped: 'unreachable' }; }
+    if (!res.ok) return { skipped: 'unreachable' };
+    if (Number(res.headers.get('content-length')) > BRAND_IMG_MAX) return { skipped: 'too_large' };
+    const b = Buffer.from(await res.arrayBuffer());
+    if (!b.length || b.length > BRAND_IMG_MAX) return { skipped: 'too_large' };
+    const kind = IMG_MAGIC.find(([, ok]) => ok(b))?.[0];
+    if (kind) return { logo: `data:${kind};base64,${b.toString('base64')}` };
+    const text = b.toString('utf8');
+    if (/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text)) {
+      if (/<script|<foreignObject|\son[a-z]+\s*=|javascript:|<iframe|<object|<embed|xlink:href\s*=\s*["']?(?!#)|<!ENTITY/i.test(text)) return { skipped: 'unsafe_svg' };
+      return { logo: `data:image/svg+xml;base64,${b.toString('base64')}` };
+    }
+    return { skipped: 'not_an_image' };
+  }
+  /**
+   * POST /api/shopify/look/brand: the store's brand settings in Shopify (colours and logo), to fill the editor. Nothing
+   * is saved. Needs the read_brand access scope, which the app does not ask for today: without it → { available:false }
+   * and nothing is read. → { available, found, accent, header, logo (data URL) | null, logoSkipped? }
+   */
+  async function readBrand(rec) {
+    if (!hasScope(rec, BRAND_SCOPE)) return { available: false, reason: 'scope', found: false, accent: null, header: null, logo: null };
+    let d;
+    try { d = await withLock(rec.shop, async () => { const r = await state.get(rec.shop); return admin(r || rec, BRAND_Q, {}, null, cfg.brandApiVersion); }); }
+    catch (e) { log(`[shopify] ${rec.shop}: brand not read: ${e.message}`); return { available: false, reason: 'unreadable', found: false, accent: null, header: null, logo: null }; }
+    const b = d?.shop?.brand || null;
+    const first = (list) => (Array.isArray(list) ? list : []).map((g) => normHex(g?.background)).find(Boolean) || null;
+    const accent = first(b?.color?.primary);
+    const header = first(b?.color?.secondary);
+    const src = b?.squareLogo?.originalSrc || b?.logo?.originalSrc || null;
+    const lg = src ? await brandLogo(src) : { skipped: 'none' };
+    return { available: true, found: !!(accent || header || lg.logo), accent, header, logo: lg.logo || null, ...(lg.skipped && lg.skipped !== 'none' ? { logoSkipped: lg.skipped } : {}) };
+  }
+  /**
+   * /api/shopify/look*: the chat's look for the caller's own shop and its bot (the ID token names the shop; no other
+   * shop's look can be read or written). GET reads it; PUT saves the text and colours ({title, subtitle, greeting,
+   * accent, header, launcherLogo} or {reset:true}); POST look/logo {logo: data URL} saves the logo; DELETE look/logo
+   * removes it; POST look/brand reads the store's brand settings. Limits per shop: reads 120 a minute, saves 30 a minute,
+   * logo uploads and removals 10 a minute, brand reads 6 a minute.
+   */
+  async function lookRoute(req, m, rest, bodyOf, logoBodyOf) {
+    const a = authed(req);
+    const rec = await botOf(a);
+    const store = rec.name || rec.storefront || rec.shop;
+    const out = (v) => ({ ...v, brand: { available: hasScope(rec, BRAND_SCOPE) } });
+    const save = (body) => bots.saveLook(rec.botId, body, { store });
+    try {
+      if (!rest && m === 'GET') { limitHit(`look ${a.shop}`, 120, 60000); return out(await bots.look(rec.botId, { store })); }
+      if (!rest && m === 'PUT') {
+        limitHit(`lookset ${a.shop}`, 30, 60000, 'Too many saves at once. Try again in a minute.');
+        const body = await bodyOf(req);
+        if (body && typeof body === 'object' && 'logo' in body) fail(400, 'bad_request', 'logo: upload the logo on its own (POST look/logo)', { field: 'logo' });
+        return out(await save(body));
+      }
+      if (rest === 'logo' && m === 'POST') {
+        limitHit(`looklogo ${a.shop}`, 10, 60000, 'Too many uploads at once. Try again in a minute.');
+        const body = await logoBodyOf(req);
+        if (typeof body?.logo !== 'string' || !body.logo) fail(400, 'bad_request', 'logo: must be an image data URL', { field: 'logo' });
+        return out(await save({ logo: body.logo }));
+      }
+      if (rest === 'logo' && m === 'DELETE') { limitHit(`looklogo ${a.shop}`, 10, 60000, 'Too many changes at once. Try again in a minute.'); return out(await save({ logo: null, launcherLogo: false })); }
+      if (rest === 'brand' && m === 'POST') { limitHit(`lookbrand ${a.shop}`, 6, 60000, 'Too many tries. Try again in a minute.'); return await readBrand(rec); }
+    } catch (e) {
+      if (!(e instanceof ShopifyError) && e?.field && e?.status === 400) throw new ShopifyError(400, 'bad_request', e.message, { field: e.field });
+      asShopify(e);
+    }
+    fail(404, 'not_found', 'no such endpoint');
+  }
+
   /** The shop's record with its storefront known (read from Shopify once, like the session does). */
   async function recordWithStorefront(a) {
     let rec = await state.get(a.shop);
@@ -942,6 +1041,11 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
         res.writeHead(200, { 'content-type': sub.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'cache-control': 'public, max-age=300' });
         return res.end(await web(sub));
       }
+      // the chat's colour rules (lib/look.js), shared by the editor's live preview and the storefront's chat bubble
+      if (sub === 'look.js' && m === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=300' });
+        return res.end(await fsp.readFile(LOOK_JS, 'utf8'));
+      }
       if (sub === 'webhooks' && m === 'POST') {
         const raw = await readRaw(req, 512 * 1024);
         return json(200, await webhook(raw, req.headers));
@@ -953,6 +1057,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       if (m === 'GET' && sub === 'plan') return json(200, await plan(req, url));
       if (m === 'GET' && sub === 'status') return json(200, await status(req));
       if (m === 'POST' && sub === 'try') return json(200, await tryBot(req, await bodyOf(req)));
+      if (sub === 'look' || sub.startsWith('look/')) return json(200, await lookRoute(req, m, sub.slice('look'.length).replace(/^\//, ''), bodyOf, async (r) => { const raw = await readRaw(r, 262144); if (!raw?.length) return {}; try { const j = JSON.parse(Buffer.from(raw).toString('utf8')); return j && typeof j === 'object' ? j : {}; } catch { fail(400, 'bad_request', 'invalid JSON'); } }));
       if (sub === 'questions' || sub.startsWith('questions/')) return json(200, await questionsRoute(req, m, sub.slice('questions'.length).replace(/^\//, ''), url, bigBodyOf));
       fail(404, 'not_found', `no such endpoint ${p}`);
     } catch (e) {

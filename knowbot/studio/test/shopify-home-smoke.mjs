@@ -17,17 +17,22 @@
 //      opens."; then the password goes off: "Live", and the chat bubble answers
 //   5. An install without the read access (the storefront fallback) and a storefront password: Step 1 says so; a
 //      Build's import fails and says how to fix it; Check again after it is off imports the store
+//   4c. Chat appearance: the card after the summary, near Go live; edit the title, subtitle, greeting and accent, and
+//      the preview follows as they type (a weak accent is warned about); "Use my store's brand" fills the colours and logo
+//      from Shopify's brand settings; a logo upload; Save; then the store's chat bubble shows the new title, colours and
+//      logo (header avatar and the chat button); Reset to defaults
 //   Each state: desktop 1280 and phone 390 (no horizontal scroll), light and dark, axe (WCAG A/AA), no em dashes, no
 //   generic Studio steps (no website address, no embed code, no checkout).
 //
 //   npm run shopify:home:smoke            # SHOTS=<dir> keeps the screenshots somewhere else (default: a temp dir)
+//                                          # LOOK_SHOTS=<dir> also copies the Chat appearance screenshots there
 import path from 'node:path';
 import http from 'node:http';
 import { promises as fsp } from 'node:fs';
 import { createRequire } from 'node:module';
 import { startDevServer } from './dev-server.mjs';
 import { outDir, injectAxe, watchErrors } from './smoke-util.mjs';
-import { signSessionToken } from '../../server/test/fake-shopify.mjs';
+import { signSessionToken, pngBytes } from '../../server/test/fake-shopify.mjs';
 
 delete process.env.KNOWDRIVE_API_KEY;
 const require = createRequire(import.meta.url);
@@ -123,6 +128,12 @@ const cardsAbove = (page, rowSel, textSel) => page.evaluate(([r, t]) => {
   const a = document.querySelector(r)?.getBoundingClientRect(), b = document.querySelector(t)?.getBoundingClientRect();
   return !!a && !!b && a.height > 0 && a.bottom <= b.top + 1;
 }, [rowSel, textSel]);
+/** A copy of a Chat appearance screenshot (LOOK_SHOTS=<dir>), when asked for. */
+async function keepLook(file) {
+  if (!process.env.LOOK_SHOTS) return;
+  await fsp.mkdir(process.env.LOOK_SHOTS, { recursive: true });
+  await fsp.copyFile(path.join(SHOTS, file), path.join(process.env.LOOK_SHOTS, file));
+}
 /** A copy of a screenshot for the owner (CARDS_SHOTS=<dir>), when asked for. */
 async function keep(file, as) {
   if (!process.env.CARDS_SHOTS) return;
@@ -162,6 +173,7 @@ try {
   const SHOP = 'lumen-bikes.myshopify.com', LOCK = 'lumen-dev.myshopify.com', NOPLAN = 'no-plan.myshopify.com';
   for (const [s, name] of [[SHOP, 'Lumen Bikes'], [LOCK, 'Lumen Bikes (dev)'], [NOPLAN, 'No Plan Shop']]) { F.shop(s).name = name; F.shop(s).scope = SCOPES; F.shop(s).primaryDomain = s.replace('.myshopify.com', '.example'); }
   F.shop(SHOP).primaryDomain = 'lumen-bikes.example';
+  F.shop(SHOP).scope = `${SCOPES},read_brand`; // "Use my store's brand" reads Shop.brand (the other shops: no read_brand, no button)
   F.shop(SHOP).content = bikeContent();
   F.shop(LOCK).scope = OLD_SCOPES;
   check('the store has its storefront password on (a development store)', F.shop(SHOP).password === true);
@@ -721,6 +733,95 @@ try {
       await S.page.screenshot({ path: path.join(SHOTS, `6-${name}.png`) });
       await keep(`6-${name}.png`, `storefront-${name}.png`);
       await S.context.close();
+    }
+    console.log('4c. Chat appearance: edit, preview, save, then the store\'s chat bubble');
+    {
+      // the store's bubble before: the default title and colours
+      const B0 = await storePage('light', DESKTOP, 'How much is the Trail Pro?');
+      const before = await B0.page.evaluate(() => ({ title: document.querySelector('.kb-title')?.textContent, look: document.querySelector('.kb-root')?.classList.contains('kb-look') }));
+      check('before: the bubble has its default title and colours', before.title === 'KnowBot' && !before.look, JSON.stringify(before));
+      await B0.page.screenshot({ path: path.join(SHOTS, 'look-storefront-before-desktop.png') });
+      await keepLook('look-storefront-before-desktop.png');
+      await B0.context.close();
+
+      const L = await open(SHOP);
+      const ready = await waitFor(L.page, () => !document.getElementById('kb-look').hidden && !!document.getElementById('kb-look-title').placeholder, null, 20000);
+      check('Chat appearance: a card after the summary, before Go live', ready && await L.page.evaluate(() => { const ids = [...document.querySelectorAll('main > section:not([hidden])')].map((x) => x.id); return ids.indexOf('kb-done') < ids.indexOf('kb-look') && ids.indexOf('kb-look') < ids.indexOf('kb-status'); }));
+      const d0 = await L.page.evaluate(() => ({ t: document.getElementById('kb-look-title').placeholder, s: document.getElementById('kb-look-sub').placeholder, pt: document.getElementById('kb-lk-title').textContent, ps: document.getElementById('kb-lk-sub').textContent, brand: !document.getElementById('kb-look-brand').hidden }));
+      check('the defaults: "KnowBot", "Answers from Lumen Bikes", in the fields and the preview', d0.t === 'KnowBot' && d0.s === 'Answers from Lumen Bikes' && d0.pt === 'KnowBot' && d0.ps === 'Answers from Lumen Bikes', JSON.stringify(d0));
+      check('"Use my store\'s brand" shows (the store granted read_brand)', d0.brand);
+      const prev = () => L.page.evaluate(() => { const cs = (sel) => getComputedStyle(document.querySelector(sel)); return { title: document.getElementById('kb-lk-title').textContent, sub: document.getElementById('kb-lk-sub').textContent,
+        greet: document.getElementById('kb-lk-greet').textContent, launch: cs('#kb-lk-launch').backgroundColor, launchFg: cs('#kb-lk-launch').color, send: cs('.lk-send').backgroundColor, head: cs('.lk-head').backgroundColor,
+        av: !!document.querySelector('#kb-lk-av img'), launchLogo: !!document.querySelector('#kb-lk-launch img'), warn: [...document.querySelectorAll('#kb-look-warn .is-weak')].map((p) => p.textContent) }; });
+      await L.page.locator('#kb-look-title').pressSequentially('Trail Guide', { delay: 10 });
+      check('typing the title: the preview follows', (await prev()).title === 'Trail Guide');
+      await L.page.fill('#kb-look-sub', 'Bikes, sizes and shipping');
+      await L.page.fill('#kb-look-greet', 'Hi! Ask me about our bikes, sizes and shipping.');
+      await L.page.fill('#kb-look-accent', '#facc15');
+      let p = await prev();
+      check('a weak accent: dark text on it, and a warning', p.launch === 'rgb(250, 204, 21)' && p.launchFg === 'rgb(17, 24, 39)' && p.warn.some((w) => /hard to see on a white page/.test(w)), JSON.stringify(p));
+      await L.page.fill('#kb-look-accent', '#0f766e');
+      p = await prev();
+      check('the accent: launcher, Send and the preview follow; the warning goes', p.launch === 'rgb(15, 118, 110)' && p.send === 'rgb(15, 118, 110)' && p.launchFg === 'rgb(255, 255, 255)' && !p.warn.length && p.sub === 'Bikes, sizes and shipping' && /our bikes/.test(p.greet), JSON.stringify(p));
+      await L.page.click('#kb-look-brand');
+      await waitFor(L.page, () => /Filled from your store's brand/.test(document.getElementById('kb-look-status').textContent), null, 15000);
+      p = await prev();
+      check('"Use my store\'s brand": the header colour and the logo from Shopify\'s brand settings', (await L.page.inputValue('#kb-look-header')) === '#134e4a' && p.head === 'rgb(19, 78, 74)' && p.av, JSON.stringify(p));
+      // a logo of their own, dropped in with the file picker (a PNG; it is fitted and saved as an image of 150 KB or less)
+      await L.page.setInputFiles('#kb-look-file', { name: 'lumen-logo.png', mimeType: 'image/png', buffer: pngBytes(320, 320, [255, 255, 255], [15, 118, 110]) });
+      await waitFor(L.page, () => /Logo ready/.test(document.getElementById('kb-look-status').textContent), null, 10000);
+      await L.page.check('#kb-look-launcher');
+      p = await prev();
+      check('the logo: in the header and, when asked, on the chat button', p.av && p.launchLogo, JSON.stringify(p));
+      await hygiene(L.page, 'chat appearance');
+      await axe(L.page, 'chat appearance, light');
+      await L.page.locator('#kb-look').screenshot({ path: path.join(SHOTS, 'look-card-desktop.png') });
+      await keepLook('look-card-desktop.png');
+      await L.page.click('#kb-look-save');
+      check('Save: "Saved."', await waitFor(L.page, () => /^Saved\./.test(document.getElementById('kb-look-status').textContent), null, 15000), await text(L.page, '#kb-look-status'));
+      check('no unexpected errors on the page (chat appearance)', !L.errors.length, L.errors.join(' | '));
+      for (const [theme, viewport, name] of [['light', PHONE, 'look-card-phone'], ['dark', DESKTOP, 'look-card-desktop-dark'], ['dark', PHONE, 'look-card-phone-dark']]) {
+        const P = await open(SHOP, { theme, viewport });
+        const ok = await waitFor(P.page, () => !document.getElementById('kb-look').hidden && document.getElementById('kb-look-title').value === 'Trail Guide' && !!document.querySelector('#kb-lk-av img'), null, 20000);
+        check(`the saved look comes back (${name})`, ok);
+        if (viewport === PHONE) await noScroll(P.page, name);
+        if (theme === 'dark' && viewport === DESKTOP) await axe(P.page, 'chat appearance, dark');
+        await P.page.locator('#kb-look').screenshot({ path: path.join(SHOTS, `${name}.png`) });
+        await keepLook(`${name}.png`);
+        await P.context.close();
+      }
+      // the store's chat bubble, with no theme change: the new title, words, colours and logo
+      for (const [theme, viewport, name] of [['light', DESKTOP, 'look-storefront-after-desktop'], ['dark', PHONE, 'look-storefront-after-phone']]) {
+        const W2 = await storePage(theme, viewport, 'How much is the Trail Pro?');
+        await W2.page.waitForFunction(() => [...document.querySelectorAll('.kb-avatar img')].every((i) => i.complete), null, { timeout: 10000 }).catch(() => {});
+        const a = await W2.page.evaluate(() => { const cs = (sel) => { const n = document.querySelector(sel); return n ? getComputedStyle(n) : null; }; const root = document.querySelector('.kb-root');
+          return { title: document.querySelector('.kb-title')?.textContent, sub: document.querySelector('.kb-sub')?.textContent, greet: document.querySelector('.kb-greet')?.innerText?.trim(),
+            accent: getComputedStyle(root).getPropertyValue('--kb-accent').trim(), look: root.classList.contains('kb-look'), send: cs('.kb-send')?.backgroundColor, user: cs('.kb-user .kb-bubble')?.backgroundColor,
+            head: cs('.kb-head')?.backgroundColor, headFg: cs('.kb-title')?.color, logo: (() => { const i = document.querySelector('.kb-avatar--logo img'); return i ? { ok: i.naturalWidth > 0, src: i.getAttribute('src') } : null; })(),
+            launchLogo: !!document.querySelector('.kb-launcher .kb-launcher-logo img'), inline: [...root.style].filter((k) => !k.startsWith('--')) }; });
+        check(`storefront: the new title, subtitle and greeting (${name})`, a.title === 'Trail Guide' && a.sub === 'Bikes, sizes and shipping' && a.greet === 'Hi! Ask me about our bikes, sizes and shipping.', JSON.stringify(a));
+        check(`storefront: the accent on Send and the shopper's message, the header colour, readable title (${name})`, a.look && a.accent === '#0f766e' && a.send === 'rgb(15, 118, 110)' && a.user === 'rgb(15, 118, 110)' && a.head === 'rgb(19, 78, 74)' && a.headFg === 'rgb(255, 255, 255)', JSON.stringify(a));
+        check(`storefront: the logo from our own server in the header (${name})`, !!a.logo?.ok && new RegExp(`^${dev.url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/api/site/tr_[a-z2-7]+/look-logo\\?v=[0-9a-f]{12}$`).test(a.logo.src), JSON.stringify(a.logo));
+        check(`storefront: only custom properties set on the chat, never other inline styles (${name})`, !a.inline.length, a.inline.join(','));
+        if (viewport === PHONE) await noScroll(W2.page, name);
+        else await axe(W2.page, 'storefront with the new look');
+        await W2.page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+        await keepLook(`${name}.png`);
+        // closed: the chat button carries the logo
+        await W2.page.keyboard.press('Escape');
+        await W2.page.waitForTimeout(300);
+        check(`storefront: the logo on the chat button (${name})`, a.launchLogo && await W2.page.locator('.kb-launcher .kb-launcher-logo img').isVisible());
+        if (viewport === DESKTOP) { await W2.page.screenshot({ path: path.join(SHOTS, 'look-storefront-after-closed-desktop.png') }); await keepLook('look-storefront-after-closed-desktop.png'); }
+        await W2.context.close();
+      }
+      // Reset to defaults: the store's chat goes back to its own title and colours
+      const R = await open(SHOP);
+      await waitFor(R.page, () => document.getElementById('kb-look-title').value === 'Trail Guide', null, 20000);
+      await R.page.click('#kb-look-reset');
+      check('Reset to defaults', await waitFor(R.page, () => /Back to the defaults/.test(document.getElementById('kb-look-status').textContent) && document.getElementById('kb-look-title').value === '' && document.getElementById('kb-lk-title').textContent === 'KnowBot' && !document.querySelector('#kb-lk-av img'), null, 15000));
+      const cfg = await (await fetch(`${dev.url}/api/v1/channels/${botId}`)).json();
+      check('reset: the store gets no look (its chat shows the defaults)', cfg.look === null, JSON.stringify(cfg.look));
+      await R.context.close();
     }
     home.closeAllConnections?.(); home.close();
   }

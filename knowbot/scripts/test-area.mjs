@@ -57,8 +57,8 @@ export const AREAS = {
     tests: T('scripts/test/agent-docs.test.mjs', 'scripts/test/legal-pages.test.mjs', 'devapi', 'trials'), smokes: ['root:smoke'],
     src: [/^scripts\/agent-docs\//, /^(?:llms(?:-full)?\.txt|robots\.txt|sitemap\.xml|index\.html|404\.html)$/, /^(?:support|privacy)\/index\.html$/, /^lib\/website-line\.js$/] },
   shopify: { about: 'the Shopify app (app home, plan, webhooks, theme embed, web pixel) and the Set up Shopify card', aka: ['shop'],
-    tests: T('shopify', 'shopify-questions', 'shopify-extensions', 'billing', 'trials-launch', 'dockerfile-paths', 'scripts/test/legal-pages.test.mjs'), smokes: ['shopify:smoke', 'shopify:home:smoke'],
-    src: [/^server\/shopify\.mjs$/, /^server\/shopifyqs\.mjs$/, /^server\/shopper-questions\.json$/, /^server\/test\/(?:shopify|fake-shopify)/, /^integrations\/shopify-app\//, /^studio\/shopifycard\.js$/, /^studio\/test\/shopify-smoke/] },
+    tests: T('shopify', 'shopify-look', 'shopify-questions', 'shopify-extensions', 'billing', 'trials-launch', 'dockerfile-paths', 'scripts/test/legal-pages.test.mjs'), smokes: ['shopify:smoke', 'shopify:home:smoke'],
+    src: [/^server\/shopify\.mjs$/, /^server\/shopifyqs\.mjs$/, /^server\/look\.mjs$/, /^lib\/look\.js$/, /^server\/shopper-questions\.json$/, /^server\/test\/(?:shopify|fake-shopify)/, /^integrations\/shopify-app\//, /^studio\/shopifycard\.js$/, /^studio\/test\/shopify-smoke/] },
 };
 // Shared plumbing: a change here can break any area, so --changed runs everything.
 const EVERYTHING = [/^package(?:-lock)?\.json$/, /^server\/test\/(?:fake-knowdrive|fake-llm|fake-anthropic|trials-helpers)\.mjs$/, /^lib\/(?:embed|widget|site-config|track)\.js$/, /^scripts\/test-area\.mjs$/, /^cloudflare\//, /^vendor\//];

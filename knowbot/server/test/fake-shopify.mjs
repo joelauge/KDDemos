@@ -7,14 +7,37 @@
 // Per shop (F.shop(shop)): content {products, collections, pages, articles, policies} (unpublished items carry
 // published:false and are never counted or listed), password (the storefront password, on by default like a
 // development store), throttleOnce (the next content read answers THROTTLED once), scope (the granted scopes),
-// pageSize (the most items a list read returns), delayMs (every list read waits this long).
+// pageSize (the most items a list read returns), delayMs (every list read waits this long), brand (Shop.brand in the
+// Admin API's unstable version, read only with the read_brand scope: {color: {primary, secondary: [{background,
+// foreground}]}, squareLogo, logo: image paths on this fake's /cdn/, or null}).
 //
 // Routes (base = the returned url):
 //   POST /shops/<shop>/admin/oauth/access_token        form: client_id, client_secret, grant_type, …
 //   POST /shops/<shop>/admin/api/<version>/graphql.json X-Shopify-Access-Token
 //   POST /partners/<org>/api/<version>/graphql.json     X-Shopify-Access-Token (the Partner API token)
+//   GET  /cdn/<name>                                    a brand logo (F.images: name → {type, body})
 import http from 'node:http';
 import { createHmac, randomBytes } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
+
+/** A small solid PNG (w × h, one colour, optional inner square in a second colour), real bytes. */
+export function pngBytes(w = 64, h = 64, rgb = [15, 118, 110], inner = null) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type, 'latin1'), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  const rows = [];
+  for (let y = 0; y < h; y++) {
+    const row = Buffer.alloc(1 + w * 3);
+    for (let x = 0; x < w; x++) {
+      const inIt = inner && x > w / 4 && x < (3 * w) / 4 && y > h / 4 && y < (3 * h) / 4;
+      const c = inIt ? inner : rgb;
+      row[1 + x * 3] = c[0]; row[2 + x * 3] = c[1]; row[3 + x * 3] = c[2];
+    }
+    rows.push(row);
+  }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
 
 const b64u = (x) => Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)).toString('base64url');
 
@@ -75,12 +98,18 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
   const shops = new Map(); // shop → state
   const calls = [];
   const tokens = new Map(); // access token → shop
+  // brand logos served at /cdn/<name>
+  const images = new Map([['brand-square.png', { type: 'image/png', body: pngBytes(96, 96, [15, 118, 110], [255, 255, 255]) }],
+    ['brand-wide.png', { type: 'image/png', body: pngBytes(300, 100, [15, 118, 110]) }],
+    ['brand-script.svg', { type: 'image/svg+xml', body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><script>alert(1)</script><rect width="10" height="10"/></svg>') }]]);
   const shopState = (shop) => {
     if (!shops.has(shop)) {
       shops.set(shop, { id: `gid://shopify/Shop/${100 + shops.size}`, name: 'Lumen Test Shop', primaryDomain: shop, subscription: null, adminSubs: [], metafields: {}, pixel: null,
         installationId: `gid://shopify/AppInstallation/${500 + shops.size}`, refresh: null, expiresIn: 3600, failPartner: false, failPixel: false,
         // the scopes granted at install, and the store's content counts (Admin API *Count queries, shopPolicies)
-        scope: 'write_pixels,read_customer_events', content: defaultContent(), password: true, throttleOnce: false, currency: 'USD', pageSize: null });
+        scope: 'write_pixels,read_customer_events', content: defaultContent(), password: true, throttleOnce: false, currency: 'USD', pageSize: null,
+        // the store's brand settings (Settings > Brand): a teal primary colour, a dark teal secondary, a square logo
+        brand: { color: { primary: [{ background: '#0F766E', foreground: '#FFFFFF' }], secondary: [{ background: '#134e4a', foreground: '#ffffff' }] }, squareLogo: 'brand-square.png', logo: 'brand-wide.png' } });
     }
     return shops.get(shop);
   };
@@ -131,6 +160,12 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
     if (/\bpages\(first/.test(query)) return { pages: page(listed(c.pages), variables, st.pageSize || firstOf(query, 'pages')) };
     if (/\barticles\(first/.test(query)) return { articles: page(listed(c.articles), variables, st.pageSize || firstOf(query, 'articles')) };
     if (/shopPolicies/.test(query)) return { shop: { shopPolicies: c.policies.map((p) => ({ ...p, url: `https://checkout.example/${shop}/policies/${p.type.toLowerCase().replace(/_/g, '-')}` })) } };
+    if (/^\s*{\s*shop\s*{\s*brand\s*{/.test(query)) {
+      if (!has('read_brand')) return { __denied: true };
+      const b = st.brand;
+      const img = (name) => (name ? { originalSrc: /^https?:/.test(name) ? name : `${url}/cdn/${name}` } : null);
+      return { shop: { brand: b ? { color: b.color, squareLogo: img(b.squareLogo), logo: img(b.logo) } : null } };
+    }
     if (/^\s*{\s*shop\s*{/.test(query)) return { shop: { id: st.id, name: st.name, myshopifyDomain: shop, currencyCode: st.currency, primaryDomain: { host: st.primaryDomain } } };
     if (/metafieldsSet/.test(query)) {
       for (const m of variables.m || []) {
@@ -197,12 +232,19 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
       if (st?.failPartner) return json(res, 503, { errors: [{ message: 'unavailable' }] });
       return json(res, 200, { data: { activeSubscription: st?.subscription || null } });
     }
+    if ((m = /^\/cdn\/([\w.-]+)$/.exec(u.pathname)) && req.method === 'GET') {
+      calls.push({ kind: 'cdn', name: m[1] });
+      const im = images.get(m[1]);
+      if (!im) return json(res, 404, { errors: 'not found' });
+      res.writeHead(200, { 'content-type': im.type, 'content-length': String(im.body.length) });
+      return res.end(im.body);
+    }
     json(res, 404, { errors: 'not found' });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${server.address().port}`;
   return {
-    url, calls, shops, shop: shopState, clientId, clientSecret, partnerToken, appGid,
+    url, calls, shops, shop: shopState, images, clientId, clientSecret, partnerToken, appGid,
     /** Environment for a KnowBot server that talks to this fake. */
     env: (extra = {}) => ({ KNOWBOT_SHOPIFY_CLIENT_ID: clientId, KNOWBOT_SHOPIFY_CLIENT_SECRET: clientSecret, KNOWBOT_SHOPIFY_ADMIN_BASE: `${url}/shops`,
       KNOWBOT_SHOPIFY_PARTNER_BASE: `${url}/partners`, KNOWBOT_SHOPIFY_PARTNER_ORG_ID: '1234', KNOWBOT_SHOPIFY_PARTNER_TOKEN: partnerToken, KNOWBOT_SHOPIFY_APP_GID: appGid,

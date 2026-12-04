@@ -191,7 +191,7 @@ const LOGO_TYPES = { 'image/png': (b) => b.length > 8 && b[0] === 0x89 && b[1] =
  * The owner's logo for the Homepage search: a data URL (PNG, JPEG or WebP; the Studio resizes it to fit 600x200 first),
  * at most LOGO_MAX_BYTES. Kept as base64 in the spec; served as bytes at GET /api/site/:id/logo?v=<v>.
  */
-function parseLogo(value, bad) {
+export function parseLogo(value, bad) {
   if (typeof value !== 'string') bad('logo', 'must be an image data URL');
   const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value.trim());
   if (!m) bad('logo', 'must be a PNG, JPEG or WebP image');
@@ -282,12 +282,14 @@ export function validateSiteEdit(body, current = {}) {
 }
 
 /** The page's view of a site: generated content with the owner's edits on top. Never a key; the caller adds one. */
-export function publicSite(gen, edits = {}, { botId, trial = true, expiresAt = null } = {}) {
+export function publicSite(gen, edits = {}, { botId, trial = true, expiresAt = null, accent = null } = {}) {
   const g = gen || {};
+  // the chat's accent (server/look.mjs, chosen in the Shopify app home) is the search's brand colour too
+  const brand = accent && /^#[0-9a-f]{6}$/i.test(accent) ? { ...brandColors(accent), logo: g.brand?.logo || null } : g.brand || brandColors(null);
   return {
     bot: botId, name: edits.name || g.name || 'Our help centre', tagline: edits.tagline ?? g.tagline ?? '',
     chips: Array.isArray(edits.chips) ? edits.chips : g.chips || [], questions: g.questions || [], facts: g.facts || [],
-    links: g.links || { byId: {}, byName: {} }, brand: g.brand || brandColors(null), homeUrl: g.homeUrl || null, homeFrame: g.homeFrame || null, initials: g.initials || 'KB',
+    links: g.links || { byId: {}, byName: {} }, brand, homeUrl: g.homeUrl || null, homeFrame: g.homeFrame || null, initials: g.initials || 'KB',
     subline: edits.subline || null,
     logo: edits.logo?.v && botId ? { path: `/api/site/${encodeURIComponent(botId)}/logo?v=${edits.logo.v}` } : null,
     showOn: showOnOf(edits.showOn), showChips: edits.showChips === true, orb: orbOf(edits.orb),

@@ -1,6 +1,7 @@
 // KnowBot UI: floating widget, inline panel, full-page chat. Plain ESM, imports the core library.
 import { KnowBot, safeHttpUrl, isSoldOut } from './knowbot.js';
 import { trackLinks } from './track.js';
+import { lookPalette, lookCssVars, lookText, normHex, LOOK_LIMITS } from './look.js';
 
 const CSS_URL = new URL('./knowbot.css', import.meta.url).href;
 let uid = 0;
@@ -104,6 +105,45 @@ export function productCardsHtml(products) {
   return cards.length ? `<ul class="kb-products" aria-label="${cards.length === 1 ? 'Product' : 'Products'}">${cards.join('')}</ul>` : '';
 }
 
+/* ---------- the owner's look (title, subtitle, greeting, colours, logo) ---------- */
+
+/** Only our own server's logo path for the bot (server/look.mjs), never a URL from anywhere else. */
+const LOOK_LOGO_PATH = /^\/api\/site\/[A-Za-z0-9_-]{1,64}\/look-logo\?v=[0-9a-f]{12}$/;
+/**
+ * The look the chat shows: the bot's saved look (GET /v1/channels/:bot → look, server/look.mjs) with the page's own
+ * data-* attributes on top (data-title, data-subtitle, data-greeting, data-accent, data-header). Text is one line within
+ * the limits; colours are hex or dropped, and the whole palette is computed here again from the two hex colours (the
+ * served text colours are never trusted as they are); the logo only from our API's own logo path.
+ * → { title, subtitle, greeting, palette | null, logo | null, launcherLogo } (every field may be null).
+ */
+export function resolveLook(saved, attrs = {}, apiRoot = '') {
+  const s = saved && typeof saved === 'object' ? saved : {};
+  const txt = (k) => lookText(attrs[k] || s[k] || '', LOOK_LIMITS[k]) || null;
+  const accent = normHex(attrs.accent) || normHex(s.colors?.accent);
+  const header = normHex(attrs.header) || normHex(s.colors?.header);
+  let logo = null;
+  const path = typeof s.logo?.path === 'string' ? s.logo.path : '';
+  if (LOOK_LOGO_PATH.test(path)) {
+    try { const u = new URL(path, String(apiRoot || '').replace(/\/+$/, '') + '/'); if (/^https?:$/.test(u.protocol)) logo = u.href; } catch { logo = null; }
+  }
+  return { title: txt('title'), subtitle: txt('subtitle'), greeting: txt('greeting'), palette: accent || header ? lookPalette({ accent, header }) : null,
+    logo, launcherLogo: !!(logo && s.launcherLogo === true) };
+}
+/** Puts a look's colours on the chat's root as CSS custom properties (lib/knowbot.css .kb-look); never any other style. */
+export function applyLook(el, look) {
+  const vars = lookCssVars(look?.palette);
+  if (!el || !vars.length) return [];
+  for (const [k, v] of vars) el.style.setProperty(k, v);
+  el.classList.add('kb-look');
+  if (look.palette.header) el.classList.add('kb-look-head');
+  return vars;
+}
+/** The header's avatar: the owner's logo (from our own server) or the title's first letter. */
+export function avatarHtml(title, logo) {
+  return logo ? `<div class="kb-avatar kb-avatar--logo" aria-hidden="true"><img src="${escapeHtml(logo)}" alt="" width="34" height="34" decoding="async" referrerpolicy="no-referrer"></div>`
+    : `<div class="kb-avatar" aria-hidden="true">${escapeHtml(String(title || 'K').slice(0, 1))}</div>`;
+}
+
 /* ---------- chat view (shared by all surfaces) ---------- */
 
 /**
@@ -127,6 +167,7 @@ class ChatView {
     const persona = { name: 'KnowBot', org: 'this organization', ...o.persona };
     this.bot = o.bot || new KnowBot({ ...o, persona, surface: { ...(o.surface || {}), kind } });
     this.busy = false;
+    if (o.look) applyLook(container, o.look);
     const title = o.title || persona.name;
     const sub = o.subtitle || SHOPPER_TEXT.subtitle(persona.org);
     // the footer: the engine for developers; for everyone else only "Runs in your browser" (the in-browser model, a
@@ -136,7 +177,7 @@ class ChatView {
     this.el = h('section', { class: `kb-panel kb-panel--${kind}`, role: kind === 'widget' ? 'dialog' : 'region', 'aria-label': `${title} chat`, id: `${this.id}-panel` });
     this.el.innerHTML = `
       <header class="kb-head">
-        <div class="kb-avatar" aria-hidden="true">${escapeHtml(title.slice(0, 1))}</div>
+        ${avatarHtml(title, o.look?.logo)}
         <div class="kb-head-text"><div class="kb-title">${escapeHtml(title)}</div><div class="kb-sub">${escapeHtml(sub)}</div></div>
       </header>
       <div class="kb-progress" hidden><div class="kb-bar" role="progressbar" aria-label="Model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div><div class="kb-progress-text"></div></div>
@@ -153,6 +194,8 @@ class ChatView {
     const $ = (s) => this.el.querySelector(s);
     Object.assign(this, { log: $('.kb-log'), input: $('.kb-input'), form: $('.kb-form'), sendBtn: $('.kb-send'),
       starters: $('.kb-starters'), prog: $('.kb-progress'), head: $('.kb-head') });
+    // a logo that fails to load leaves the title's first letter
+    $('.kb-avatar--logo img')?.addEventListener('error', (e) => { const a = e.target.parentElement; a.className = 'kb-avatar'; a.textContent = title.slice(0, 1); }, { once: true });
     if (this.dev) $('.kb-engine').textContent = this.bot.engine.type === 'webllm' ? 'runs in your browser' : `engine: ${this.bot.engine.type}`;
     this.form.addEventListener('submit', (e) => { e.preventDefault(); this.submit(); });
     this.input.addEventListener('keydown', (e) => {
@@ -375,8 +418,11 @@ export function mountWidget(o = {}) {
   ensureCss(o.css);
   const r = root('widget', o.position === 'left' ? 'kb-left' : '');
   const view = new ChatView(r, 'widget', o);
-  const launch = h('button', { type: 'button', class: 'kb-launcher', 'aria-expanded': 'false', 'aria-controls': view.el.id,
-    'aria-label': `Open ${o.title || view.bot.persona.name} chat` }, ICON.chat + ICON.close);
+  // the owner's logo inside the launcher when they asked for it (it falls back to the chat icon if it fails to load)
+  const logoIn = o.look?.launcherLogo && o.look.logo ? `<span class="kb-launcher-logo"><img src="${escapeHtml(o.look.logo)}" alt="" width="36" height="36" decoding="async" referrerpolicy="no-referrer"></span>` : '';
+  const launch = h('button', { type: 'button', class: `kb-launcher${logoIn ? ' kb-launcher--logo' : ''}`, 'aria-expanded': 'false', 'aria-controls': view.el.id,
+    'aria-label': `Open ${o.title || view.bot.persona.name} chat` }, (logoIn || ICON.chat) + ICON.close);
+  launch.querySelector('.kb-launcher-logo img')?.addEventListener('error', (e) => { e.target.parentElement.outerHTML = ICON.chat; launch.classList.remove('kb-launcher--logo'); }, { once: true });
   const close = h('button', { type: 'button', class: 'kb-close', 'aria-label': 'Close chat' }, ICON.close);
   view.head.appendChild(close);
   view.el.hidden = true;

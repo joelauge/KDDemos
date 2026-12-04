@@ -42,6 +42,7 @@ import { createNumbers } from './numbers.mjs';
 import { createBilling, checkoutModeOf } from './billing.mjs';
 import { createShopify, normalizeDomain } from './shopify.mjs';
 import { buildSite, validateSiteEdit, publicSite, siteHtml, overlaySnippet, siteLogo, editsView, logoFromPng, SITE_HOST } from './site.mjs';
+import { validateLook, lookView, lookLogo } from './look.mjs';
 import { agentLimits, agentSettings, priceText as agentPriceText } from './agents.mjs';
 import { sendInfoSwitches, sendInfoAllow, cleanSendInfo, sendEmail, emailFrom } from './sendinfo.mjs';
 import { expiryWarningEmail } from './expiry-warning.mjs';
@@ -435,7 +436,8 @@ const SPEC_KEYS = new Set(['name', 'avatar', 'org', 'purpose', 'audience', 'tone
 export const SURFACE_IDS = ['webchat', 'sms', 'whatsapp', 'email', 'phone', 'webvoice', 'site'];
 const SURFACE_LABEL = { webchat: 'Website chat', sms: 'SMS', whatsapp: 'WhatsApp', email: 'Email', phone: 'Phone calls', webvoice: 'Website voice', site: 'Homepage search' };
 // site: the Homepage search's owner edits (name, tagline, chips, published) are saved through POST /trials/:id/site
-const READ_ONLY_KEYS = new Set(['instructions', 'version', 'sampleSet', 'site']);
+// look: the chat's look (server/look.mjs), saved through the Shopify app home (/api/shopify/look*)
+const READ_ONLY_KEYS = new Set(['instructions', 'version', 'sampleSet', 'site', 'look']);
 const MATERIAL = ['tone', 'length', 'sources', 'floor', 'purpose', 'audience', 'name'];
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
@@ -1793,7 +1795,8 @@ export function createStudio(o = {}) {
     if (r.diff.some((d) => d.field === 'sources' || d.field === 'floor')) T.questionsCache = null;
     return { ...r, prev, by };
   }
-  const publicSpec = (T) => ({ ...T.spec });
+  // the chat's look goes out without its logo's bytes (the logo is served on its own: /api/site/:id/look-logo)
+  const publicSpec = (T) => (T.spec.look?.logo ? { ...T.spec, look: { ...T.spec.look, logo: { type: T.spec.look.logo.type, v: T.spec.look.logo.v } } } : { ...T.spec });
 
   // ------------------------------------------------------------------------- files
   function rowToFile(T, r) {
@@ -6261,7 +6264,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       }
       if (url.searchParams.get('download') === '1') {
         const api = /^https?:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(url.searchParams.get('api') || '') ? url.searchParams.get('api') : selfOriginOf(req);
-        const html = siteHtml(publicSite(T.flags.site, siteEditsOf(T), { botId: T.id, trial: !T.converted }), { botId: T.id, apiBase: api, assetBase: url.searchParams.get('assets') === 'self' ? selfOriginOf(req) : undefined });
+        const html = siteHtml(publicSite(T.flags.site, siteEditsOf(T), { botId: T.id, trial: !T.converted, accent: T.spec.look?.accent }), { botId: T.id, apiBase: api, assetBase: url.searchParams.get('assets') === 'self' ? selfOriginOf(req) : undefined });
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-disposition': 'attachment; filename="add-to-homepage.html"', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
         return res.end(html);
       }
@@ -6509,7 +6512,10 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
    */
   function siteEditsOf(T) {
     const e = T.spec.site || {};
-    if (e.logo || e.noLogo || !T.spec.sampleSet || T.flags.storeLast) return e;
+    if (e.logo || e.noLogo) return e;
+    // the chat's logo (server/look.mjs) when the Homepage search has none of its own: one logo for the bot
+    if (T.spec.look?.logo) return { ...e, logo: T.spec.look.logo };
+    if (!T.spec.sampleSet || T.flags.storeLast) return e;
     const l = sampleLogoOf(T.spec.sampleSet);
     return l ? { ...e, logo: l } : e;
   }
@@ -6520,7 +6526,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     const self = selfOriginOf(req);
     const local = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(self);
     const snippet = overlaySnippet(T.id, local ? { assetBase: self, apiBase: self } : {});
-    return { snippet, site: publicSite(T.flags.site, edits, { botId: T.id, trial: !T.converted, expiresAt: new Date(T.expiresAt).toISOString() }),
+    return { snippet, site: publicSite(T.flags.site, edits, { botId: T.id, trial: !T.converted, expiresAt: new Date(T.expiresAt).toISOString(), accent: T.spec.look?.accent }),
       edits: editsView(edits), generated: T.flags.site ? { name: T.flags.site.name, tagline: T.flags.site.tagline, chips: T.flags.site.chips } : null,
       published: !!edits.published, hostedUrl: hosted, previewPath: `/site/?bot=${encodeURIComponent(T.id)}` };
   }
@@ -6533,7 +6539,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     if (!T.flags.site) { if (!had) trials.delete(id); return null; }
     if (T.expiresAt) T.expiresAt = liveExpiry(T, T.expiresAt);
     if (!T.expiresAt || T.expiresAt <= now()) return null;
-    return { site: publicSite(T.flags.site, siteEditsOf(T), { botId: id, trial: !T.converted, expiresAt: new Date(T.expiresAt).toISOString() }), published: !!T.spec.site?.published, expiresAt: T.expiresAt };
+    return { site: publicSite(T.flags.site, siteEditsOf(T), { botId: id, trial: !T.converted, expiresAt: new Date(T.expiresAt).toISOString(), accent: T.spec.look?.accent }), published: !!T.spec.site?.published, expiresAt: T.expiresAt };
   }
   /** GET /api/site/:id/logo (server/devapi.mjs): the owner's uploaded logo as bytes, or null. */
   async function siteLogoPublic(id) {
@@ -6543,6 +6549,15 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     await loadSpecDoc(T);
     if (!T.expiresAt || T.expiresAt <= now()) { if (!had) trials.delete(id); return null; }
     return siteLogo(siteEditsOf(T));
+  }
+  /** GET /api/site/:id/look-logo (server/devapi.mjs): the chat's logo (server/look.mjs) as bytes, or null. */
+  async function lookLogoPublic(id) {
+    if (!TRIAL_ID_RE.test(String(id)) || deletedTrials.has(id)) return null;
+    const had = trials.has(id);
+    const T = trialFor(id);
+    await loadSpecDoc(T);
+    if (!T.expiresAt || T.expiresAt <= now()) { if (!had) trials.delete(id); return null; }
+    return lookLogo(T.spec.look);
   }
   function shareLinkOf(req, T, origin = originOf(req)) {
     return `${origin}/?t=${encodeURIComponent(T.id)}&k=${encodeURIComponent(signRestore(T.id, T.expiresAt))}`;
@@ -6764,6 +6779,22 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       T.flags.shopify = { ...T.flags.shopify, private: !!on, privateAt: at };
       if (was !== !!on || !T.flags.shopify.privateSaved) { T.flags.shopify.privateSaved = true; await flushSpec(T); }
     },
+    /** The chat's look (server/look.mjs) as the app home's editor shows it. */
+    async look(id, { store = '' } = {}) {
+      const T = await liveBot(id);
+      if (!T) throw new StudioError(404, 'no_bot', 'Build your bot first.');
+      return lookView(T.spec.look || {}, { botId: id, store });
+    },
+    /** Saves a change to the look (validated: server/look.mjs validateLook; 400 with the field). */
+    async saveLook(id, body, { store = '' } = {}) {
+      const T = await liveBot(id);
+      if (!T) throw new StudioError(404, 'no_bot', 'Build your bot first.');
+      const next = validateLook(body, T.spec.look || {});
+      next.updatedAt = new Date(now()).toISOString();
+      T.spec = { ...T.spec, look: next };
+      await flushSpec(T);
+      return lookView(next, { botId: id, store });
+    },
     /** The app home's Try your bot: the bot's answer as its owner sees it (the developer API's public answer shape). */
     async tryAnswer(id, question) {
       if (typeof o.shopifyTry !== 'function') throw new StudioError(503, 'unavailable', 'Try your bot is not available on this server.');
@@ -6983,7 +7014,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
   }
   return { handle, close, sweep, warnExpiring, noteInstall, trials, numbers, billing, shopify, shopifyPrivate,
     /** /api/shopify/* (server/shopify.mjs): the app home, its API and the webhooks. */
-    shopifyRoute: (req, res, url, p, m) => (enabled ? shopify.route(req, res, url, p, m, { readRaw: o.readRaw }) : sendJson(res, 503, { error: { status: 503, code: 'no_store', message: 'The Shopify app needs a knowDrive store on this server.' } })), billingPaused: (flags) => billing.paused(flags), signToken, verifyToken, signRestore, noteAsk, sitePublic, siteLogoPublic,
+    shopifyRoute: (req, res, url, p, m) => (enabled ? shopify.route(req, res, url, p, m, { readRaw: o.readRaw }) : sendJson(res, 503, { error: { status: 503, code: 'no_store', message: 'The Shopify app needs a knowDrive store on this server.' } })), billingPaused: (flags) => billing.paused(flags), signToken, verifyToken, signRestore, noteAsk, sitePublic, siteLogoPublic, lookLogoPublic,
     /** The real expiry of a bot whose token, key or link was signed with `e` (an admin may have extended it since). */
     expiryOf: async (id, e) => { if (!TRIAL_ID_RE.test(String(id)) || deletedTrials.has(id)) return Number(e) || 0; const had = trials.has(id); const T = trialFor(id); await loadSpecDoc(T); const x = liveExpiry(T, e); if (!had && !T.expiresAt) trials.delete(id); return x; }, productsFor: productsForTrial,
     // a trial bot's answer on the API, AI agents, channels and the website widget (devapi): the Studio's own pipeline

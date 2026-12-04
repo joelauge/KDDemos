@@ -13,11 +13,14 @@
 //   data-sales     "off": do not look for completed orders on this site (../site/sale.js; on unless switched off)
 //   data-dev       "on": the chat shows developer details (its engine, each answer's time and source files); visitors
 //                  never see these otherwise
+// The chat's look (title, subtitle, greeting, accent and header colours, logo) comes with the same config (→ look,
+// chosen in the Shopify app home's "Chat appearance"); data-title, data-subtitle, data-greeting, data-accent and
+// data-header on the line win over it. Colours are applied as validated CSS custom properties (lib/widget.js applyLook).
 // A feature attribute left out follows the bot's saved switches (GET <api>/api/v1/channels/:bot → website), so the
 // owner can switch features on and off in the Studio without touching the page. Without data-mode and without any of
 // these attributes, a bot whose switches can't be read keeps the old behaviour (the chat bubble). Old snippets
 // (data-mode="voice", data-mode="inline", data-voice="on" in the chat) work as before.
-import { mount, ensureCss } from './widget.js';
+import { mount, ensureCss, resolveLook } from './widget.js';
 import { apiForScriptHost } from './site-config.js';
 import { rememberClickId, privacySignal } from './track.js';
 
@@ -84,15 +87,20 @@ const instanceConfig = async () => {
 const siteName = () => { try { return (document.querySelector('meta[property="og:site_name"]')?.content || '').trim().slice(0, 80); } catch { return ''; } };
 /** on/off attribute -> true/false; absent or anything else -> null (follow the bot's saved switch). */
 const flag = (v) => (v == null ? null : /^(?:on|true|1|yes)$/i.test(v) ? true : /^(?:off|false|0|no)$/i.test(v) ? false : null);
+/** The bot's public channels config (GET <api>/api/v1/channels/:bot), read once per page; null when it can't be read. */
+let configOnce = null;
+const channelConfig = () => {
+  if (!botId) return Promise.resolve(null);
+  configOnce ||= fetch(`${v1Base}/v1/channels/${encodeURIComponent(botId)}`, { credentials: 'omit' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  return configOnce;
+};
 /** The bot's saved Website switches ({ chat, voice, homepage }), or null when they can't be read. */
 const savedSwitches = async () => {
-  if (!botId) return null;
-  try {
-    const r = await fetch(`${v1Base}/v1/channels/${encodeURIComponent(botId)}`, { credentials: 'omit' });
-    const w = r.ok ? (await r.json())?.website : null;
-    return w && typeof w === 'object' ? { chat: !!w.chat, voice: !!w.voice, homepage: !!w.homepage } : null;
-  } catch { return null; }
+  const w = (await channelConfig())?.website;
+  return w && typeof w === 'object' ? { chat: !!w.chat, voice: !!w.voice, homepage: !!w.homepage } : null;
 };
+/** The chat's look: the bot's saved one with this line's data-* attributes on top (lib/widget.js resolveLook). */
+const savedLook = async () => resolveLook((await channelConfig())?.look || null, { title: d.title, subtitle: d.subtitle, greeting: d.greeting, accent: d.accent, header: d.header }, apiRoot);
 
 // data-mode="voice": the web voice assistant: a round button in the bot's orb colour that opens voice mode (the
 // audio-reactive orb, lib/voice-launcher.js). data-bot (or data-instance) names the bot, data-key a trial key when the bot
@@ -112,7 +120,7 @@ const startVoice = async () => {
 };
 const startChat = async ({ voice = null } = {}) => {
   ensureCss(d.css || new URL('./knowbot.css', me).href);
-  const inst = await instanceConfig();
+  const [inst, look] = await Promise.all([instanceConfig(), savedLook()]);
   window.knowbot = mount(d.mode || 'widget', d.target || null, {
     apiBase,
     voice: voice && voice.bot ? voice : undefined,
@@ -124,11 +132,12 @@ const startChat = async ({ voice = null } = {}) => {
     guards: inst?.guards,
     // the business's name: the page's own og:site_name (a Shopify theme prints the store's name there) before the
     // page title, which on a product page is "<product> – <store>"
-    persona: { name: d.name || inst?.botName || 'KnowBot', org: d.org || inst?.org || inst?.name || siteName() || document.title || 'this organization' },
+    persona: { name: d.name || look.title || inst?.botName || 'KnowBot', org: d.org || inst?.org || inst?.name || siteName() || document.title || 'this organization' },
     dev: flag(d.dev) === true,
-    title: d.title,
-    subtitle: d.subtitle || inst?.subtitle || undefined,
-    greeting: d.greeting || inst?.greeting || undefined,
+    title: look.title || undefined,
+    subtitle: look.subtitle || inst?.subtitle || undefined,
+    greeting: look.greeting || inst?.greeting || undefined,
+    look,
     starters: d.starters ? d.starters.split('|').map((s) => s.trim()).filter(Boolean) : inst?.starters || [],
     open: d.open === 'true',
     position: d.position,
@@ -170,7 +179,7 @@ const start = async () => {
   else if (want.voice) {
     const { mountVoiceLauncher } = await import('./voice-launcher.js');
     window.knowbotVoice = mountVoiceLauncher(d.target || null, { apiBase: v1Base, bot: botId || '', key: d.key || undefined, orb: d.orb || undefined,
-      name: d.name || 'KnowBot', position: d.position, open: d.open === 'true', endpoint: d.endpoint || undefined });
+      name: d.name || (await savedLook()).title || 'KnowBot', position: d.position, open: d.open === 'true', endpoint: d.endpoint || undefined });
   }
   if (want.homepage) startHomepage();
 };
