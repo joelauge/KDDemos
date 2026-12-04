@@ -31,7 +31,7 @@ git fetch -q origin knowbot
 [ "$(git rev-parse knowbot)" = "$(git rev-parse origin/knowbot)" ] || die "knowbot is not equal to origin/knowbot; push or pull first"
 
 SHA=$(git rev-parse --short=7 knowbot)
-say "Splitting knowbot/ at $SHA…"
+say "Splitting knowbot/ at ${SHA}…"
 SPLIT=$(git subtree split --prefix=knowbot knowbot 2>/dev/null)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
