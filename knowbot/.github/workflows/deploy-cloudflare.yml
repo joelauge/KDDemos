@@ -79,6 +79,7 @@ jobs:
           KNOWBOT_SHOPIFY_CLIENT_SECRET: ${{ secrets.KNOWBOT_SHOPIFY_CLIENT_SECRET }}
           KNOWBOT_SHOPIFY_PARTNER_ORG_ID: ${{ secrets.KNOWBOT_SHOPIFY_PARTNER_ORG_ID }}
           KNOWBOT_SHOPIFY_PARTNER_TOKEN: ${{ secrets.KNOWBOT_SHOPIFY_PARTNER_TOKEN }}
+          KNOWBOT_SHOPIFY_APP_GID: ${{ secrets.KNOWBOT_SHOPIFY_APP_GID }}
           KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID: ${{ secrets.KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID }}
           KNOWBOT_SHOPIFY_EVENTS_CLIENT_SECRET: ${{ secrets.KNOWBOT_SHOPIFY_EVENTS_CLIENT_SECRET }}
         run: |
@@ -101,6 +102,10 @@ jobs:
             if [ -n "$KNOWBOT_SHOPIFY_PARTNER_ORG_ID" ] && [ -n "$KNOWBOT_SHOPIFY_PARTNER_TOKEN" ]; then
               printf '%s' "$KNOWBOT_SHOPIFY_PARTNER_ORG_ID" | npx wrangler secret put KNOWBOT_SHOPIFY_PARTNER_ORG_ID
               printf '%s' "$KNOWBOT_SHOPIFY_PARTNER_TOKEN" | npx wrangler secret put KNOWBOT_SHOPIFY_PARTNER_TOKEN
+              # the app's Partner API id (gid://partners/App/…): without it the plan is read from the Admin API, which
+              # cannot see the "KnowBot + Phone" plan's usage meters, so phone numbers would never open
+              if [ -n "$KNOWBOT_SHOPIFY_APP_GID" ]; then printf '%s' "$KNOWBOT_SHOPIFY_APP_GID" | npx wrangler secret put KNOWBOT_SHOPIFY_APP_GID
+              else echo "::warning::KNOWBOT_SHOPIFY_APP_GID not set; merchants' plans are read from the Admin API and phone numbers stay closed"; fi
             else echo "::notice::KNOWBOT_SHOPIFY_PARTNER_ORG_ID / KNOWBOT_SHOPIFY_PARTNER_TOKEN not set; merchants' Shopify plans are read from the Admin API (development fallback)"; fi
             if [ -n "$KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID" ] && [ -n "$KNOWBOT_SHOPIFY_EVENTS_CLIENT_SECRET" ]; then
               printf '%s' "$KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID" | npx wrangler secret put KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID
