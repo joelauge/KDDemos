@@ -252,6 +252,8 @@ export function deriveStage(row) {
   return 'uploaded';
 }
 const TERMINAL = new Set(['ready', 'failed']);
+// why an added answer (server/shopifyqs.mjs) could not be learned, in the app home's words
+const ANSWER_FAIL = { no_text: 'It had no text your bot could read.', timeout: 'Learning it took too long.', too_large: 'It is too long to learn.', upstream: 'Something went wrong while learning it.' };
 const STAGE_ORDER = ['uploaded', 'extracted', 'chunked', 'atomized', 'vectorizing', 'ready'];
 
 // ------------------------------------------------------------------------------------------- hits
@@ -6858,6 +6860,25 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       kickPoller(T);
       log(`[shopify] ${T.id}: answer added (${qid})`);
       return { fileId: file.id, name: file.name };
+    },
+    /**
+     * Where each added answer's file is in KnowDrive's pipeline (the Studio's own stages, rowToFile): learning while it
+     * is uploaded, read, chunked or vectorized; ready once it is searchable; failed with a short reason. One listing of
+     * the bot's files serves every answer (refreshRows: shared with the Studio's poller, at most maxAgeMs old), and only
+     * this bot's answer files are looked at. → { [fileId]: { stage: 'learning'|'ready'|'failed', reason? } }
+     */
+    async answerStages(id, { maxAgeMs = 2000 } = {}) {
+      const T = await liveBot(id);
+      if (!T) return {};
+      const rows = (await refreshRows(T, { maxAgeMs })).filter((r) => (r.tags || []).includes('source:shopify-faq'));
+      const out = {};
+      for (const r of rows) {
+        const f = rowToFile(T, r);
+        if (f.stage === 'ready') out[r.id] = { stage: 'ready' };
+        else if (f.stage === 'failed') out[r.id] = { stage: 'failed', reason: ANSWER_FAIL[f.error?.code] || ANSWER_FAIL.upstream };
+        else out[r.id] = { stage: 'learning' };
+      }
+      return out;
     },
     /** An approved answer edited: a new version of its file in place (Manage files' replaceRow). Gone → added again. */
     async replaceAnswer(id, fileId, { qid, markdown }) {

@@ -922,7 +922,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
   /**
    * POST /api/shopify/try {question}: the app home's Try your bot. Authenticated by the Shopify ID token (never the
    * bot's public chat), so it works while the store has its password. 30 questions a minute per shop.
-   * → the public answer shape of POST /v1/bots/:id/web (answer, refused, citations, products…)
+   * → the public answer shape of POST /v1/bots/:id/web (answer, refused, citations, products…), and learning: true when
+   *   the question is one the merchant added an answer to that the bot is still learning
    */
   async function tryBot(req, body) {
     const a = authed(req);
@@ -931,7 +932,10 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     if (!question || question.length > 1000) fail(400, 'bad_request', 'Ask a question (up to 1,000 characters).');
     const rec = await state.get(a.shop);
     if (!rec?.botId || rec.uninstalledAt || !(await bots.exists(rec.botId))) fail(404, 'no_bot', 'Build your bot first.');
-    return bots.tryAnswer(rec.botId, question);
+    const answer = await bots.tryAnswer(rec.botId, question);
+    // the merchant asks a question whose added answer is still being learned: the app home says so under the answer
+    const learning = await questions.learningFor(a.shop, question).catch(() => false);
+    return learning ? { ...answer, learning: true } : answer;
   }
   async function studio(req) {
     const a = authed(req);

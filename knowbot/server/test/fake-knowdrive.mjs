@@ -17,6 +17,8 @@
 //   stages grow with bytes and atoms, and blocks over MAX_ATOM chars are split at line/sentence boundaries.)
 //   A file containing FAIL_NO_TEXT ends status:'error', last_error:'no text layer found'.
 //   A file containing STALL stays text_extracted forever.
+//   hold(re) / release(): files whose path matches wait in 'pending' until released.
+//   failNext.process = { n, match? }: the next n ingested files (whose path matches the RegExp) end status:'error' when read.
 // Search deliberately IGNORES `filter` and always adds one production hit tagged bucket:ugm, so the caller's own
 // tag enforcement is what keeps results in scope.
 //
@@ -306,7 +308,8 @@ export async function startFakeKnowDrive({ speed = 1, fixtures = [], latencyMs =
   const files = new Map();
   const calls = [];
   const timers = new Set();
-  const failNext = { search: 0, ingest: 0, list: 0 };
+  const failNext = { search: 0, ingest: 0, list: 0, process: null };
+  const held = { re: null, queue: [] };
   let seq = 0;
   const later = (ms, fn) => { const t = setTimeout(() => { timers.delete(t); fn(); }, Math.max(0, ms / speed)); timers.add(t); };
 
@@ -330,6 +333,9 @@ export async function startFakeKnowDrive({ speed = 1, fixtures = [], latencyMs =
       return f;
     }
     const failNoText = f.text.includes('FAIL_NO_TEXT') || (!atoms.length && !/json/.test(mime));
+    // failNext.process: the next files whose path matches (all files without a pattern) end in error while being read
+    const fp = failNext.process;
+    const failProcess = fp && fp.n > 0 && (!fp.match || fp.match.test(String(path || ''))) ? (fp.n--, true) : false;
     // knowDrive works through a queue: a file that arrives while others are extracting starts a little later
     const queued = [...files.values()].filter((x) => x !== f && x.store === store && x.phase === 'pending' && x.status === 'in_progress').length;
     // fixer r4: two lanes, like the real pipeline's parallel workers. Files arriving together run in pairs (the second
@@ -344,9 +350,10 @@ export async function startFakeKnowDrive({ speed = 1, fixtures = [], latencyMs =
     const tExtract = 600 + Math.round(1500 * mb), tChunk = 600 + Math.round(800 * mb), tAtoms = 400 + Math.round(atoms.length * 0.2);
     const vSteps = Math.max(4, Math.min(12, Math.ceil(atoms.length / 400)));
     const tVec = Math.max(400, Math.round((1600 + atoms.length * 2.5) / vSteps));
-    later(tExtract + Math.floor(q / 2) * pairGap + (q % 2) * 400, () => {
+    const begin = () => later(tExtract + Math.floor(q / 2) * pairGap + (q % 2) * 400, () => {
       if (!files.has(id)) return;
       if (failNoText) { Object.assign(f, { status: 'error', phase: 'error', last_error: 'no text layer found' }); touch(); return; }
+      if (failProcess) { Object.assign(f, { status: 'error', phase: 'error', last_error: 'processing failed (injected)' }); touch(); return; }
       f.phase = 'text_extracted'; touch();
       if (f.text.includes('STALL')) return;
       later(tChunk, () => {
@@ -365,6 +372,8 @@ export async function startFakeKnowDrive({ speed = 1, fixtures = [], latencyMs =
         });
       });
     });
+    // hold(re): files whose path matches wait in 'pending' until release() (a test can show the learning state)
+    if (held.re && held.re.test(String(path || ''))) held.queue.push(begin); else begin();
     return f;
   }
 
@@ -792,6 +801,10 @@ ${signup ? '<button id="kd-create" name="action" value="create">Create account</
   const port = srv.address().port;
   return {
     url: `http://${host}:${port}`, port, calls, files, failNext, auth,
+    /** Files whose store path matches re stay pending (learning) until release(). */
+    hold: (re) => { held.re = re; },
+    /** Lets every held file through the pipeline, and stops holding. */
+    release: () => { held.re = null; const q = held.queue.splice(0); for (const go of q) go(); return q.length; },
     /** Pins the store record's `progress` block (undefined = derive it from the files). */
     setProgress(v) { progressOverride = v; },
     /** Adds a delay to every request from now on (slow-store tests). */

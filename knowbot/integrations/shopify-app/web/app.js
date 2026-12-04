@@ -14,7 +14,9 @@
 //      the questions, run them (live, cancellable, resumable), then review: Not found items with a suggested answer to
 //      complete (every [blank] filled before Approve), Answered items (Looks right, or Write a better answer), bulk
 //      approve with a confirmed count, Skip, Edit question, the audit trail, Undo. The merchant's own answers are in the
-//      same list: under Answered (tagged "Added by you") and under their own "Added by you" filter, each with Edit and Remove
+//      same list: under Answered (tagged "Added by you") and under their own "Added by you" filter, each with Edit and Remove.
+//      An added answer is usable only once KnowDrive has learned its file: each one shows Learning (polled every 3 s while
+//      any is learning, paused while the tab is hidden), Ready, or Couldn't be learned (the reason, and Retry)
 //   5. Chat appearance (GET/PUT look, POST/DELETE look/logo, POST look/brand): the chat's title, subtitle, greeting,
 //      accent and header colours and logo, with a live preview of the store's chat bubble and contrast warnings
 //      (./look.js is lib/look.js: the same colour rules as the storefront's bubble); Save, Reset to defaults, and "Use my
@@ -408,6 +410,7 @@ async function ask(question) {
       // the products first (each card opens its product page), then the answer's text, then its sources
       refused ? null : productRow(j.products),
       richText(String(j.answer || '')),
+      j.learning ? el('p', { class: 'kb-learn-note kb-a-learn' }, el('span', { class: 'kb-pulse-dot', 'aria-hidden': 'true' }), el('span', { text: 'Your answer to this is still being learned.' })) : null,
       ...(cites.length ? [el('ol', { class: 'kb-srcs', 'aria-label': 'Sources' }, ...cites.slice(0, 6).map((c, i) => {
         const t = `${c.title || c.file || 'Source'}${c.section ? `, "${c.section}"` : ''}`;
         return el('li', {}, el('span', { class: 'kb-n', text: String(c.n || i + 1) }), c.url ? el('a', { href: c.url, target: '_blank', rel: 'noopener', text: t }) : el('span', { class: 'kb-s-t', text: t }));
@@ -430,6 +433,15 @@ let qs = null, qsFilter = null, qsSearch = '', qsShown = 25, qsTimer = null, qsB
 const qsEdits = new Map();    // item id -> the text in its editor (kept across re-renders)
 const qsOpen = new Set();     // item ids whose editor is open (Write a better answer, Edit)
 const qsAskOpen = new Set();  // item ids whose question editor is open
+/** " · 3 ready, 2 learning" (and any that couldn't be learned) for the summary line. */
+function qsAddedText(ad) {
+  if (!ad?.total) return '';
+  const parts = [];
+  if (ad.ready) parts.push(`${fmt(ad.ready)} ready`);
+  if (ad.learning) parts.push(`${fmt(ad.learning)} learning`);
+  if (ad.failed) parts.push(`${fmt(ad.failed)} couldn't be learned`);
+  return parts.length ? ` · ${parts.join(', ')}` : '';
+}
 function qsSummaryText(sm) {
   // the same count as the Answered tab: the bot's answers and the merchant's added ones
   const parts = [`${fmt((sm.answered || 0) + (sm.approved || 0))} answered`, `${fmt(sm.notFound)} to review`];
@@ -447,7 +459,58 @@ function qsApply(v, { full = true } = {}) {
   qsRender();
   clearTimeout(qsTimer);
   if (qs.state === 'running') qsTimer = setTimeout(qsPoll, 2000);
+  else qsLearnSoon();
 }
+// ---- learning: the added answers' stages, every 3 s while any is learning (paused while the tab is hidden)
+const QS_LEARN_MS = 3000;
+const qsLearning = () => (qs?.summary?.added?.learning || 0) > 0;
+function qsLearnSoon() {
+  clearTimeout(qsTimer);
+  qsTimer = null;
+  if (!qs || qs.state === 'running' || !qsLearning() || document.hidden) return;
+  qsTimer = setTimeout(qsLearnPoll, QS_LEARN_MS);
+}
+async function qsLearnPoll() {
+  qsTimer = null;
+  if (document.hidden || !qs) return;
+  let v;
+  try { v = await call('questions?brief=1', { method: 'GET' }); }
+  catch { qsTimer = setTimeout(qsLearnPoll, QS_LEARN_MS * 2); return; }
+  if (v.state === 'running') return qsApply(v, { full: false });
+  qsMergeAdded(v);
+}
+/** A brief view's added answers (their stages) folded into the review, keeping what the merchant is typing. */
+function qsMergeAdded(v) {
+  const by = new Map((v.added || []).map((a) => [a.id, a]));
+  const was = new Map((qs.items || []).map((x) => [x.id, x.ingest?.stage || null]));
+  const ready = [], failed = [];
+  const items = (qs.items || []).map((x) => {
+    const a = by.get(x.id);
+    if (!a || x.status !== 'approved') return x;
+    const before = was.get(x.id), now = a.ingest?.stage || null;
+    if (before === 'learning' && now === 'ready') ready.push(x);
+    if (before === 'learning' && now === 'failed') failed.push(x);
+    return { ...x, ingest: a.ingest, check: a.check };
+  });
+  const changed = JSON.stringify(items.map((x) => x.ingest)) !== JSON.stringify((qs.items || []).map((x) => x.ingest)) || JSON.stringify(v.summary?.added) !== JSON.stringify(qs.summary?.added);
+  qs = { ...qs, ...v, items, categories: qs.categories, setup: qs.setup };
+  if (changed) keepFocus(() => qsRender());
+  if (ready.length === 1) announce(`Ready: your bot can use your answer to "${ready[0].q}".`);
+  else if (ready.length > 1) announce(`${fmt(ready.length)} of your answers are ready. Your bot can use them.`);
+  if (failed.length) announce(failed.length === 1 ? `Your answer to "${failed[0].q}" couldn't be learned. Retry it.` : `${fmt(failed.length)} of your answers couldn't be learned. Retry them.`);
+  qsLearnSoon();
+}
+/** Re-render without losing the merchant's place: the focused field (by id) gets its focus and caret back. */
+function keepFocus(fn) {
+  const a = document.activeElement;
+  const id = a && a !== document.body ? a.id : null;
+  const sel = a && 'selectionStart' in a ? [a.selectionStart, a.selectionEnd] : null;
+  fn();
+  if (!id) return;
+  const n = $(id);
+  if (n && n !== document.activeElement) { n.focus({ preventScroll: true }); if (sel) try { n.setSelectionRange(sel[0], sel[1]); } catch { /* not a text field */ } }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && qs && !qsTimer && qs.state !== 'running' && qsLearning()) qsLearnPoll(); });
 async function qsPoll() {
   if (document.hidden) { qsTimer = setTimeout(qsPoll, 2000); return; }
   try {
@@ -545,15 +608,18 @@ function qsRenderReview() {
   if (!qsFilter) qsFilter = sm.notFound ? 'not_found' : 'answered';
   // the merchant's own answers answer their questions now: Answered lists them too (tagged), and "Added by you" only them
   const counts = { not_found: sm.notFound, answered: sm.answered + sm.approved, approved: sm.approved, skipped: sm.skipped };
+  const ad = sm.added || null;
   $('kb-qs-tabs').replaceChildren(...QS_FILTERS.map(([k, label]) => {
-    const b = el('button', { type: 'button', class: 'kb-tab', 'aria-pressed': String(qsFilter === k) }, label, el('span', { class: 'kb-tab-n kb-mono', text: fmt(counts[k] || 0) }));
+    // "Added by you" also says how many are still being learned
+    const learn = k === 'approved' && ad?.learning ? el('span', { class: 'kb-tab-learn', id: 'kb-qs-tab-learn' }, el('span', { class: 'kb-pulse-dot', 'aria-hidden': 'true' }), `${fmt(ad.learning)} learning`) : null;
+    const b = el('button', { type: 'button', class: 'kb-tab', 'aria-pressed': String(qsFilter === k) }, label, el('span', { class: 'kb-tab-n kb-mono', text: fmt(counts[k] || 0) }), learn);
     b.addEventListener('click', () => qsSetFilter(k));
     return b;
   }));
   // a short pointer to the merchant's own answers (the list itself is the review below)
   const mine = $('kb-qs-mine');
   mine.hidden = !sm.approved || qsFilter === 'approved';
-  $('kb-qs-mine-t').textContent = `${fmt(sm.approved)} ${sm.approved === 1 ? 'answer' : 'answers'} added by you`;
+  $('kb-qs-mine-t').textContent = `${fmt(sm.approved)} ${sm.approved === 1 ? 'answer' : 'answers'} added by you${qsAddedText(ad)}`;
   const st = qs.run?.state;
   const stopped = $('kb-qs-stopped');
   stopped.textContent = st === 'cancelled' ? `The check was cancelled after ${fmt(qs.run.done)} of ${fmt(qs.run.total)} questions. Run it again to ask the rest.` : st === 'error' ? (qs.run.error?.message || 'The check stopped.') : `${qsSummaryText(sm)}.`;
@@ -658,6 +724,14 @@ function qsPreview(it) {
   const t = it.status === 'approved' ? it.file?.text : it.status === 'answered' ? plain(it.answer?.text) : qsEdits.get(it.id) ?? it.draft?.text ?? plain(it.answer?.text);
   return String(t || '').replace(/\s+/g, ' ').trim();
 }
+/** An added answer's chip: Added by you · Learning / Ready, or Couldn't be learned. */
+function qsAddedChip(it) {
+  const st = it.ingest?.stage;
+  if (st === 'learning') return el('span', { class: 'kb-chip kb-chip-sm is-live', id: `kb-qst-${it.id}` }, el('span', { class: 'kb-pulse-dot', 'aria-hidden': 'true' }), 'Added by you · Learning');
+  if (st === 'ready') return el('span', { class: 'kb-chip kb-chip-sm is-done', id: `kb-qst-${it.id}` }, 'Added by you · Ready');
+  if (st === 'failed') return el('span', { class: 'kb-chip kb-chip-sm is-bad', id: `kb-qst-${it.id}`, text: "Couldn't be learned" });
+  return el('span', { class: 'kb-chip kb-chip-sm is-mine', id: `kb-qst-${it.id}`, text: 'Added by you' });
+}
 function qsItem(it) {
   const [stLabel, stCls] = QS_STATUS[it.status] || ['', ''];
   const open = qsOpenId === it.id;
@@ -669,7 +743,7 @@ function qsItem(it) {
       it.custom ? el('span', { class: 'kb-chip kb-chip-sm', text: 'Your question' }) : null,
       it.decision === 'ok' ? el('span', { class: 'kb-chip kb-chip-sm is-done', text: 'Looks right' }) : null,
       nb ? el('span', { class: 'kb-chip kb-chip-sm is-draft', text: `${nb} ${nb === 1 ? 'blank' : 'blanks'}` }) : null,
-      el('span', { class: `kb-chip kb-chip-sm ${stCls}`, text: stLabel })),
+      it.status === 'approved' ? qsAddedChip(it) : el('span', { class: `kb-chip kb-chip-sm ${stCls}`, text: stLabel })),
     el('span', { class: 'kb-qrow-caret', 'aria-hidden': 'true' }));
   row.addEventListener('click', () => qsToggle(it.id, { focus: 'row' }));
   const wrap = el('div', { class: `kb-qi is-${it.status}${open ? ' is-open' : ''}`, id: `kb-qi-${it.id}` }, row);
@@ -730,11 +804,30 @@ function approvedBody(it, { where = 'review' } = {}) {
     out.push(ed.node, el('div', { class: 'kb-row kb-row-sm' }, save, btn('Cancel', 'kb-btn kb-btn-2', () => { qsOpen.delete(key); qsEdits.delete(key); qsRender(); })));
   } else {
     out.push(el('p', { class: 'kb-qa-text', text }));
-    if ((it.check || null) === 'not_found') out.push(el('p', { class: 'kb-note is-todo-note', text: 'On the last check your bot did not use this answer yet. It may still be learning it.' }));
-    out.push(el('div', { class: 'kb-row kb-row-sm' }, btn('Edit', 'kb-btn kb-btn-2', () => { qsOpen.add(key); qsRender(); $(`kb-qa-${where}-${it.id}`)?.focus(); }, { 'aria-label': `Edit the answer: ${it.q}` }),
+    const learn = qsLearnNote(it);
+    if (learn) out.push(learn);
+    const st = it.ingest?.stage;
+    out.push(el('div', { class: 'kb-row kb-row-sm' },
+      st === 'failed' ? btn('Retry', 'kb-btn', (b) => qsAct(it, { action: 'retry' }, b, { busy: 'Retrying…' }), { 'aria-label': `Retry learning: ${it.q}`, id: `kb-qretry-${it.id}` }) : null,
+      btn('Edit', 'kb-btn kb-btn-2', () => { qsOpen.add(key); qsRender(); $(`kb-qa-${where}-${it.id}`)?.focus(); }, { 'aria-label': `Edit the answer: ${it.q}` }),
       btn('Remove from your bot', 'kb-link-btn is-bad', (b) => qsAct(it, { action: 'remove' }, b, { busy: 'Removing…', done: 'remove' }), { 'aria-label': `Remove from your bot: ${it.q}` })));
   }
   return out;
+}
+/** Where an added answer is: learning (with how long), ready (and whether the last check used it), or couldn't be learned. */
+function qsLearnNote(it) {
+  const st = it.ingest?.stage;
+  const id = `kb-qin-${it.id}`;
+  if (st === 'learning') {
+    // an edit is a new version of the file: the earlier one is gone at once, so the bot waits for this one
+    const again = ['edited', 'undo (edit)', 'question edited', 'learning retried'].includes(it.audit?.at(-1)?.action);
+    return el('p', { class: 'kb-learn-note', id }, el('span', { class: 'kb-pulse-dot', 'aria-hidden': 'true' }),
+      el('span', { text: again ? 'Your bot can use this version once it\'s learned (usually in a moment).' : 'Your bot can use this answer once it\'s learned (usually in a moment).' }));
+  }
+  if (st === 'failed') return el('p', { class: 'kb-learn-note is-bad', id }, el('b', { text: "Couldn't be learned. " }), `${it.ingest.reason || 'Something went wrong while learning it.'} Retry to learn it again.`);
+  if (st === 'ready' && it.check === 'not_found') return el('p', { class: 'kb-note is-todo-note', id, text: "Ready, but your bot didn't use it for this question on the last check. Try rewording the question or answer." });
+  if (st === 'ready') return el('p', { class: 'kb-learn-note is-done', id }, el('span', { class: 'kb-learn-check', 'aria-hidden': 'true' }), el('span', { text: 'Ready. Your bot uses this answer.' }));
+  return null;
 }
 async function qsAct(it, body, b, { busy = null, after = null } = {}) {
   if (b) { b.disabled = true; if (busy) { b.dataset.label = b.textContent; b.textContent = busy; } }
@@ -754,8 +847,8 @@ async function qsAct(it, body, b, { busy = null, after = null } = {}) {
     if (!items.some((x) => x.id === j.item.id)) items.push(j.item);
     qsApply({ ...qs, ...j, items }, { full: true });
     if (qsFocusNext) { const n = qsFocusNext; qsFocusNext = null; const r = $(`kb-qr-${n}`); r?.focus(); r?.scrollIntoView({ block: 'nearest' }); }
-    if (['approve', 'remove'].includes(body.action)) qsStatusSoon();
-    const msg = { approve: 'Added to your bot.', remove: 'Removed from your bot.', skip: 'Skipped.', unskip: 'Back in the list.', ok: 'Marked as right.', edit_question: 'Asked again.' }[body.action];
+    if (['approve', 'remove', 'retry'].includes(body.action)) qsStatusSoon();
+    const msg = { approve: 'Added. Your bot is learning it.', remove: 'Removed from your bot.', skip: 'Skipped.', unskip: 'Back in the list.', ok: 'Marked as right.', edit_question: 'Asked again.', retry: 'Learning it again.' }[body.action];
     if (msg) announce(msg);
     say('');
   } catch (e) {
@@ -782,7 +875,7 @@ async function qsBulk(body, b) {
 $('kb-qs-approve-all').addEventListener('click', () => {
   const n = qs.summary.clean;
   $('kb-qs-confirm-t').textContent = `Add ${fmt(n)} ${n === 1 ? 'answer' : 'answers'} to your bot?`;
-  $('kb-qs-confirm-p').textContent = `The ${fmt(n)} suggested ${n === 1 ? 'answer' : 'answers'} with no blanks left ${n === 1 ? 'is' : 'are'} added as ${n === 1 ? 'it is' : 'they are'}. Your bot answers from ${n === 1 ? 'it' : 'them'} right away. You can edit or remove ${n === 1 ? 'it' : 'each one'} later.`;
+  $('kb-qs-confirm-p').textContent = `The ${fmt(n)} suggested ${n === 1 ? 'answer' : 'answers'} with no blanks left ${n === 1 ? 'is' : 'are'} added as ${n === 1 ? 'it is' : 'they are'}. Your bot can use ${n === 1 ? 'it' : 'them'} once ${n === 1 ? 'it\'s' : 'they\'re'} learned (usually in a moment). You can edit or remove ${n === 1 ? 'it' : 'each one'} later.`;
   $('kb-qs-confirm-go').textContent = `Add ${fmt(n)} ${n === 1 ? 'answer' : 'answers'}`;
   $('kb-qs-confirm').hidden = false;
   $('kb-qs-confirm-go').focus();

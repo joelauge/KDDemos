@@ -315,6 +315,16 @@ textarea:focus-visible, .kb-input:focus-visible, .kb-tab:focus-visible, .kb-link
 .kb-hist b { color: var(--strong); font-weight: 600; }
 .kb-empty-note { margin: 16px 0 0; padding: 14px; border: 1px dashed var(--line-2); border-radius: 12px; color: var(--muted); text-align: center; }
 .kb-note.is-todo-note { margin: 0; color: var(--warn); }
+/* an added answer's learning stage (KnowDrive learns its file before the bot can use it) */
+.kb-chip .kb-pulse-dot { width: 6px; height: 6px; }
+.kb-learn-note { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 13px; color: var(--text); }
+.kb-learn-note .kb-pulse-dot { align-self: center; }
+.kb-learn-note.is-done { color: var(--good); }
+.kb-learn-note.is-bad { display: block; color: var(--bad); }
+.kb-learn-note.is-bad b { font-weight: 600; }
+.kb-learn-check { flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+.kb-a-learn { margin: 8px 0 0; }
+.kb-tab-learn { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--accent-2); }
 .kb-undo { position: sticky; bottom: 12px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 14px 0 0; padding: 10px 14px; border-radius: 12px; background: var(--strong); color: var(--bg); box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
 .kb-undo span { min-width: 0; overflow-wrap: anywhere; }
 .kb-undo .kb-link-btn { color: var(--bg); }

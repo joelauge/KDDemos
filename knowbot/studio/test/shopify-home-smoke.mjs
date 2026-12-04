@@ -431,8 +431,11 @@ try {
     const pressed = () => Q.page.evaluate(() => [...document.querySelectorAll('#kb-qs-tabs .kb-tab')].find((b) => b.getAttribute('aria-pressed') === 'true')?.firstChild.textContent);
     const qText = await Q.page.locator(`#kb-qr-${qid} .kb-qi-q`).innerText();
     const ans0 = await tabN('Answered');
+    // KnowDrive holds the answer's file in its queue for now: the app home shows it as learning until it is learned
+    dev.kd.hold(/\/answers\//);
     await approveBtn.click();
-    check('approved: Undo, and a pointer "1 answer added by you · Show them"', await waitFor(Q.page, () => !document.getElementById('kb-qs-undo').hidden && !document.getElementById('kb-qs-mine').hidden && document.getElementById('kb-qs-mine-t').textContent === '1 answer added by you', null, 15000), await text(Q.page, '#kb-qs-mine').catch(() => ''));
+    check('approved: Undo, and a pointer "1 answer added by you · 1 learning · Show them"', await waitFor(Q.page, () => !document.getElementById('kb-qs-undo').hidden && !document.getElementById('kb-qs-mine').hidden && document.getElementById('kb-qs-mine-t').textContent === '1 answer added by you · 1 learning', null, 15000), await text(Q.page, '#kb-qs-mine').catch(() => ''));
+    check('the "Added by you" tab shows how many are learning', (await text(Q.page, '#kb-qs-tab-learn').catch(() => '')) === '1 learning');
     check('no separate full list of added answers', await Q.page.locator('#kb-added, .kb-added').count() === 0);
     check('the filters: Not found, Answered, Added by you, Skipped', JSON.stringify(await Q.page.evaluate(() => [...document.querySelectorAll('#kb-qs-tabs .kb-tab')].map((b) => b.firstChild.textContent))) === JSON.stringify(['Not found', 'Answered', 'Added by you', 'Skipped']));
     const n1 = [await tabN('Added by you'), await tabN('Answered')];
@@ -448,10 +451,33 @@ try {
     await Q.page.locator(`#kb-qi-${qid} button`, { hasText: 'Approve and add to your bot' }).click();
     await waitFor(Q.page, () => !document.getElementById('kb-qs-mine').hidden, null, 15000);
     await Q.page.locator('#kb-qs-mine-go').click();
+    const briefs = [];
+    Q.page.on('request', (r) => { if (/\/questions\?brief=1$/.test(r.url())) briefs.push(Date.now()); });
     check('"Show them" switches to "Added by you" and focuses the list', await waitFor(Q.page, () => [...document.querySelectorAll('#kb-qs-tabs .kb-tab')].find((b) => b.getAttribute('aria-pressed') === 'true')?.firstChild.textContent === 'Added by you' && !!document.activeElement?.closest('#kb-qs-list'), null, 5000), await pressed());
-    check('"Added by you" lists only the merchant\'s answers, each tagged "Added by you"', await Q.page.evaluate((id) => { const rows = [...document.querySelectorAll('#kb-qs-list .kb-qi')]; return rows.length === 1 && rows[0].id === `kb-qi-${id}` && rows[0].querySelector('.kb-chip.is-mine')?.textContent === 'Added by you'; }, qid));
+    check('"Added by you" lists only the merchant\'s answers, each tagged "Added by you · Learning" with a live dot', await Q.page.evaluate((id) => { const rows = [...document.querySelectorAll('#kb-qs-list .kb-qi')]; const c = rows[0]?.querySelector(`#kb-qst-${id}`); return rows.length === 1 && rows[0].id === `kb-qi-${id}` && c?.textContent === 'Added by you · Learning' && c.classList.contains('is-live') && !!c.querySelector('.kb-pulse-dot'); }, qid));
     check('the pointer hides while its filter is on', await Q.page.locator('#kb-qs-mine').isHidden());
     const addedRow = Q.page.locator(`#kb-qr-${qid}`);
+    // learning: the row open, what it means, then Ready without a reload
+    await addedRow.click();
+    const learnNote = await text(Q.page, `#kb-qin-${qid}`).catch(() => '');
+    check('learning: "Your bot can use this answer once it\'s learned (usually in a moment)."', learnNote === 'Your bot can use this answer once it\'s learned (usually in a moment).', learnNote);
+    check('learning: no "did not use this answer yet" guess', !/did not use this answer/.test(await text(Q.page, `#kb-qi-${qid}`)));
+    await axe(Q.page, 'added answer learning, light');
+    await hygiene(Q.page, 'added answer learning');
+    await Q.page.locator(`#kb-qi-${qid}`).screenshot({ path: path.join(SHOTS, '7-check-added-learning-desktop.png') });
+    await Q.page.locator('#kb-qs').screenshot({ path: path.join(SHOTS, '7-check-added-learning-list-desktop.png') });
+    await sleep(7000);
+    check('polling every ~3 s while an answer is learning', briefs.length >= 2, String(briefs.length));
+    dev.kd.release();
+    check('ready without a reload: "Added by you · Ready", the tab\'s learning count goes', await waitFor(Q.page, (id) => document.getElementById(`kb-qst-${id}`)?.textContent === 'Added by you · Ready' && !document.getElementById('kb-qs-tab-learn'), qid, 20000), await text(Q.page, `#kb-qst-${qid}`).catch(() => ''));
+    check('ready: "Ready. Your bot uses this answer."', (await text(Q.page, `#kb-qin-${qid}`).catch(() => '')) === 'Ready. Your bot uses this answer.');
+    check('ready: announced to screen readers', /^Ready: your bot can use your answer to /.test(await Q.page.evaluate(() => document.getElementById('kb-live').textContent)), await Q.page.evaluate(() => document.getElementById('kb-live').textContent));
+    await axe(Q.page, 'added answer ready, light');
+    await Q.page.locator(`#kb-qi-${qid}`).screenshot({ path: path.join(SHOTS, '7-check-added-ready-desktop.png') });
+    const nBriefs = briefs.length;
+    await sleep(7000);
+    check('polling stops once every answer is ready', briefs.length === nBriefs, `${briefs.length - nBriefs} more`);
+    await addedRow.click(); // closed again: the keyboard check below opens it
     await addedRow.focus();
     await Q.page.keyboard.press('Enter');
     const addedOpen = Q.page.locator(`#kb-qi-${qid}`);
@@ -466,7 +492,7 @@ try {
     // under Answered too, with the "Added by you" chip (a search finds it in its category)
     await Q.page.locator('#kb-qs-tabs button', { hasText: 'Answered' }).click();
     await Q.page.locator('#kb-qs-search').fill(qText);
-    check('Answered lists the added answer too, tagged "Added by you"', await waitFor(Q.page, (id) => document.querySelector(`#kb-qi-${id} .kb-chip.is-mine`)?.textContent === 'Added by you', qid, 5000));
+    check('Answered lists the added answer too, tagged "Added by you"', await waitFor(Q.page, (id) => /^Added by you/.test(document.getElementById(`kb-qst-${id}`)?.textContent || ''), qid, 5000));
     await Q.page.locator('#kb-qs-search').fill('');
     // the Answered tab: the bot's answer with its sources, Looks right and Write a better answer
     await Q.page.locator('#kb-qs-tabs button', { hasText: 'Answered' }).click();
@@ -507,6 +533,59 @@ try {
     await Q.page.locator(`#kb-qi-${qid} button`, { hasText: 'Remove from your bot' }).click();
     check('remove: gone from "Added by you", the count is 0, Undo offered', await waitFor(Q.page, (id) => !document.getElementById(`kb-qi-${id}`) && document.querySelector('#kb-qs-tabs .kb-tab:nth-child(3) .kb-tab-n')?.textContent === '0' && /^Removed from your bot/.test(document.getElementById('kb-qs-undo-t').textContent) && !document.getElementById('kb-qs-undo').hidden, qid, 15000));
     check('no unexpected errors on the page (check)', !Q.errors.length, Q.errors.join(' | '));
+    // learning and ready on a phone (light and dark), the summary's counts, and an answer that couldn't be learned (Retry)
+    {
+      const tok = () => signSessionToken({ shop: SHOP, clientId: F.clientId, secret: F.clientSecret });
+      const qapi = async (p, body) => {
+        const r = await fetch(`${dev.url}/api/shopify/${p}`, body ? { method: 'POST', headers: { authorization: `Bearer ${tok()}`, 'content-type': 'application/json' }, body: JSON.stringify(body) } : { headers: { authorization: `Bearer ${tok()}` } });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(`${p}: ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
+        return j;
+      };
+      const v = await qapi('questions');
+      const [p1, p2, p3] = v.items.filter((it) => it.status === 'not_found');
+      await qapi('questions/item', { id: p3.id, action: 'approve', text: 'Yes. Our shop is open every weekday from 9 to 5.' });
+      await (async () => { for (let i = 0; i < 80; i++) { if ((await qapi('questions?brief=1')).summary.added.learning === 0) return; await sleep(250); } })();
+      dev.kd.hold(/\/answers\//);
+      await qapi('questions/item', { id: p1.id, action: 'approve', text: 'Yes. Every bike comes with a free first service within 3 months.' });
+      dev.kd.failNext.process = { n: 1, match: /\/answers\// }; // the next answer's file ends in an error while it is read
+      await qapi('questions/item', { id: p2.id, action: 'approve', text: 'Yes. You can pick up your order from our workshop.' });
+      for (const [theme, name] of [['light', '7-check-added-learning-phone'], ['dark', '7-check-added-learning-phone-dark']]) {
+        const R = await open(SHOP, { theme, viewport: PHONE });
+        await waitFor(R.page, () => !document.getElementById('kb-qs-review').hidden, null, 15000);
+        const ptr = (await R.page.locator('#kb-qs-mine').innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+        if (theme === 'light') check('the summary: "3 answers added by you · 1 ready, 2 learning · Show them"', ptr === '3 answers added by you · 1 ready, 2 learning · Show them', ptr);
+        await R.page.locator('#kb-qs-tabs button', { hasText: 'Added by you' }).click();
+        await R.page.locator(`#kb-qr-${p1.id}`).click();
+        check(`learning on a phone (${name})`, (await text(R.page, `#kb-qst-${p1.id}`).catch(() => '')) === 'Added by you · Learning');
+        await noScroll(R.page, name);
+        if (theme === 'dark') await axe(R.page, `added learning, ${name}`);
+        await R.page.locator('#kb-qs').screenshot({ path: path.join(SHOTS, `${name}.png`) });
+        await R.context.close();
+      }
+      dev.kd.release();
+      const R = await open(SHOP, { viewport: PHONE });
+      await waitFor(R.page, () => !document.getElementById('kb-qs-review').hidden, null, 15000);
+      await R.page.locator('#kb-qs-tabs button', { hasText: 'Added by you' }).click();
+      check('failed: "Couldn\'t be learned", without a reload', await waitFor(R.page, (id) => document.getElementById(`kb-qst-${id}`)?.textContent === 'Couldn\'t be learned', p2.id, 20000), await text(R.page, `#kb-qst-${p2.id}`).catch(() => ''));
+      check('ready meanwhile (the other one)', await waitFor(R.page, (id) => document.getElementById(`kb-qst-${id}`)?.textContent === 'Added by you · Ready', p1.id, 20000));
+      await R.page.locator(`#kb-qr-${p2.id}`).click();
+      const why = await text(R.page, `#kb-qin-${p2.id}`).catch(() => '');
+      check('failed: the reason, and Retry', /^Couldn't be learned\. Something went wrong while learning it\. Retry to learn it again\.$/.test(why) && await R.page.locator(`#kb-qretry-${p2.id}`).isVisible(), why);
+      await noScroll(R.page, 'added failed, phone');
+      await axe(R.page, 'added failed, phone');
+      await R.page.evaluate((id) => document.getElementById(`kb-qi-${id}`).scrollIntoView({ block: 'start' }), p2.id); // above the sticky Undo bar
+      await R.page.locator(`#kb-qi-${p2.id}`).screenshot({ path: path.join(SHOTS, '7-check-added-failed-phone.png') });
+      await R.page.locator(`#kb-qretry-${p2.id}`).click();
+      check('Retry: learning again, then ready', await waitFor(R.page, (id) => document.getElementById(`kb-qst-${id}`)?.textContent === 'Added by you · Learning', p2.id, 10000)
+        && await waitFor(R.page, (id) => document.getElementById(`kb-qst-${id}`)?.textContent === 'Added by you · Ready', p2.id, 20000));
+      const ptr = (await qapi('questions?brief=1')).summary.added;
+      check('the summary counts: 3 ready', ptr.total === 3 && ptr.ready === 3 && ptr.learning === 0 && ptr.failed === 0, JSON.stringify(ptr));
+      await R.page.locator('#kb-qs').screenshot({ path: path.join(SHOTS, '7-check-added-ready-phone.png') });
+      check('no unexpected errors on the page (learning)', !R.errors.length, R.errors.join(' | '));
+      await R.context.close();
+      for (const it of [p1, p2, p3]) await qapi('questions/item', { id: it.id, action: 'remove' });
+    }
     for (const [theme, viewport, name] of [['light', PHONE, '7-check-review-phone'], ['dark', DESKTOP, '7-check-review-desktop-dark'], ['dark', PHONE, '7-check-review-phone-dark']]) {
       const R = await open(SHOP, { theme, viewport });
       await waitFor(R.page, () => !document.getElementById('kb-qs-review').hidden && document.querySelectorAll('#kb-qs-list .kb-qrow').length > 0, null, 15000);
@@ -540,7 +619,7 @@ try {
         const R = await open(SHOP, { theme, viewport });
         await waitFor(R.page, () => !document.getElementById('kb-qs-review').hidden && document.querySelectorAll('#kb-qs-list .kb-qrow').length > 0, null, 15000);
         const ptr = await R.page.locator('#kb-qs-mine').innerText().catch(() => '');
-        if (theme === 'light' && viewport === DESKTOP) check('the pointer: "30 answers added by you · Show them"', /^30 answers added by you\s*·\s*Show them$/.test(ptr.trim()), ptr);
+        if (theme === 'light' && viewport === DESKTOP) check('the pointer: "30 answers added by you · N ready, M learning · Show them"', /^30 answers added by you · \d+ (?:ready|learning)(?:, \d+ learning)? · Show them$/.test(ptr.trim().replace(/\s+/g, ' ')), ptr);
         await R.page.locator('#kb-qs-tabs button', { hasText: 'Answered' }).click();
         const h = await R.page.evaluate(() => ({ h: document.getElementById('kb-qs').getBoundingClientRect().height, mine: document.querySelectorAll('#kb-qs-list .kb-qi.is-approved').length, bot: document.querySelectorAll('#kb-qs-list .kb-qi.is-answered').length, most: Math.max(...[...document.querySelectorAll('#kb-qs-list .kb-qrows')].map((u) => u.children.length)) }));
         if (viewport === DESKTOP && theme === 'light') {

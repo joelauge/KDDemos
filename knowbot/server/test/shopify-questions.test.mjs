@@ -180,6 +180,55 @@ describe('the run (a job per shop): progress, resume after a restart, cancel, pa
     assert.equal(dc.status, 'approved'); assert.equal(dc.check, 'not_found', 'checked again (this fake bot does not learn)');
     assert.equal(statusOf({ decision: 'skipped', result: 'answered' }), 'skipped');
   });
+
+  test('learning: an added answer carries its file\'s stage, read with one listing per poll (cached), and a check only counts once it is learned', async () => {
+    const st = mkState(), bots = mkBots({ delayMs: 0 });
+    let t = 1_000_000;
+    const stages = {}; let reads = 0, n = 0;
+    bots.addAnswer = async () => { const id = `f${++n}`; stages[id] = { stage: 'learning' }; return { fileId: id }; };
+    bots.replaceAnswer = async () => { const id = `f${++n}`; stages[id] = { stage: 'learning' }; return { fileId: id }; };
+    bots.answerStages = async (botId) => { reads++; assert.equal(botId, 'tr_l', 'scoped to the shop\'s bot'); return { ...stages }; };
+    const qc = createQuestionsCheck({ state: st, bots, fail, now: () => t, opts: { paceMs: 0, saveMs: 5, stagesMs: 1500 } });
+    await qc.start('l.myshopify.com', 'tr_l'); await qc.idle('l.myshopify.com');
+    reads = 0;
+    await qc.get('l.myshopify.com', { brief: true });
+    assert.equal(reads, 0, 'nothing added: no listing at all');
+    const ids = ['gift-card-buy', 'disc-code', 'prod-size', 'contact-hours'];
+    let j;
+    for (const id of ids) j = await qc.act('l.myshopify.com', 'tr_l', { id, action: 'approve', text: `Our answer about ${id}.` }, 'u');
+    assert.equal(j.item.ingest.stage, 'learning');
+    assert.deepEqual(j.summary.added, { total: 4, ready: 0, learning: 4, failed: 0 });
+    reads = 0; t += 2000;
+    for (let i = 0; i < 5; i++) await qc.get('l.myshopify.com', { brief: true });
+    assert.equal(reads, 1, 'one listing for every answer and every poll inside the cache window');
+    stages.f1 = { stage: 'ready' }; stages.f2 = { stage: 'failed', reason: 'Something went wrong while learning it.' };
+    t += 2000;
+    const v = await qc.get('l.myshopify.com');
+    assert.deepEqual(v.summary.added, { total: 4, ready: 1, learning: 2, failed: 1 });
+    assert.equal(v.added.find((a) => a.id === 'gift-card-buy').ingest.stage, 'ready');
+    assert.equal(v.items.find((x) => x.id === 'disc-code').ingest.reason, 'Something went wrong while learning it.');
+    // a Run again check says something about an added answer only once it was learned
+    t += 2000;
+    await qc.start('l.myshopify.com', 'tr_l'); await qc.idle('l.myshopify.com');
+    t += 2000;
+    const w = await qc.get('l.myshopify.com');
+    assert.equal(w.items.find((x) => x.id === 'gift-card-buy').check, 'not_found', 'ready, then checked: the check counts');
+    assert.equal(w.items.find((x) => x.id === 'prod-size').check, null, 'checked while learning: says nothing');
+    // retry: only a failed one; a new version, learning again
+    await assert.rejects(qc.act('l.myshopify.com', 'tr_l', { id: 'gift-card-buy', action: 'retry' }), (e) => e.status === 409 && e.code === 'not_failed');
+    const r = await qc.act('l.myshopify.com', 'tr_l', { id: 'disc-code', action: 'retry' }, 'u');
+    assert.equal(r.item.ingest.stage, 'learning'); assert.equal(r.item.audit.at(-1).action, 'learning retried');
+    // a file the listing never shows: learning for a while, then gone (failed, with a reason, and Retry)
+    delete stages[r.item.file.id];
+    t += 200000;
+    const g = await qc.get('l.myshopify.com');
+    assert.equal(g.items.find((x) => x.id === 'disc-code').ingest.stage, 'failed');
+    assert.match(g.items.find((x) => x.id === 'disc-code').ingest.reason, /no longer in your bot/);
+    // Try your bot: a question whose added answer is learning
+    assert.equal(await qc.learningFor('l.myshopify.com', w.items.find((x) => x.id === 'prod-size').q.toUpperCase()), true);
+    assert.equal(await qc.learningFor('l.myshopify.com', w.items.find((x) => x.id === 'gift-card-buy').q), false, 'ready');
+    assert.equal(await qc.learningFor('other.myshopify.com', w.items.find((x) => x.id === 'prod-size').q), false, 'another shop');
+  });
 });
 
 describe('Check your bot on the KnowBot server (fake Shopify, fake knowDrive, fake model)', () => {
@@ -355,7 +404,9 @@ describe('Check your bot on the KnowBot server (fake Shopify, fake knowDrive, fa
     cur = await json('questions');
     assert.equal(cur.run.again, true);
     assert.equal(cur.items.find((x) => x.id === skipMe.id).status, 'skipped');
-    assert.ok(cur.items.filter((x) => x.status === 'approved').every((x) => x.check), 'approved answers were checked again');
+    assert.ok(cur.items.filter((x) => x.status === 'approved').every((x) => x.checkedAt && Date.parse(x.checkedAt) >= Date.parse(cur.run.startedAt)), 'approved answers were checked again');
+    // a check of an added answer the bot was still learning says nothing about it (no result shown)
+    assert.ok(cur.items.filter((x) => x.status === 'approved' && x.ingest?.stage === 'learning').every((x) => x.check === null));
     const un = await json('questions/item', { method: 'POST', body: { id: skipMe.id, action: 'unskip' } });
     assert.notEqual(un.item.status, 'skipped');
     assert.deepEqual(un.item.audit.map((x) => x.action).slice(-2), ['skipped', 'un-skipped']);
@@ -382,6 +433,57 @@ describe('Check your bot on the KnowBot server (fake Shopify, fake knowDrive, fa
     const after = await json('questions');
     assert.deepEqual(after.summary, before.summary);
     assert.equal(after.items.find((x) => x.id === target.id).audit.length, before.items.find((x) => x.id === target.id).audit.length);
+  });
+
+  test('learning: approve shows learning, then ready as KnowDrive finishes; edit learns again; a failed file says why and Retry learns it; the summary counts them', async () => {
+    const stageOf = async (id) => (await json('questions?brief=1')).added.find((a) => a.id === id)?.ingest?.stage;
+    async function until(id, want, ms = 20000) { const t0 = Date.now(); let s; while (Date.now() - t0 < ms) { s = await stageOf(id); if (s === want) return s; await sleep(150); } return s; }
+    const cur = await json('questions');
+    const [a, b] = cur.items.filter((x) => x.status === 'not_found');
+    const j = await json('questions/item', { method: 'POST', body: { id: a.id, action: 'approve', text: 'We answer chat messages every weekday.' } });
+    assert.equal(j.item.ingest.stage, 'learning', 'right after Approve: learning');
+    assert.ok(j.summary.added.learning >= 1);
+    assert.equal(j.summary.added.total, j.summary.added.ready + j.summary.added.learning + j.summary.added.failed);
+    assert.equal(await until(a.id, 'ready'), 'ready', 'ready once KnowDrive has learned it');
+    let s = (await json('questions?brief=1')).summary.added;
+    assert.equal(s.ready + s.learning + s.failed, s.total);
+    // edit: a new version, learning until it is ready
+    const e = await json('questions/item', { method: 'POST', body: { id: a.id, action: 'approve', text: 'We answer chat messages every day of the week.' } });
+    assert.equal(e.item.ingest.stage, 'learning');
+    assert.equal(await until(a.id, 'ready'), 'ready');
+    // a failed ingest: the reason, then Retry
+    S.kd.failNext.process = { n: 1, match: /\/answers\// };
+    const f = await json('questions/item', { method: 'POST', body: { id: b.id, action: 'approve', text: 'Yes, we can help with that by email.' } });
+    assert.equal(f.item.ingest.stage, 'learning');
+    assert.equal(await until(b.id, 'failed'), 'failed');
+    const failed = (await json('questions')).items.find((x) => x.id === b.id);
+    assert.equal(failed.ingest.reason, 'Something went wrong while learning it.');
+    assert.ok((await json('questions?brief=1')).summary.added.failed >= 1);
+    const r = await json('questions/item', { method: 'POST', body: { id: b.id, action: 'retry' } });
+    assert.equal(r.item.ingest.stage, 'learning');
+    assert.equal(await until(b.id, 'ready'), 'ready', 'learned on the second try');
+    assert.equal((await call('questions/item', { method: 'POST', body: { id: b.id, action: 'retry' } })).status, 409, 'nothing to retry once ready');
+    // remove: gone from the counts
+    const before = (await json('questions?brief=1')).summary.added.total;
+    await json('questions/item', { method: 'POST', body: { id: b.id, action: 'remove' } });
+    s = (await json('questions?brief=1')).summary.added;
+    assert.equal(s.total, before - 1);
+    // stages: one listing of the bot's files serves every answer; polls inside the cache window list nothing more
+    await sleep(1700);
+    const lists = () => S.kd.calls.filter((c) => c.method === 'GET' && /\/files$/.test(c.url) && /tags_all=trial/.test(c.search)).length;
+    const n0 = lists();
+    for (let i = 0; i < 4; i++) await json('questions?brief=1');
+    assert.ok(lists() - n0 <= 1, `at most one listing for ${s.total} answers and 4 polls (${lists() - n0})`);
+  });
+
+  test('Try your bot says when the question asked is one whose added answer is still being learned', async () => {
+    const it = (await json('questions')).items.find((x) => x.status === 'not_found');
+    await json('questions/item', { method: 'POST', body: { id: it.id, action: 'approve', text: 'STALL: this answer stays in the reading stage.' } });
+    const a = await tryQ(it.q);
+    assert.equal(a.learning, true);
+    const other = await tryQ('What do you sell?');
+    assert.equal(other.learning, undefined);
+    await json('questions/item', { method: 'POST', body: { id: it.id, action: 'remove' } });
   });
 
   test('limits: item actions are limited per shop (429)', async () => {

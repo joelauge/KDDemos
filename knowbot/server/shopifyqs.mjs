@@ -21,6 +21,11 @@
 //             and removable at any time; the last approve or remove can be undone. Every change is in the item's audit
 //             trail (who, when, what). Run again re-asks everything against the current files: skipped stays skipped,
 //             approved answers are checked again.
+//   Learning  An added answer is not in the bot's answers until KnowDrive has learned its file (read, chunked, vectorized:
+//             searchable). Every added answer carries its file's live stage (bots.answerStages: the Studio's own stages,
+//             one listing of the bot's files for all of them, cached briefly): learning, ready, or failed with a short
+//             reason (Retry writes it again). An edit is a new version of the file: the old one is deleted at once, so
+//             the edited answer is learning until the new version is ready. The summary counts them (added).
 //
 // State: one doc per shop (`state` adapter: knowbot/shopify/<shop>.questions.json in KnowBot's store), see docOf().
 import { readFileSync } from 'node:fs';
@@ -33,6 +38,9 @@ export const BANK_PATH = path.join(__dirname, 'shopper-questions.json');
 export const REFUSAL = 'Looks like we don’t have that in our files.';
 export const MAX_CUSTOM = 50;
 const MAX_Q = 300, MAX_ANSWER = 4000, AUDIT_MAX = 40;
+/** An added answer's file that the bot's listing does not show yet is learning for this long, then it is gone. */
+const UNLISTED_MS = 120000;
+export const GONE_REASON = 'Its file is no longer in your bot.';
 
 let bankCache = null;
 /** The question bank (validated once). → { categories: [{id, label, questions: [{id, q, template, t?}]}] } */
@@ -195,6 +203,7 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
     draftsDay: 300,          // drafted answers per shop per day
     runsDay: 6,              // runs started per shop per day
     saveMs: 1000,            // progress is saved at most this often while a run goes
+    stagesMs: 1500,          // an added answer's learning stage is read at most this often per shop (one listing)
     ...opts,
   };
   const docs = new Map();     // shop -> doc (the loaded copy is the source of truth while this server runs)
@@ -300,7 +309,12 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
     const refused = !!a?.refused;
     it.askedAt = new Date(now()).toISOString();
     delete it.error;
-    if (it.decision === 'approved') { it.check = refused ? 'not_found' : 'answered'; it.checkedAt = it.askedAt; return true; }
+    if (it.decision === 'approved') {
+      it.check = refused ? 'not_found' : 'answered'; it.checkedAt = it.askedAt;
+      // what the check says about an added answer depends on whether the bot had learned it yet
+      it.checkStage = ingestOf(it, await stagesOf(d))?.stage || null;
+      return true;
+    }
     it.result = refused ? 'not_found' : 'answered';
     it.answer = refused ? null : { text: String(a.answer || '').slice(0, 6000), sources: (a.citations || []).slice(0, 6).map((c) => ({ n: c.n, title: c.title || c.file || 'Source', url: c.url || null })) };
     if (refused) {
@@ -430,12 +444,48 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
     return view(d, { brief: true });
   }
 
+  // ---- learning: where each added answer's file is (one listing per shop, cached for stagesMs)
+  const stagesCache = new Map(); // shop -> { at, map, loading }
+  const hasAdded = (d) => Object.values(d.items).some((it) => it.decision === 'approved' && it.file?.id);
+  async function stagesOf(d, { fresh = false } = {}) {
+    if (typeof bots.answerStages !== 'function' || !d.botId || !hasAdded(d)) return null;
+    const c = stagesCache.get(d.shop) || { at: 0, map: null, loading: null };
+    stagesCache.set(d.shop, c);
+    if (!fresh && c.map && now() - c.at < L.stagesMs) return c.map;
+    if (!c.loading) {
+      c.loading = bots.answerStages(d.botId, { maxAgeMs: fresh ? 0 : L.stagesMs })
+        .then((m) => { c.map = m || {}; c.at = now(); return c.map; }, (e) => { log(`[shopify] questions ${d.shop}: stages: ${e.message}`); return c.map; })
+        .finally(() => { c.loading = null; });
+    }
+    return c.loading;
+  }
+  /** An added answer's learning stage → { stage: 'learning'|'ready'|'failed', reason?, since } (null: not added, or unknown). */
+  function ingestOf(it, stages) {
+    if (it.decision !== 'approved' || !it.file?.id || !stages) return null;
+    const s = stages[it.file.id];
+    if (s) return { stage: s.stage, ...(s.reason ? { reason: s.reason } : {}), since: it.file.at || null };
+    // just written: the listing may not show it yet
+    const age = now() - Date.parse(it.file.writtenAt || it.file.at || 0);
+    return age < UNLISTED_MS ? { stage: 'learning', since: it.file.at || null } : { stage: 'failed', reason: GONE_REASON, since: it.file.at || null };
+  }
+  /** The last check's result for an added answer, only when it was asked once the answer was learned (ready). */
+  const checkOf = (it) => (!it.check ? null : typeof bots.answerStages !== 'function' || it.checkStage === 'ready' ? it.check : null);
+
   // ---- the review
-  const publicItem = (it) => ({ id: it.id, category: it.category, q: it.q, generic: it.generic !== it.q ? it.generic : undefined, tailored: !!it.tailored, custom: !!it.custom, edited: !!it.edited,
+  const publicItem = (it, stages = null) => ({ id: it.id, category: it.category, q: it.q, generic: it.generic !== it.q ? it.generic : undefined, tailored: !!it.tailored, custom: !!it.custom, edited: !!it.edited,
     status: statusOf(it), result: it.result || null, answer: it.answer || null, draft: it.draft ? { text: it.draft.text, sources: it.draft.sources || [], facts: it.draft.facts || [], template: !!it.draft.template, edited: !!it.draft.edited, fixed: it.draft.fixed?.length || 0 } : null,
-    decision: it.decision || null, file: it.file ? { id: it.file.id, text: it.file.text, at: it.file.at } : null, check: it.check || null, error: it.error || null, audit: it.audit || [] });
-  function summaryOf(d, list) {
+    decision: it.decision || null, file: it.file ? { id: it.file.id, text: it.file.text, at: it.file.at } : null, check: checkOf(it), checkedAt: it.decision === 'approved' ? it.checkedAt || null : undefined, ingest: ingestOf(it, stages), error: it.error || null, audit: it.audit || [] });
+  function summaryOf(d, list, stages = null) {
     const s = { answered: 0, notFound: 0, approved: 0, skipped: 0, pending: 0, total: 0, clean: 0 };
+    // every answer the merchant added (in the bot or not yet learned), by learning stage
+    const added = { total: 0, ready: 0, learning: 0, failed: 0 };
+    for (const it of Object.values(d.items)) {
+      if (it.decision !== 'approved' || !it.file?.id) continue;
+      added.total++;
+      const st = ingestOf(it, stages)?.stage;
+      if (st) added[st]++;
+    }
+    s.added = added;
     for (const id of list) {
       const it = d.items[id];
       if (!it) continue;
@@ -453,8 +503,9 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
     resumeIfNeeded(d);
     const order = d.run?.order || [];
     const ids = [...order, ...Object.values(d.items).filter((it) => it.decision === 'approved' && !order.includes(it.id)).map((it) => it.id)];
-    const out = { state: d.run?.state || 'none', run: publicRun(d.run), summary: summaryOf(d, ids),
-      added: Object.values(d.items).filter((it) => it.decision === 'approved' && it.file).map((it) => ({ id: it.id, q: it.q, text: it.file.text, at: it.file.at, check: it.check || null }))
+    const stages = await stagesOf(d);
+    const out = { state: d.run?.state || 'none', run: publicRun(d.run), summary: summaryOf(d, ids, stages),
+      added: Object.values(d.items).filter((it) => it.decision === 'approved' && it.file).map((it) => ({ id: it.id, q: it.q, text: it.file.text, at: it.file.at, check: checkOf(it), ingest: ingestOf(it, stages) }))
         .sort((a, b) => String(b.at).localeCompare(String(a.at))),
       undo: d.undo ? { action: d.undo.action, id: d.undo.id, q: d.items[d.undo.id]?.q || null, at: d.undo.at } : null,
       limits: { custom: MAX_CUSTOM, question: MAX_Q, answer: MAX_ANSWER } };
@@ -465,7 +516,7 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
     out.setup = { off: d.setup.off || [], offCats: d.setup.offCats || [], custom: d.setup.custom || [] };
     out.categories = [...bank.categories.map((c) => ({ id: c.id, label: c.label, questions: c.questions.map((x) => ({ id: x.id, q: byId.get(x.id)?.q || x.q, tailored: !!byId.get(x.id)?.tailored })) })),
       { id: 'custom', label: 'Your questions', questions: (d.setup.custom || []).map((c) => ({ id: c.id, q: c.q, tailored: false })) }];
-    out.items = ids.map((id) => d.items[id]).filter(Boolean).map(publicItem);
+    out.items = ids.map((id) => d.items[id]).filter(Boolean).map((it) => publicItem(it, stages));
     return out;
   }
   async function get(shop, { brief = false, botId = null, store = null } = {}) {
@@ -527,6 +578,14 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
     const r = it.file?.id ? await bots.replaceAnswer(d.botId, it.file.id, { qid: it.id, markdown }) : await bots.addAnswer(d.botId, { qid: it.id, markdown });
     it.file = { id: r.fileId, text, at: new Date(now()).toISOString() };
     it.decision = 'approved';
+    // a new version: the last check was about the one before
+    it.check = null; it.checkStage = null;
+    stagesCache.delete(d.shop);
+  }
+  /** An item action's answer: the item (with its learning stage) and the brief view. */
+  async function reply(d, it) {
+    const v = await view(d, { brief: true });
+    return { item: publicItem(it, stagesCache.get(d.shop)?.map || null), ...v };
   }
   async function approve(d, it, text, by, { bulk = false } = {}) {
     const blanks = placeholdersOf(text);
@@ -543,11 +602,13 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
     const before = clone(it);
     await bots.removeAnswer(d.botId, it.file.id);
     it.decision = null; it.file = null; it.check = null;
+    stagesCache.delete(d.shop);
     audit(it, by, 'removed');
     d.undo = { action: 'remove', id: it.id, before, at: new Date(now()).toISOString() };
   }
   /**
    * POST …/questions/item {id, action, text?, question?}: approve | skip | unskip | ok | unok | edit_question | save_draft | remove
+   * | retry (an added answer that could not be learned is written again: a new version of its file, learned afresh)
    */
   async function act(shop, botId, body = {}, by = null) {
     return withLock(shop, async () => {
@@ -558,6 +619,12 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
       const action = String(body.action || '');
       if (action === 'approve') await approve(d, it, textOf(body.text, 'answer', MAX_ANSWER), by);
       else if (action === 'remove') await remove(d, it, by);
+      else if (action === 'retry') {
+        if (it.decision !== 'approved' || !it.file) fail(409, 'not_added', 'This answer is not in your bot.');
+        if (ingestOf(it, await stagesOf(d, { fresh: true }))?.stage !== 'failed') fail(409, 'not_failed', 'Your bot is learning this answer or already uses it.');
+        await writeAnswer(d, it, it.file.text);
+        audit(it, by, 'learning retried');
+      }
       else if (action === 'skip') {
         if (it.decision === 'approved') fail(409, 'approved', 'Remove the answer from your bot first.');
         it.decision = 'skipped'; audit(it, by, 'skipped');
@@ -578,7 +645,7 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
         const q = oneLine(textOf(body.question, 'question', MAX_Q));
         if (d.run?.state === 'running') fail(409, 'running', 'Wait for the check to finish, or cancel it.');
         const was = it.q;
-        if (q === was) return { item: publicItem(it), ...(await view(d, { brief: true })) };
+        if (q === was) return reply(d, it);
         it.q = q; it.edited = true; it.draft = null;
         audit(it, by, 'question edited', `was: ${was}`);
         // asked again at once, with its new wording (and drafted again when it is not found)
@@ -587,7 +654,7 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
         if (it.decision === 'approved' && it.file) await writeAnswer(d, it, it.file.text);
       } else fail(400, 'bad_request', 'Unknown action.');
       await save(d);
-      return { item: publicItem(it), ...(await view(d, { brief: true })) };
+      return reply(d, it);
     });
   }
   /** POST …/questions/bulk: {action: 'approve_clean', count} (the count the merchant confirmed) | {action: 'skip_category', category} */
@@ -633,22 +700,36 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
         Object.assign(it, { decision: b.decision || null, file: null, draft: b.draft || null });
       } else if (u.action === 'edit') {
         const r = await bots.replaceAnswer(d.botId, it.file.id, { qid: it.id, markdown: markdownOf({ q: b.q }, b.file.text) });
-        Object.assign(it, { q: b.q, file: { ...b.file, id: r.fileId } });
+        Object.assign(it, { q: b.q, file: { ...b.file, id: r.fileId, writtenAt: new Date(now()).toISOString() }, check: null, checkStage: null });
       } else if (u.action === 'remove') {
         const r = await bots.addAnswer(d.botId, { qid: it.id, markdown: markdownOf({ q: b.q }, b.file.text) });
-        Object.assign(it, { decision: 'approved', file: { ...b.file, id: r.fileId }, check: b.check || null });
+        Object.assign(it, { decision: 'approved', file: { ...b.file, id: r.fileId, writtenAt: new Date(now()).toISOString() }, check: null, checkStage: null });
       }
       audit(it, by, `undo (${u.action})`);
       d.undo = null;
+      stagesCache.delete(d.shop);
       await save(d);
-      return { item: publicItem(it), ...(await view(d, { brief: true })) };
+      return reply(d, it);
     });
+  }
+  /**
+   * Try your bot: is the question asked one whose added answer is still being learned? (Its words match an added
+   * answer's question; the loaded review doc and the cached stages, so it costs at most one listing.) → boolean
+   */
+  async function learningFor(shop, question) {
+    const key = (t) => oneLine(t).toLowerCase().replace(/[^a-z0-9 ]+/g, '').trim();
+    const k = key(question);
+    if (!k) return false;
+    const d = await load(shop).catch(() => null);
+    const it = d && Object.values(d.items).find((x) => x.decision === 'approved' && x.file?.id && key(x.q) === k);
+    if (!it) return false;
+    return ingestOf(it, await stagesOf(d))?.stage === 'learning';
   }
   /** shop/redact: the shop's review doc goes. */
   async function forget(shop) {
     const job = jobs.get(shop);
     if (job) { job.shutdown = true; job.ac.abort(); jobs.delete(shop); }
-    docs.delete(shop);
+    docs.delete(shop); stagesCache.delete(shop);
     clearTimeout(saveTimers.get(shop)); saveTimers.delete(shop);
     await state.del(shop).catch((e) => log(`[shopify] questions ${shop}: not deleted: ${e.message}`));
   }
@@ -663,7 +744,7 @@ export function createQuestionsCheck({ state, bots, fail, now = () => Date.now()
     jobs.clear();
     for (const t of saveTimers.values()) clearTimeout(t);
   }
-  return { get, setup, start, cancel, act, bulk, undo, forget, close, resumeAll, limits: L,
+  return { get, setup, start, cancel, act, bulk, undo, forget, close, resumeAll, learningFor, limits: L,
     /** Tests: wait for a shop's running check to settle. */
     idle: async (shop) => { const j = jobs.get(shop); if (j) await j.promise.catch(() => {}); },
     /** Tests: forget the loaded copies (the next read comes from the store). */
