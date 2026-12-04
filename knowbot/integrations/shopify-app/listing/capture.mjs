@@ -22,7 +22,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log('[capture]', ...a);
 
 /** Lumen Bikes in Shopify's Admin API (the same store as studio/test/shopify-home-smoke.mjs, every product with a photo). */
-function bikeContent() {
+export function bikeContent() {
   const media = (h) => ({ alt: null, preview: { image: { url: `https://cdn.shopify.com/s/files/1/0001/files/${h}.svg?v=1`, altText: null } } });
   const v = (title, price) => ({ title, sku: `LB-${title.replace(/\W+/g, '').toUpperCase()}`, price: String(price), compareAtPrice: null, availableForSale: true, inventoryPolicy: 'DENY', inventoryQuantity: 4 });
   const p = (n, title, handle, desc, variants, extra = {}) => ({ id: `gid://shopify/Product/${n}`, title, handle, descriptionHtml: `<p>${desc}</p>`, vendor: 'Lumen', productType: 'Bikes', tags: ['bikes'],
