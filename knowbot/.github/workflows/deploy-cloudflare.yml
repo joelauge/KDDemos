@@ -12,7 +12,9 @@
 # Optional (the KnowBot Shopify app, server/shopify.mjs; integrations/shopify-app/SETUP.md): KNOWBOT_SHOPIFY_CLIENT_ID and
 # KNOWBOT_SHOPIFY_CLIENT_SECRET (the app's client credentials) turn the app's API on; KNOWBOT_SHOPIFY_PARTNER_ORG_ID and
 # KNOWBOT_SHOPIFY_PARTNER_TOKEN (a Partner API client with "Manage apps") read merchants' plans. Without them the
-# Shopify features stay off (the Studio's Shopify card still works by hand).
+# Shopify features stay off (the Studio's Shopify card still works by hand). KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID and
+# KNOWBOT_SHOPIFY_EVENTS_CLIENT_SECRET (a Dev Dashboard API key with write_global_api_app_events) send KnowBot numbers'
+# usage on the "KnowBot + Phone" plan (server/appevents.mjs); without them Shopify merchants are not offered numbers.
 # Optional (evidence selector): GITLAB_TOKEN (read_api + read_repository on the engine project), used only to fetch the
 # engine source at build time; turn the selector on with the plain var KNOWBOT_EVIDENCE=attend (wrangler.jsonc vars).
 name: Deploy KnowBot API to Cloudflare
@@ -77,6 +79,8 @@ jobs:
           KNOWBOT_SHOPIFY_CLIENT_SECRET: ${{ secrets.KNOWBOT_SHOPIFY_CLIENT_SECRET }}
           KNOWBOT_SHOPIFY_PARTNER_ORG_ID: ${{ secrets.KNOWBOT_SHOPIFY_PARTNER_ORG_ID }}
           KNOWBOT_SHOPIFY_PARTNER_TOKEN: ${{ secrets.KNOWBOT_SHOPIFY_PARTNER_TOKEN }}
+          KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID: ${{ secrets.KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID }}
+          KNOWBOT_SHOPIFY_EVENTS_CLIENT_SECRET: ${{ secrets.KNOWBOT_SHOPIFY_EVENTS_CLIENT_SECRET }}
         run: |
           if [ -n "$KNOWDRIVE_API_KEY" ]; then printf '%s' "$KNOWDRIVE_API_KEY" | npx wrangler secret put KNOWDRIVE_API_KEY; else echo "::warning::KNOWDRIVE_API_KEY not set; the container will answer from the bundled corpus"; fi
           if [ -n "$KNOWDRIVE_PUBLIC_API_KEY" ]; then printf '%s' "$KNOWDRIVE_PUBLIC_API_KEY" | npx wrangler secret put KNOWDRIVE_PUBLIC_API_KEY; else echo "::notice::KNOWDRIVE_PUBLIC_API_KEY not set; connected-store bots on public.knowdrive.ai refuse every question"; fi
@@ -98,6 +102,10 @@ jobs:
               printf '%s' "$KNOWBOT_SHOPIFY_PARTNER_ORG_ID" | npx wrangler secret put KNOWBOT_SHOPIFY_PARTNER_ORG_ID
               printf '%s' "$KNOWBOT_SHOPIFY_PARTNER_TOKEN" | npx wrangler secret put KNOWBOT_SHOPIFY_PARTNER_TOKEN
             else echo "::notice::KNOWBOT_SHOPIFY_PARTNER_ORG_ID / KNOWBOT_SHOPIFY_PARTNER_TOKEN not set; merchants' Shopify plans are read from the Admin API (development fallback)"; fi
+            if [ -n "$KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID" ] && [ -n "$KNOWBOT_SHOPIFY_EVENTS_CLIENT_SECRET" ]; then
+              printf '%s' "$KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID" | npx wrangler secret put KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID
+              printf '%s' "$KNOWBOT_SHOPIFY_EVENTS_CLIENT_SECRET" | npx wrangler secret put KNOWBOT_SHOPIFY_EVENTS_CLIENT_SECRET
+            else echo "::notice::KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID / _SECRET not set; Shopify merchants are not offered KnowBot numbers"; fi
           else echo "::notice::KNOWBOT_SHOPIFY_CLIENT_ID / KNOWBOT_SHOPIFY_CLIENT_SECRET not set; the Shopify app stays off"; fi
           # The KnowBot plan's checkout (optional): its webhook's signing secret
           if [ -n "$KNOWBOT_BILLING_WEBHOOK_SECRET" ]; then printf '%s' "$KNOWBOT_BILLING_WEBHOOK_SECRET" | npx wrangler secret put KNOWBOT_BILLING_WEBHOOK_SECRET; else echo "::notice::KNOWBOT_BILLING_WEBHOOK_SECRET not set; a paid checkout is only confirmed when the customer returns to the Studio, and cancellations or failed payments are not seen"; fi

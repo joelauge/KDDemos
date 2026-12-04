@@ -15,6 +15,9 @@
 //   POST /shops/<shop>/admin/oauth/access_token        form: client_id, client_secret, grant_type, …
 //   POST /shops/<shop>/admin/api/<version>/graphql.json X-Shopify-Access-Token
 //   POST /partners/<org>/api/<version>/graphql.json     X-Shopify-Access-Token (the Partner API token)
+//   POST /auth/access_token                              App Events token (client_credentials; needs a User-Agent)
+//   POST /app/<version>/events                           App Events usage events (recorded in `events`; knobs:
+//                                                        eventsFailNext = n answers 503 n times; events keyed once)
 //   GET  /cdn/<name>                                    a brand logo (F.images: name → {type, body})
 import http from 'node:http';
 import { createHmac, randomBytes } from 'node:crypto';
@@ -97,6 +100,9 @@ export function defaultContent() {
 export async function startFakeShopify({ clientId = 'test-client-id', clientSecret = 'test-client-secret', partnerToken = 'partner-token', appGid = 'gid://shopify/App/777' } = {}) {
   const shops = new Map(); // shop → state
   const calls = [];
+  const events = []; // App Events usage events Shopify took (one per idempotency key)
+  const knobs = { eventsFailNext: 0 };
+  const eventTokens = new Set();
   const tokens = new Map(); // access token → shop
   // brand logos served at /cdn/<name>
   const images = new Map([['brand-square.png', { type: 'image/png', body: pngBytes(96, 96, [15, 118, 110], [255, 255, 255]) }],
@@ -232,6 +238,22 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
       if (st?.failPartner) return json(res, 503, { errors: [{ message: 'unavailable' }] });
       return json(res, 200, { data: { activeSubscription: st?.subscription || null } });
     }
+    if (u.pathname === '/auth/access_token' && req.method === 'POST') {
+      const b = JSON.parse(raw || '{}');
+      calls.push({ kind: 'events-token' });
+      if (!req.headers['user-agent']) return json(res, 403, { error: 'You do not have permission to access this website' });
+      if (b.grant_type !== 'client_credentials' || b.client_id !== clientId || b.client_secret !== clientSecret) return json(res, 401, { error: 'invalid_client' });
+      const t = `evt_${randomBytes(6).toString('hex')}`; eventTokens.add(t);
+      return json(res, 200, { access_token: t, token_type: 'Bearer' });
+    }
+    if ((m = /^\/app\/([\w-]+)\/events$/.exec(u.pathname)) && req.method === 'POST') {
+      if (!eventTokens.has(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: { code: 'unauthorized' } });
+      if (knobs.eventsFailNext > 0) { knobs.eventsFailNext--; return json(res, 503, { error: { code: 'unavailable' } }); }
+      const b = JSON.parse(raw || '{}');
+      if (!b.idempotency_key || String(b.idempotency_key).length > 64) return json(res, 400, { error: { code: 'invalid_idempotency_key' } });
+      if (!events.some((e) => e.idempotency_key === b.idempotency_key)) events.push({ ...b, version: m[1] });
+      return json(res, 202, { status: 'accepted' });
+    }
     if ((m = /^\/cdn\/([\w.-]+)$/.exec(u.pathname)) && req.method === 'GET') {
       calls.push({ kind: 'cdn', name: m[1] });
       const im = images.get(m[1]);
@@ -244,15 +266,27 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${server.address().port}`;
   return {
-    url, calls, shops, shop: shopState, images, clientId, clientSecret, partnerToken, appGid,
+    url, calls, shops, shop: shopState, images, clientId, clientSecret, partnerToken, appGid, events, knobs,
     /** Environment for a KnowBot server that talks to this fake. */
     env: (extra = {}) => ({ KNOWBOT_SHOPIFY_CLIENT_ID: clientId, KNOWBOT_SHOPIFY_CLIENT_SECRET: clientSecret, KNOWBOT_SHOPIFY_ADMIN_BASE: `${url}/shops`,
       KNOWBOT_SHOPIFY_PARTNER_BASE: `${url}/partners`, KNOWBOT_SHOPIFY_PARTNER_ORG_ID: '1234', KNOWBOT_SHOPIFY_PARTNER_TOKEN: partnerToken, KNOWBOT_SHOPIFY_APP_GID: appGid,
-      KNOWBOT_SHOPIFY_INSTALL_URL: 'https://apps.shopify.com/knowbot', ...extra }),
+      KNOWBOT_SHOPIFY_INSTALL_URL: 'https://apps.shopify.com/knowbot', KNOWBOT_SHOPIFY_EVENTS_BASE: url,
+      KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID: clientId, KNOWBOT_SHOPIFY_EVENTS_CLIENT_SECRET: clientSecret, ...extra }),
     /** An active Partner API subscription (Shopify App Pricing). */
     activeSub: ({ trialDays = 0, name = 'Pro', cancelAtEnd = false, price = 649, currency = 'USD' } = {}) => ({ billingPeriod: 'MONTHLY', cancelAtEndOfCycle: cancelAtEnd, price, currency,
       trialEndsAt: trialDays ? new Date(Date.now() + trialDays * 86400000).toISOString() : null, currentBillingCycle: { startTime: new Date().toISOString(), endTime: new Date(Date.now() + 30 * 86400000).toISOString() },
       items: [{ handle: name.toLowerCase(), description: name }] }),
+    /**
+     * The "KnowBot + Phone" plan: the base fee and the three usage meters (handles as server/appevents.mjs defaults).
+     * trial: a free trial still running (no billing cycle: Shopify bills no usage); yearly: an annual plan.
+     */
+    phoneSub: ({ trial = false, price = 649, number = '11.38', minute = '0.0102', text = '0.0100', cycleStart = Date.now() - 86400000 } = {}) => ({ billingPeriod: 'MONTHLY', cancelAtEndOfCycle: false, price, currency: 'USD',
+      trialEndsAt: trial ? new Date(Date.now() + 7 * 86400000).toISOString() : null,
+      currentBillingCycle: trial ? null : { startTime: new Date(cycleStart).toISOString(), endTime: new Date(cycleStart + 30 * 86400000).toISOString() },
+      items: [{ handle: 'knowbot-phone', description: 'KnowBot + Phone', price: { __typename: 'FlatRatePrice', amount: String(price) } },
+        { handle: 'phone_number', description: 'Phone number', price: { __typename: 'FlatRatePrice', amount: number } },
+        { handle: 'call_minute', description: 'Call minutes', price: { __typename: 'FlatRatePrice', amount: minute } },
+        { handle: 'text_segment', description: 'Text segments', price: { __typename: 'FlatRatePrice', amount: text } }] }),
     close: () => { server.closeAllConnections?.(); return new Promise((r) => server.close(r)); },
   };
 }

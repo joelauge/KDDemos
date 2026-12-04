@@ -27,9 +27,21 @@
 // once per checkout session: a per-bot lock, the applied-session list in the bot's saved state, and a FriendlyName that
 // names the session (a retry after a crash adopts the number it already bought).
 //
+// Billed by Shopify (a bot made by the Shopify app, T.flags.billing.via === 'shopify'): no Stripe at all. Shopify App
+// Pricing has no one-time charges, so there are no credit packs: the number is on the "KnowBot + Phone" plan, a monthly
+// plan with no free trial and three usage meters (server/appevents.mjs phoneMetersOf): the number (1 a billing cycle),
+// call minutes and text segments, each sent to Shopify as a usage event (App Events API) when it happens. Usage is
+// billed only inside a paid billing cycle, so a number is offered only then (never in a free trial, never on a yearly
+// plan: the merchant switches to the phone plan on Shopify's plan page, which ends the trial and starts billing). A
+// monthly spending limit for calls and texts (default $50, the merchant's to change) stands in for the prepaid credit:
+// at the limit, calls hear the out-of-credit line and texts get no reply until the next cycle. An event Shopify could
+// not take (network, 429, 5xx) is kept and sent again with the same idempotency key (never billed twice). The number
+// is released when the plan ends or the merchant moves to a plan without the meters.
+//
 // State: T.flags.number on the Studio bot (saved in its spec doc like every other trial flag, so it survives restarts
 // and is kept when the trial converts to a launched bot; the launched bot points back with `numberTrial`).
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
+import { createAppEvents, phoneMetersOf } from './appevents.mjs';
 import { publicBase, smsInfo } from './channels/util.mjs';
 
 /** Billed segments of one text (at least 1 for a non-empty body). */
@@ -41,6 +53,10 @@ export const COUNTRIES = ['US', 'CA'];
 export const LOW_MICROS = 2_000_000;         // under $2 of credit: "running low"
 const MICROS = 1_000_000;                    // credit is kept in millionths of a dollar (no rounding drift per text)
 export const STRIPE_VERSION = '2024-06-20';
+// Billed by Shopify: the monthly spending limit for calls and texts (cents), the merchant's to change in this range
+export const LIMIT_DEFAULT_CENTS = 5000, LIMIT_MIN_CENTS = 500, LIMIT_MAX_CENTS = 100000;
+const BILLING_ENDED = new Set(['canceled', 'unpaid', 'incomplete_expired', 'paused']);
+const PENDING_MAX = 1000, PENDING_DAYS = 7;
 // The provider's list prices (USD) when its pricing API can't be read; KNOWBOT_NUMBER_COST_* override.
 export const FALLBACK_COSTS = { US: { monthly: 1.15, minute: 0.0085, text: 0.0083 }, CA: { monthly: 1.15, minute: 0.0085, text: 0.0083 } };
 
@@ -144,12 +160,18 @@ export const prettyNumber = pretty;
  * @param {(T: object, data: object) => void} [o.onChange]    pushes the new number state to the open Studio
  * @param {(status, code, message, extra?) => never} o.fail
  */
-export function createNumbers({ env = {}, log = () => {}, now = () => Date.now(), loadTrial, saveTrial, onChange = () => {}, fail } = {}) {
+export function createNumbers({ env = {}, log = () => {}, now = () => Date.now(), loadTrial, saveTrial, onChange = () => {}, fail, appEvents = null } = {}) {
   const twBase = String(env.TWILIO_API_BASE_URL || 'https://api.twilio.com').replace(/\/+$/, '');
   const prBase = String(env.TWILIO_PRICING_BASE_URL || 'https://pricing.twilio.com').replace(/\/+$/, '');
   const apiPrefix = env.KNOWBOT_API_PREFIX != null ? String(env.KNOWBOT_API_PREFIX).replace(/\/+$/, '') : '/api';
   const enabled = () => numbersEnabled(env);
   const sid = env.TWILIO_ACCOUNT_SID;
+  // billed by Shopify: the number provider and the App Events credentials are enough (no Stripe)
+  const providerOn = () => !!(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN);
+  const events = appEvents || createAppEvents({ env, now, log });
+  const meters = phoneMetersOf(env);
+  const shopifyOn = () => providerOn() && !!events.on;
+  const viaShopify = (T) => T?.flags?.billing?.via === 'shopify';
   const twAuth = () => `Basic ${Buffer.from(`${sid}:${env.TWILIO_AUTH_TOKEN}`).toString('base64')}`;
 
   // ---------------------------------------------------------------- provider REST
@@ -194,7 +216,7 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
 
   // ---------------------------------------------------------------- search
   const countryOf = (x) => { const c = String(x || 'US').toUpperCase(); return COUNTRIES.includes(c) ? c : fail(400, 'bad_request', 'Numbers are available in the US and Canada.', { field: 'country' }); };
-  async function search({ areaCode = '', country = 'US', city = '', region = '', limit = 12 } = {}) {
+  async function search({ areaCode = '', country = 'US', city = '', region = '', limit = 12 } = {}, T = null) {
     const cc = countryOf(country);
     const q = new URLSearchParams({ SmsEnabled: 'true', VoiceEnabled: 'true', PageSize: String(Math.max(1, Math.min(20, Number(limit) || 12))) });
     const ac = String(areaCode || '').replace(/\D+/g, '');
@@ -209,12 +231,13 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
     const numbers = (j.available_phone_numbers || []).filter((n) => E164_RE.test(n.phone_number || '')).map((n) => ({
       phoneNumber: n.phone_number, display: pretty(n.phone_number), locality: n.locality || null, region: n.region || null, postalCode: n.postal_code || null, country: n.iso_country || cc,
     }));
-    return { country: cc, areaCode: ac || null, numbers, quote: await quote(cc) };
+    return { country: cc, areaCode: ac || null, numbers, quote: viaShopify(T) ? await shopifyQuote(T, cc) : await quote(cc) };
   }
 
   // ---------------------------------------------------------------- state
   const pub = (rec) => {
     if (!rec || !rec.state) return null;
+    if (rec.via === 'shopify') return pubShopify(rec);
     const balanceMicros = Number(rec.balanceMicros || 0);
     return {
       state: rec.state, phoneNumber: rec.phoneNumber || null, display: pretty(rec.phoneNumber), locality: rec.locality || null, region: rec.region || null, country: rec.country || 'US',
@@ -246,10 +269,233 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
   const hooks = (base, botId) => ({ SmsUrl: `${base}/v1/channels/${encodeURIComponent(botId)}/sms`, SmsMethod: 'POST', VoiceUrl: `${base}/v1/channels/${encodeURIComponent(botId)}/voice`, VoiceMethod: 'POST' });
   const friendly = (trialId, sessionId) => `KnowBot ${trialId} ${String(sessionId).slice(-16)}`;
 
+  // ---------------------------------------------------------------- billed by Shopify (the "KnowBot + Phone" plan)
+  const iso = (ms) => (Number(ms) > 0 ? new Date(Number(ms)).toISOString() : null);
+  const isoOr = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
+  /**
+   * Whether this Shopify-billed bot can have a number now. reason: ready | off (numbers not set up on this server) |
+   * ended (no active Shopify plan) | plan (a plan without the phone meters) | trial (on the free trial of such a plan) |
+   * yearly (a yearly plan: usage needs a monthly one) | starting (the phone plan, before its first paid billing cycle).
+   */
+  function phoneOf(T) {
+    const b = T?.flags?.billing || {};
+    const ph = b.phone || null;
+    let reason = 'ready';
+    if (!shopifyOn()) reason = 'off';
+    else if (b.via !== 'shopify' || !b.status || BILLING_ENDED.has(b.status)) reason = 'ended';
+    else if (!ph?.metered) reason = b.interval === 'year' ? 'yearly' : b.status === 'trialing' ? 'trial' : 'plan';
+    else if (!ph.billing || !b.shopId) reason = 'starting';
+    return { available: shopifyOn(), ready: reason === 'ready', reason, planUrl: b.planUrl || null, interval: b.interval || null,
+      trialEnd: reason === 'trial' || reason === 'starting' ? iso(b.trialEnd) : null, cycleEnd: ph?.billing ? isoOr(ph.cycleEnd) : null };
+  }
+  const PLAN_COPY = {
+    off: 'KnowBot numbers are coming soon.',
+    ended: 'Your KnowBot plan on Shopify has ended. Choose a plan to add a number.',
+    plan: 'Phone numbers come with the KnowBot + Phone plan. Switch to it on Shopify\'s plan page, then come back to pick your number.',
+    trial: 'Phone numbers come with the KnowBot + Phone plan, which has no free trial. Switching to it ends your trial and billing starts today.',
+    yearly: 'Phone numbers need the monthly KnowBot + Phone plan, because calls and texts are billed each month. Switch to it on Shopify\'s plan page.',
+    starting: 'Your KnowBot + Phone plan is still starting. Phone numbers open once its first billing cycle begins.',
+  };
+  /** The plan's rates in the units the meter keeps (micro-dollars a minute / a text), else ours as a stand-in. */
+  async function shopifyRates(T, cc) {
+    const r = T?.flags?.billing?.phone?.rates || {};
+    const ok = (v) => Number.isFinite(Number(v)) && v != null && Number(v) >= 0;
+    if (ok(r.numberCents) && ok(r.minuteCents) && ok(r.textCents)) {
+      return { numberCents: Math.round(Number(r.numberCents)), minuteMicros: Math.round(Number(r.minuteCents) * 10_000), textMicros: Math.round(Number(r.textCents) * 10_000), from: 'shopify' };
+    }
+    const o = ratesOf(await costsOf(cc));
+    return { numberCents: o.serviceCents + o.numberCents, minuteMicros: o.minuteMicros, textMicros: o.textMicros, from: 'estimate' };
+  }
+  async function shopifyQuote(T, cc) {
+    const r = await shopifyRates(T, cc);
+    return { currency: 'usd', via: 'shopify', monthlyCents: r.numberCents, rates: { minuteCents: r.minuteMicros / 10_000, textCents: r.textMicros / 10_000 },
+      limit: { defaultCents: LIMIT_DEFAULT_CENTS, minCents: LIMIT_MIN_CENTS, maxCents: LIMIT_MAX_CENTS } };
+  }
+  /** The billing cycle the meter counts against (Shopify's current one): a new cycle starts the spend at zero. */
+  function syncCycle(T, rec) {
+    const ph = T?.flags?.billing?.phone;
+    const start = ph?.billing ? isoOr(ph.cycleStart) : null;
+    if (start && rec.cycle?.start !== start) { rec.cycle = { start, end: isoOr(ph.cycleEnd), spentMicros: 0 }; return true; }
+    return false;
+  }
+  const spentOf = (rec) => Number(rec.cycle?.spentMicros || 0);
+  const limitOf = (rec) => Number(rec.limitCents || LIMIT_DEFAULT_CENTS) * 10_000;
+  function pubShopify(rec) {
+    const active = rec.state === 'active';
+    const spent = spentOf(rec), limit = limitOf(rec);
+    return {
+      state: rec.state, via: 'shopify', phoneNumber: rec.phoneNumber || null, display: pretty(rec.phoneNumber), locality: rec.locality || null, region: rec.region || null, country: rec.country || 'US',
+      requested: rec.requested && rec.requested !== rec.phoneNumber ? pretty(rec.requested) : null,
+      monthlyCents: rec.rates?.numberCents ?? null, rates: rec.rates ? { minuteCents: rec.rates.minuteMicros / 10_000, textCents: rec.rates.textMicros / 10_000 } : null,
+      spentCents: Math.round(spent / 100) / 100, limitCents: Math.round(limit / 10_000), cycleEnd: rec.cycle?.end || null,
+      low: active && spent >= limit * 0.8, out: active && spent >= limit, paused: active && !!rec.paused,
+      minutesLeft: rec.rates ? Math.max(0, Math.floor((limit - spent) / rec.rates.minuteMicros)) : 0,
+      textsLeft: rec.rates ? Math.max(0, Math.floor((limit - spent) / rec.rates.textMicros)) : 0,
+      note: rec.note || null, boughtAt: rec.boughtAt || null,
+      usage: (rec.ledger || []).slice(-8).reverse().map((x) => ({ at: x.at, kind: x.kind, units: x.units, cents: Math.round(Math.abs(x.micros) / 100) / 100 })),
+    };
+  }
+  const useLedger = (rec, kind, units, micros, ref = null) => {
+    (rec.ledger ||= []).push({ at: new Date(now()).toISOString(), kind, units, micros: -Math.abs(micros), ...(ref ? { ref } : {}) });
+    if (rec.ledger.length > 200) rec.ledger.splice(0, rec.ledger.length - 200);
+  };
+  const eventKey = (T) => `kb-${String(T.id).slice(3)}-${randomBytes(8).toString('hex')}`;
+  /** Sends one usage event; one Shopify could not take now is kept and sent again later with the same key. */
+  async function sendEvent(T, rec, ev) {
+    const r = await events.send({ shopId: T.flags.billing?.shopId, handle: ev.handle, value: ev.value, key: ev.key, at: ev.at });
+    if (r.ok) return true;
+    if (r.retry) {
+      (rec.pending ||= []).push(ev);
+      if (rec.pending.length > PENDING_MAX) rec.pending.splice(0, rec.pending.length - PENDING_MAX);
+    } else log(`[numbers] ${T.id}: usage event ${ev.key} (${ev.handle} ${ev.value}) not taken by Shopify${r.code ? ` (${r.code})` : ''}`);
+    return false;
+  }
+  /** Sends the events kept from earlier failures (oldest first); a week-old one is dropped. → whether anything changed. */
+  async function flushPending(T, rec) {
+    if (!rec.pending?.length) return false;
+    const list = rec.pending.splice(0);
+    const cutoff = now() - PENDING_DAYS * 86_400_000;
+    for (const ev of list) {
+      if (Number(ev.at) < cutoff) { log(`[numbers] ${T.id}: usage event ${ev.key} dropped after ${PENDING_DAYS} days`); continue; }
+      await sendEvent(T, rec, ev);
+    }
+    return true;
+  }
+  /** The number's monthly charge: one event a billing cycle, keyed by the cycle (a repeat is never billed twice). */
+  async function billCycle(T, rec) {
+    const start = rec.cycle?.start;
+    if (!start || rec.state !== 'active' || (rec.billedCycles || []).includes(start)) return false;
+    (rec.billedCycles ||= []).push(start);
+    if (rec.billedCycles.length > 24) rec.billedCycles.splice(0, rec.billedCycles.length - 24);
+    useLedger(rec, 'number', 1, (rec.rates?.numberCents || 0) * 10_000, start);
+    await sendEvent(T, rec, { key: `kbn-${String(T.id).slice(3)}-${Date.parse(start).toString(36)}`, handle: meters.number, value: 1, at: now() });
+    log(`[numbers] ${T.id}: number billed for the cycle from ${start}`);
+    return true;
+  }
+  /** The Shopify-billed number lets go: its last usage is sent, then the number is released. */
+  async function releaseShopify(T, rec, note) {
+    await flushPending(T, rec).catch(() => {});
+    try { if (rec.sid && providerOn()) await tw('DELETE', `/IncomingPhoneNumbers/${encodeURIComponent(rec.sid)}.json`); }
+    catch (e) { log(`[numbers] release ${rec.sid} failed: ${e.message}`); }
+    rec.state = 'cancelled'; rec.note = note; delete rec.paused;
+    log(`[numbers] ${T.id}: released ${rec.phoneNumber} (${note})`);
+  }
+  /**
+   * After every read of the Shopify plan (app open, the hourly sweep) and on uninstall: bill a new cycle's number, send
+   * kept events, pause the number when the phone plan is not billing (a trial after a plan change), and release it when
+   * the plan ended or no longer has the phone meters.
+   */
+  function syncShopify(T) {
+    const rec = T?.flags?.number;
+    if (!rec || rec.via !== 'shopify' || rec.state !== 'active') return Promise.resolve(null);
+    return withLock(T.id, async () => {
+      const b = T.flags.billing || {};
+      if (b.via !== 'shopify' || !b.status || BILLING_ENDED.has(b.status)) await releaseShopify(T, rec, 'Your KnowBot plan on Shopify ended, so the number was released.');
+      // only the Partner API shows the meters: a plan read through the Admin API fallback pauses the number, never releases it
+      else if (!b.phone?.metered && b.planSource !== 'admin') await releaseShopify(T, rec, 'Your Shopify plan no longer includes phone numbers, so the number was released.');
+      else {
+        syncCycle(T, rec);
+        const paused = !phoneOf(T).ready;
+        if (!!rec.paused !== paused) { rec.paused = paused; log(`[numbers] ${T.id}: number ${paused ? 'paused (the phone plan is not billing yet)' : 'answering again'}`); }
+        if (!paused) await billCycle(T, rec);
+        await flushPending(T, rec);
+      }
+      await saveTrial(T);
+      const st = pub(rec);
+      try { onChange(T, st); } catch { /* none */ }
+      return st;
+    });
+  }
+  /** POST …/number/activate: a Shopify-billed bot gets its number at once (no checkout: Shopify bills it). */
+  async function activate(req, T, body = {}) {
+    if (!viaShopify(T)) fail(409, 'not_shopify', 'This bot pays for its number at checkout.');
+    const ph = phoneOf(T);
+    if (!ph.available) fail(503, 'numbers_off', PLAN_COPY.off);
+    if (!ph.ready) fail(402, 'phone_plan_required', PLAN_COPY[ph.reason] || PLAN_COPY.plan, { planUrl: ph.planUrl, reason: ph.reason });
+    const phone = String(body.phoneNumber || '').trim();
+    if (!E164_RE.test(phone)) fail(400, 'bad_request', 'Pick a number from the list.', { field: 'phoneNumber' });
+    const cc = countryOf(body.country || (phone.startsWith('+1') ? 'US' : ''));
+    return withLock(T.id, async () => {
+      const rec = T.flags.number || (T.flags.number = { state: null, ledger: [], applied: [] });
+      if (rec.state === 'active' || rec.state === 'buying') fail(409, 'has_number', 'This bot already has a KnowBot number.');
+      const rates = await shopifyRates(T, cc);
+      const session = { id: `shp_${randomBytes(8).toString('hex')}`, metadata: { phone, country: cc, hook_base: hookBaseOf(req), locality: String(body.locality || '').slice(0, 60), region: String(body.region || '').slice(0, 20) } };
+      Object.assign(rec, { via: 'shopify', state: 'buying', requested: phone, country: cc, hookBase: session.metadata.hook_base, rates: { numberCents: rates.numberCents, minuteMicros: rates.minuteMicros, textMicros: rates.textMicros },
+        limitCents: rec.limitCents || LIMIT_DEFAULT_CENTS, note: null, balanceMicros: 0 });
+      delete rec.subscriptionId; delete rec.customerId; delete rec.paused;
+      let got = null;
+      try { got = await buyNumber(T, session, rec); }
+      catch (e) { rec.state = null; delete rec.buying; await saveTrial(T); log(`[numbers] ${T.id}: buying ${phone} failed: ${e.message}`); fail(502, 'upstream', "We couldn't get that number right now. Try again in a minute."); }
+      delete rec.buying;
+      if (!got) {
+        rec.state = null; rec.note = `${pretty(phone)} was just taken, and no other number in that area code was free. Pick another number.`;
+        await saveTrial(T);
+        fail(409, 'number_taken', rec.note);
+      }
+      Object.assign(rec, { state: 'active', sid: got.sid, phoneNumber: got.phoneNumber, locality: got.swapped ? got.locality || null : session.metadata.locality || null,
+        region: got.swapped ? got.region || null : session.metadata.region || null, boughtAt: new Date(now()).toISOString(),
+        note: got.swapped ? `${pretty(phone)} was just taken, so you got ${pretty(got.phoneNumber)}, in the same area code.` : null });
+      syncCycle(T, rec);
+      await billCycle(T, rec);
+      await saveTrial(T);
+      log(`[numbers] ${T.id}: bought ${got.phoneNumber}${got.swapped ? ` (instead of ${phone})` : ''}, billed by Shopify`);
+      const state = pub(rec);
+      try { onChange(T, state); } catch { /* none */ }
+      return { state };
+    });
+  }
+  /** PUT …/number/limit {limitCents}: the monthly spending limit for calls and texts (billed by Shopify). */
+  async function setLimit(T, body = {}) {
+    const rec = T.flags.number;
+    if (!rec || rec.via !== 'shopify' || !rec.state) fail(409, 'no_number', 'Get a KnowBot number first.');
+    const c = Math.round(Number(body.limitCents));
+    if (!Number.isFinite(c) || c < LIMIT_MIN_CENTS || c > LIMIT_MAX_CENTS) fail(400, 'bad_request', `Pick a limit from $${LIMIT_MIN_CENTS / 100} to $${(LIMIT_MAX_CENTS / 100).toLocaleString('en-US')} a month.`, { field: 'limitCents' });
+    rec.limitCents = c;
+    await saveTrial(T);
+    const state = pub(rec);
+    try { onChange(T, state); } catch { /* none */ }
+    return { state };
+  }
+  /** The app home's view of the bot's number (server/shopify.mjs statusOf), or null when numbers are off. */
+  function shopifyInfo(T) {
+    if (!shopifyOn() || !T) return null;
+    const ph = phoneOf(T);
+    const rec = T.flags.number;
+    const n = rec?.via === 'shopify' && rec.state === 'active' ? pub(rec) : null;
+    return { ready: ph.ready, reason: ph.reason, message: ph.ready ? null : PLAN_COPY[ph.reason] || null, planUrl: ph.planUrl, trialEnd: ph.trialEnd,
+      number: n ? { display: n.display, phoneNumber: n.phoneNumber, spentCents: n.spentCents, limitCents: n.limitCents, out: n.out, paused: n.paused, cycleEnd: n.cycleEnd } : null };
+  }
+  function shopifyMeter(T, rec) {
+    const ready = () => !rec.paused && phoneOf(T).ready;
+    return {
+      phoneNumber: rec.phoneNumber,
+      ok: () => { syncCycle(T, rec); return ready() && spentOf(rec) < limitOf(rec); },
+      secondsLeft: () => { syncCycle(T, rec); return ready() ? Math.max(0, Math.floor((limitOf(rec) - spentOf(rec)) / rec.rates.minuteMicros) * 60) : 0; },
+      charge: async (kind, units = 1, ref = null) => {
+        const n = Math.max(0, Math.ceil(Number(units) || 0));
+        if (!n) return pub(rec);
+        syncCycle(T, rec);
+        const per = kind === 'call' ? rec.rates.minuteMicros : rec.rates.textMicros;
+        const wasLow = spentOf(rec) >= limitOf(rec) * 0.8;
+        useLedger(rec, kind, n, n * per, ref);
+        if (rec.cycle) rec.cycle.spentMicros = spentOf(rec) + n * per;
+        await sendEvent(T, rec, { key: eventKey(T), handle: kind === 'call' ? meters.minute : meters.text, value: n, at: now() });
+        if (rec.pending?.length && !rec.flushing) { rec.flushing = true; flushPending(T, rec).catch(() => {}).finally(() => { delete rec.flushing; }); }
+        await saveTrial(T, { soon: true });
+        const st = pub(rec);
+        if (st.low && !wasLow) log(`[numbers] ${T.id}: near its monthly limit ($${st.spentCents / 100} of $${st.limitCents / 100})`);
+        try { onChange(T, st); } catch { /* none */ }
+        return st;
+      },
+    };
+  }
+  const billedByShopify = () => fail(409, 'billed_by_shopify', 'This bot is billed through Shopify, so its number is too. Add it with your Shopify plan.');
+
   // ---------------------------------------------------------------- checkout
   function needOn() { if (!enabled()) fail(503, 'numbers_off', 'KnowBot numbers are coming soon.'); }
   function packOrFail(p) { const c = Number(p); if (!PACKS.includes(c)) fail(400, 'bad_request', 'Pick a credit pack: $10, $25 or $50.', { field: 'pack' }); return c; }
   async function startCheckout(req, T, body = {}) {
+    if (viaShopify(T)) billedByShopify();
     needOn();
     const rec = T.flags.number;
     if (rec && (rec.state === 'active' || rec.state === 'buying')) fail(409, 'has_number', 'This bot already has a KnowBot number.');
@@ -279,6 +525,7 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
     return { sessionId: session.id, clientSecret: session.client_secret, quote: q };
   }
   async function startTopUp(req, T, body = {}) {
+    if (viaShopify(T) || T.flags.number?.via === 'shopify') billedByShopify();
     needOn();
     const rec = T.flags.number;
     if (!rec || rec.state !== 'active') fail(409, 'no_number', 'Get a KnowBot number first.');
@@ -468,7 +715,7 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
   /** A trial became a launched bot: its number now answers for that bot. */
   async function repoint(T, botId) {
     const rec = T.flags.number;
-    if (!rec || rec.state !== 'active' || !rec.sid || !rec.hookBase || !enabled()) return false;
+    if (!rec || rec.state !== 'active' || !rec.sid || !rec.hookBase || !(rec.via === 'shopify' ? providerOn() : enabled())) return false;
     await tw('POST', `/IncomingPhoneNumbers/${encodeURIComponent(rec.sid)}.json`, hooks(rec.hookBase, botId));
     rec.botId = String(botId).toLowerCase();
     await saveTrial(T);
@@ -482,13 +729,15 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
    * → { phoneNumber, ok(), secondsLeft(), charge(kind: 'call'|'text', units, ref) }
    */
   async function meterFor(target) {
-    if (!enabled() || !target) return null;
+    if (!providerOn() || !target) return null;
     const trialId = target.kind === 'trial' ? target.id : target.inst?.numberTrial || null;
     if (!trialId) return null;
     if (target.kind === 'trial' && !(target.flags || target.T?.flags)?.number) return null;
     const T = await loadTrial(trialId).catch(() => null);
     const rec = T?.flags?.number;
     if (!rec || rec.state !== 'active' || !rec.rates) return null;
+    if (rec.via === 'shopify') return shopifyMeter(T, rec);
+    if (!enabled()) return null;
     return {
       phoneNumber: rec.phoneNumber,
       ok: () => Number(rec.balanceMicros || 0) > 0,
@@ -510,6 +759,15 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
 
   /** Studio GET: whether numbers are on, the prices and packs, and this bot's number. */
   async function status(T) {
+    if (viaShopify(T) || T.flags.number?.via === 'shopify') {
+      // billed by Shopify: no checkout; whether the plan allows a number now, and the plan's rates
+      const ph = phoneOf(T);
+      if (!ph.available) return { enabled: false };
+      const rec = T.flags.number;
+      if (rec?.via === 'shopify' && rec.state === 'active' && syncCycle(T, rec)) await saveTrial(T, { soon: true });
+      return { enabled: true, via: 'shopify', shopify: { ...ph, message: ph.ready ? null : PLAN_COPY[ph.reason] || null }, countries: COUNTRIES,
+        quote: await shopifyQuote(T, rec?.country || 'US'), number: pub(rec) };
+    }
     if (!enabled()) return { enabled: false };
     const rec = T.flags.number;
     const cc = rec?.country || 'US';
@@ -517,5 +775,6 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
       quote: await quote(cc), number: pub(rec) };
   }
 
-  return { enabled, status, search, quote, startCheckout, startTopUp, confirm, webhook, fulfill, release, expire, repoint, meterFor, pub, costsOf };
+  return { enabled, status, search, quote, startCheckout, startTopUp, confirm, webhook, fulfill, release, expire, repoint, meterFor, pub, costsOf,
+    activate, setLimit, syncShopify, shopifyInfo, phoneOf };
 }

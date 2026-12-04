@@ -10,7 +10,8 @@
 //      card; "Not on Shopify? Hide this" takes it away
 //   3. With the app: an unlinked Shopify bot offers "Install the KnowBot app" (the listing URL); a bot built by the
 //      app shows the app steps Done, the theme editor deep link with activateAppId, and "Billed through Shopify"
-//   4. The path switch (With the app / By hand) by arrow keys
+//   4. With the app: only the app path (no "By hand" theme code, App Store 5.1.1), and "Store on Shopify?" shows the
+//      setup without asking for the store's address (2.3.1)
 //   5. Phone width (no horizontal scroll), light and dark; screenshots of every state
 //   6. Set up's "Try the chat bubble" for the bot the app built (Admin API import): a price question shows the product's
 //      card (photo, price, compare-at price) above the answer, and the answer's links are links (no [..](..) or **);
@@ -259,25 +260,28 @@ try {
     const A = await studioPage(browser, devB, t3);
     await openCard(A.page);
     const c = await cardState(A.page);
-    check('the path switch, With the app selected', c.path === 'app' && c.tabs.join(',') === 'With the app:true,By hand:false', c.tabs.join(','));
+    check('only the app path: no By hand switch, no theme code to paste', c.path === 'app' && !c.tabs.length && !/theme\.liquid|Copy the line|custom pixel/i.test(c.text), c.tabs.join(','));
     check('"Install the KnowBot app" links to the listing', c.links.includes('https://apps.shopify.com/knowbot') && /Install the KnowBot app/.test(c.text));
     check('the embed deep link activates the app embed', c.links.some((l) => l === `https://${STORE}/admin/themes/current/editor?context=apps&template=index&activateAppId=${F.clientId}/knowbot-embed`), c.links.join(' '));
     check('steps: add, embed, sales, products, check', c.steps.map((s) => s.key).join(',') === 'add,embed,sales,products,check');
     await shot(A.page, 'card-app-unlinked-light');
     console.log('3a. Try the chat bubble for a storefront-imported Shopify bot: the product card and clean links');
     await bubbleCheck(devB, t3, { q: 'How much is the Commuter Lite?', slug: 'commuter-lite', price: /799/, was: /899/, shot: 'chat-bubble-product-card-storefront' });
-    console.log('4. The path switch by arrow keys');
-    await A.page.locator('.gl-shop-path[data-path="app"]').focus();
-    await A.page.keyboard.press('ArrowRight');
-    await sleep(150);
-    let k = await cardState(A.page);
-    check('ArrowRight: By hand, focus follows', k.path === 'hand' && await A.page.evaluate(() => document.activeElement?.dataset?.path === 'hand'));
-    await A.page.keyboard.press('ArrowLeft');
-    await sleep(150);
-    k = await cardState(A.page);
-    check('ArrowLeft: back to With the app', k.path === 'app');
     const ax = await axeCard(A.page);
-    check('axe: no violations with the path switch', !ax.length, ax.join(', '));
+    check('axe: no violations on the app path', !ax.length, ax.join(', '));
+    await A.context.close();
+  }
+  console.log('4. With the app: "Store on Shopify?" never asks for the store address');
+  {
+    const t4 = await newTrial(devB);
+    const A = await studioPage(browser, devB, t4);
+    await openCard(A.page);
+    check('one line, no address field', (await cardState(A.page)).ask && !(await A.page.locator('#gl-shop-domain').count()));
+    await A.page.locator('#gl-shop-ask').click();
+    await A.page.waitForSelector('#gl-shop .gl-shop-steps', { timeout: 5000 }).catch(() => {});
+    const c = await cardState(A.page);
+    check('the app steps are shown, with the App Store install link', !c.ask && c.path === 'app' && c.links.includes('https://apps.shopify.com/knowbot'));
+    check('no address was typed: still no field anywhere', !(await A.page.locator('#gl-shop-domain').count()));
     await A.context.close();
   }
 

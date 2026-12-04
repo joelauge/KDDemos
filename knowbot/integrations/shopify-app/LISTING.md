@@ -95,6 +95,9 @@ Billed through Shopify (Shopify App Pricing), one plan:
 
 - **KnowBot: $649 per month, or $6,490 per year. 30-day free trial.**
 - Includes the chat, voice and homepage search on your store, sale tracking, the questions check, and KnowBot Studio.
+- **KnowBot + Phone: $649 per month, no free trial, plus usage:** your own phone number $11.38 a month, calls
+  $0.0102 a minute, texts $0.01 per segment. Calls and texts stop at a monthly limit you set (default $50).
+  Choose it any time to skip the free trial and add a number. Monthly only.
 
 The app home shows the same offer before a plan is chosen, and the price Shopify bills after (read from the shop's
 subscription). `KNOWBOT_SHOPIFY_PLAN` on the API overrides the offer if the plan changes.
@@ -134,19 +137,20 @@ step with the code when any of these change.
 | 1.1.1 Session tokens; works without third-party cookies or local storage | The app home asks App Bridge for an ID token on every call (`web/app.js`); nothing is stored in the browser. |
 | 1.2.1 Billing through Shopify | Shopify App Pricing; no off-platform charge for App Store merchants (a Shopify-billed bot never sees our checkout). |
 | 1.2.2 Billing works, re-approval on reinstall | The plan is read from the Partner API on each open and hourly; after a reinstall the record is reset and the plan page opens again. |
+| 1.2.1 Phone numbers billed by Shopify | A Shopify merchant's number, calls and texts are usage on the KnowBot + Phone plan (App Events API); the Studio refuses its own checkout for them (`billed_by_shopify`). |
 | 1.2.3 Change plans without support | "Manage plan" in the app and "Manage billing" in the Studio open Shopify's plan page. |
 | 2.1.x No UI errors, operable UI | Plain page, keyboard accessible, axe clean in light and dark, phone width (smoke). |
 | 2.2.2 Embedded experience | The app home is embedded; the Studio opens in a new tab for building (to check with review: see the report). |
 | 2.2.3 Latest App Bridge, loaded first | `app-bridge.js` from cdn.shopify.com is the first script in `web/app.html`. |
-| 2.3.1-2.3.4 Install only from Shopify, auth at once, reinstall | Shopify-managed installation (scopes in the TOML) and token exchange on the first open; no myshopify URL is asked for. |
+| 2.3.1-2.3.4 Install only from Shopify, auth at once, reinstall | Shopify-managed installation (scopes in the TOML) and token exchange on the first open; no myshopify URL is asked for, in the app or in KnowBot Studio (once the app is listed, Studio's Shopify card links only to the App Store listing). |
 | 3.1.1 TLS | agent.knowbot.app is served by Cloudflare over HTTPS. |
 | 3.1.2 Expiring offline tokens | Token exchange with `expiring=1`; refreshed before expiry (`server/shopify.mjs`). |
 | 3.2 Minimal scopes | `write_pixels`, `read_customer_events` (the pixel), and `read_products`, `read_content`, `read_legal_policies`: read-only access to the published products, collections, pages, blog posts and policies the bot learns from (the storefront password does not block it). |
 | Iframe protection | `Content-Security-Policy: frame-ancestors https://<shop> https://admin.shopify.com` on the app page. |
 | Mandatory compliance webhooks, 401 on a bad HMAC | Declared in the TOML; HMAC-verified (`server/test/shopify.test.mjs`). |
-| 5.1.1 Themes only through theme app extensions | The app adds the chat only through the `knowbot-embed` app embed; it never edits theme code. |
+| 5.1.1 Themes only through theme app extensions | The app adds the chat only through the `knowbot-embed` app embed; it never edits theme code. Once the app is listed, KnowBot Studio offers Shopify stores only the app (no "by hand" theme code or custom pixel to paste); sale tracking is the app's own web pixel. |
 | 5.1.2 No errors in the theme editor | The embed prints nothing until a bot is linked; every value is escaped (`shopify-extensions.test.mjs`). |
 | 5.1.3 Onboarding for app embeds, deep link | The app home and the Studio card link to the theme editor with `activateAppId`. |
-| 5.1.5 Customer data back in Shopify admin | KnowBot collects no customer data from the Online Store checkout; leads a visitor types in the chat stay in the merchant's KnowBot Stats & Leads (review may ask; see the report). |
+| 5.1.5 Customer data back in Shopify admin | The app home shows Stats & Leads in the admin: every lead a visitor gives the chat (email or phone, the question, the channel), the question history, clicks and orders after a click, with CSV downloads. It is the same report as KnowBot Studio's. No customer data is read from Shopify (protected customer data: not requested). |
 | 4.1-4.4 Listing | This page: no prices outside Pricing, no stats, unique screenshots of the real UI. |
 | 4.5.3-4.5.6 Review preparation | Screencast, test logins without 2FA, emergency contact (SETUP.md step 1). |

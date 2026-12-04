@@ -6,7 +6,9 @@
 //
 // A short checklist with a live status per step (Done / Needs setup), the way the rest of Set up reads:
 //   1. Add KnowBot to your store: the KnowBot app (when its listing is live: config shopify.installUrl), or by hand
-//      (the website line, pasted into the theme)
+//      (the website line, pasted into the theme) only while there is no app to install. Once the app is listed, the
+//      app is the only path offered (App Store requirement 5.1.1: no theme code changes) and the store's address is
+//      never asked for (2.3.1: installation starts from the App Store listing, which knows the store).
 //   2. Turn on the KnowBot embed (app path): the theme editor's App embeds, with the embed switched on for preview
 //      https://shopify.dev/docs/apps/build/online-store/theme-app-extensions/configuration (app embed deep link)
 //   3. Sale tracking: automatic with the app (its web pixel); by hand, the one-paste custom pixel (salesnippets.js)
@@ -61,6 +63,16 @@ export function shopifyCard({ h, api, icon, announce, copyButton, websiteLine, p
   }
 
   function askLine() {
+    // the app is listed: no address to type, the App Store listing knows the store (App Store requirement 2.3.1)
+    if (data?.app?.app && data.app.installUrl) {
+      const show = h('button', { type: 'button', class: 'st-link-btn', id: 'gl-shop-ask' }, 'Show Shopify setup');
+      show.addEventListener('click', async () => {
+        show.disabled = true;
+        try { data = await api.shopifyMark(); paint(); announce('Shopify setup is shown.', 'polite'); el.querySelector('#gl-shop-t')?.focus(); }
+        catch { show.disabled = false; announce("Couldn't show the Shopify setup. Try again.", 'assertive'); }
+      });
+      return h('div', { class: 'gl-shop-ask' }, h('p', { class: 'gl-shop-ask-p' }, 'Store on Shopify? ', show));
+    }
     const form = h('form', { class: 'gl-shop-ask-form', hidden: true },
       h('label', { class: 'gl-shop-ask-l', for: 'gl-shop-domain' }, 'Your store address'),
       h('input', { class: 'input gl-shop-domain', id: 'gl-shop-domain', name: 'shop', placeholder: 'yourstore.myshopify.com', autocomplete: 'url', inputmode: 'url', 'aria-describedby': 'gl-shop-ask-err' }),
@@ -86,7 +98,8 @@ export function shopifyCard({ h, api, icon, announce, copyButton, websiteLine, p
     if (!data.shopify) { el.append(askLine()); return; }
     const app = data.app || {};
     const canApp = !!(app.app && app.installUrl) || !!app.linked;
-    if (!path || (path === 'app' && !canApp)) path = app.linked || canApp ? 'app' : 'hand';
+    // once the app can be installed (or is), it is the only path: no theme code to paste (App Store requirement 5.1.1)
+    path = app.linked || canApp ? 'app' : 'hand';
     const shop = data.shop || data.storefront;
     const storeName = data.storefront || shop || 'your store';
     const seenOk = !!data.seen?.match;
@@ -121,13 +134,6 @@ export function shopifyCard({ h, api, icon, announce, copyButton, websiteLine, p
     steps.push(step('check', 'Check', seenOk, seenOk ? `Seen on ${data.seen.host}.` : 'Not seen yet. Open your store once the steps above are done.'));
     const allDone = steps.every((s) => s.dataset.done === '1');
 
-    const tabs = canApp ? h('div', { class: 'gl-shop-paths', role: 'radiogroup', 'aria-label': 'How to add KnowBot' },
-      ...[['app', 'With the app'], ['hand', 'By hand']].map(([k, label]) => {
-        const b = h('button', { type: 'button', role: 'radio', class: `gl-shop-path${path === k ? ' is-on' : ''}`, 'aria-checked': path === k ? 'true' : 'false', tabindex: path === k ? '0' : '-1', dataset: { path: k } }, label);
-        b.addEventListener('click', () => { path = k; paint(); el.querySelector(`.gl-shop-path[data-path="${k}"]`)?.focus(); });
-        b.addEventListener('keydown', (e) => { if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); path = path === 'app' ? 'hand' : 'app'; paint(); el.querySelector(`.gl-shop-path[data-path="${path}"]`)?.focus(); } });
-        return b;
-      })) : null;
     const bill = data.billing?.via === 'shopify' ? h('p', { class: 'gl-shop-bill' }, 'Billed through Shopify', data.billing.planName ? `: ${data.billing.planName}` : '', '. ',
       onBilling ? h('button', { type: 'button', class: 'st-link-btn', onclick: () => onBilling() }, 'Manage billing') : null) : null;
     el.append(
@@ -136,7 +142,7 @@ export function shopifyCard({ h, api, icon, announce, copyButton, websiteLine, p
         h('div', { class: 'gl-si-text' }, h('h3', { class: 'gl-si-t', id: 'gl-shop-t', tabindex: '-1' }, 'Shopify'),
           h('p', { class: 'gl-si-help' }, `Get KnowBot on ${storeName}.`, !canApp && !app.linked ? ' The KnowBot app for Shopify is coming soon.' : '')),
         h('span', { class: `chip ${allDone ? 'green' : 'gray'} is-label gl-si-state gl-shop-state` }, allDone ? 'Ready' : 'Needs setup')),
-      h('div', { class: 'gl-shop-body' }, tabs, bill, h('ol', { class: 'gl-shop-steps', 'aria-label': 'Shopify setup steps' }, ...steps),
+      h('div', { class: 'gl-shop-body' }, bill, h('ol', { class: 'gl-shop-steps', 'aria-label': 'Shopify setup steps' }, ...steps),
         data.marked && !data.detected && !app.linked ? h('p', { class: 'gl-sale-note' }, h('button', { type: 'button', class: 'st-link-btn', id: 'gl-shop-unmark', onclick: unmark }, 'Not on Shopify? Hide this')) : null));
     el.dataset.path = path;
     el.dataset.status = allDone ? 'ready' : 'setup';

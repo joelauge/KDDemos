@@ -309,3 +309,11 @@ th[aria-sort="ascending"] .kb-leads-sort-ico, th[aria-sort="descending"] .kb-lea
 }
 @media (prefers-reduced-motion: reduce) { .kb-leads-knob, .kb-leads-knob::after, .kb-hist-caret { transition: none; } }
 :root[data-motion="reduce"] .kb-leads-knob, :root[data-motion="reduce"] .kb-leads-knob::after, :root[data-motion="reduce"] .kb-hist-caret { transition: none; }
+
+/* inline (studio/statsview.js o.inline): the same report inside a page (the Shopify app home), not a full-screen view */
+.kb-stats.is-inline { position: static; inset: auto; z-index: auto; display: block; background: none; }
+.kb-stats.is-inline .kb-stats-top { border: 1px solid var(--line); border-radius: 12px; }
+.kb-stats.is-inline .kb-stats-top-in { padding: 12px 16px; }
+.kb-stats.is-inline .kb-stats-scroll { overflow: visible; }
+.kb-stats.is-inline .kb-stats-in { padding: 12px 0 8px; }
+.kb-stats.is-inline .kb-stats-cols { grid-template-columns: minmax(0, 1fr); }

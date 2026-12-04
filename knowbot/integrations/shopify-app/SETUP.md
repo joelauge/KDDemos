@@ -51,6 +51,24 @@ This folder holds what Shopify needs on its side: the app config (`shopify.app.t
    Pricing, choose **Shopify App Pricing (managed pricing)** and add the plan(s). The price is higher than the Studio's
    $549/month plan and is not decided yet: put the decided amount here only. Add the free trial days if any. Test with
    the dev store (test charges are free).
+   **Phone numbers** (KnowBot numbers billed by Shopify, `server/numbers.mjs`): add a second public plan,
+   **KnowBot + Phone**: billing **Monthly** (usage meters cannot go on a yearly plan), the same monthly fee,
+   **free trial 0 days** (choosing it is how a merchant skips the trial: Shopify bills no usage during a trial), and
+   three usage meters, each **Fixed** pricing with no included units. The handles must match exactly:
+   | Meter | Handle | Unit price (today's prices) |
+   | - | - | - |
+   | Phone number, per month | `phone_number` | $11.38 (KnowBot sends 1 each billing cycle) |
+   | Call minutes | `call_minute` | $0.0102 a minute (rounded up per call) |
+   | Text segments | `text_segment` | $0.01 a segment, in or out |
+   Other handles: set `KNOWBOT_SHOPIFY_METER_NUMBER`, `_MINUTE`, `_TEXT`. The Studio shows the prices it reads from
+   the plan. Then in the Dev Dashboard create an API key with the `write_global_api_app_events` scope and set
+   `KNOWBOT_SHOPIFY_EVENTS_CLIENT_ID` and `KNOWBOT_SHOPIFY_EVENTS_CLIENT_SECRET` (secrets). Setting them is the switch:
+   until they are set, Shopify merchants are never offered a phone number, so create the plan first. Numbers also need the phone provider's `TWILIO_ACCOUNT_SID` and
+   `TWILIO_AUTH_TOKEN`; Stripe is not used for Shopify merchants. **Check on the dev store before launch:** start on
+   the KnowBot plan's trial, switch to KnowBot + Phone on the plan page, and confirm the Partner API's
+   `activeSubscription` shows a `currentBillingCycle` and no `trialEndsAt` (the docs do not say this case outright),
+   then add a number and see `phone_number`, `call_minute` and `text_segment` events as **OK** in the Dev Dashboard's
+   Logs (Type: App billing event).
 9. **Listing.** Fill the listing from `LISTING.md`: name, tagline, description, screenshots, demo video, privacy
    policy, support and FAQ URLs, the review instructions and a test store login without 2FA.
 10. **Submit** for review. When the listing is live, set `KNOWBOT_SHOPIFY_INSTALL_URL` to its App Store URL

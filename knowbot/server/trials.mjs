@@ -5857,6 +5857,75 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     };
   }
 
+  const STATS_SUBS = new Set(['leads', 'leads.csv', 'attribution', 'clicks.csv', 'sales.csv', 'history', 'history.csv', 'insights']);
+  /**
+   * Stats & Leads (the Studio's view, studio/statsview.js): leads, clicks & sales, the question history, insights and
+   * their CSVs, for one bot. The Studio's trial routes and the Shopify app home (/api/shopify/stats/*, through
+   * shopifyBots.stats) both answer through here, so the two show the same report. → true when it answered.
+   */
+  async function statsRoute(T, req, res, url, sub, m, p) {
+    const allow = (...ms) => { if (!ms.includes(m)) fail(405, 'not_found', `method ${m} not allowed on ${p}`); };
+    if (sub === 'leads') {
+      if (m === 'PATCH') {
+        const b = await readBody(req);
+        const hasWindow = b && b.saleWindowDays !== undefined;
+        if (typeof b?.tracking !== 'boolean' && (!hasWindow || b.tracking !== undefined)) fail(400, 'bad_request', 'tracking must be true or false', { field: 'tracking' });
+        const win = hasWindow ? Math.floor(Number(b.saleWindowDays)) : null;
+        if (hasWindow && !(win >= 1 && win <= 30)) fail(400, 'bad_request', 'saleWindowDays must be a whole number of days from 1 to 30', { field: 'saleWindowDays' });
+        T.flags = { ...(T.flags || {}) };
+        if (typeof b.tracking === 'boolean') { T.flags.leadTracking = b.tracking; if (b.tracking) delete T.flags.leadTracking; } // on is the default
+        // the attribution window: how long after a click an order still counts (server/leads.mjs sale); 7 days unless set
+        if (hasWindow) { T.flags.saleWindowDays = win; if (win === SALE_WINDOW_DAYS) delete T.flags.saleWindowDays; }
+        saveSpecSoon(T);
+        sendJson(res, 200, { tracking: T.flags.leadTracking !== false, saleWindowDays: saleWindowOf(T) }); return true;
+      }
+      allow('GET');
+      sendJson(res, 200, await leadsReport(T, leadDays(url))); return true;
+    }
+    if (sub === 'leads.csv') {
+      allow('GET');
+      const days = leadDays(url);
+      const body = o.leads ? await o.leads.csv([T.id], { days }) : '';
+      const name = `knowbot-leads-${String(T.spec?.name || T.id).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'bot'}-${new Date(now()).toISOString().slice(0, 10)}.csv`;
+      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.end(`\ufeff${body}`); return true; // a BOM so spreadsheet apps read UTF-8 names and questions correctly
+    }
+    // Clicks & sales (server/leads.mjs attribution): links clicked in the chat surfaces and the orders the owner's site reported
+    if (sub === 'attribution') {
+      allow('GET');
+      const tz = url.searchParams.has('tz') ? Number(url.searchParams.get('tz')) : 0;
+      const r = o.leads?.attribution ? await o.leads.attribution([T.id], { days: leadDays(url), tz, windowDays: saleWindowOf(T) }) : null;
+      sendJson(res, 200, { botId: T.id, available: !!r, tracking: T.flags?.leadTracking !== false, saleWindowDays: saleWindowOf(T), ...(r || {}) }); return true;
+    }
+    if ((sub === 'clicks.csv' || sub === 'sales.csv')) {
+      allow('GET');
+      const kind = sub === 'clicks.csv' ? 'clicks' : 'sales';
+      const opts = { days: leadDays(url), tz: url.searchParams.has('tz') ? Number(url.searchParams.get('tz')) : 0, windowDays: saleWindowOf(T) };
+      const body = o.leads?.clicksCsv ? await (kind === 'clicks' ? o.leads.clicksCsv([T.id], opts) : o.leads.salesCsv([T.id], opts)) : '';
+      const name = `knowbot-${kind}-${String(T.spec?.name || T.id).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'bot'}-${new Date(now()).toISOString().slice(0, 10)}.csv`;
+      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.end(`\ufeff${body}`); return true;
+    }
+    if (sub === 'history') {
+      allow('GET');
+      sendJson(res, 200, await questionsHistory(T, url)); return true;
+    }
+    if (sub === 'history.csv') {
+      allow('GET');
+      await questionsReady;
+      const body = questionsMod?.questionsCsv ? await withTimeout(Promise.resolve(questionsMod.questionsCsv(historyQuery(T, url))), 40000) : '';
+      const name = `knowbot-questions-${String(T.spec?.name || T.id).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'bot'}-${new Date(now()).toISOString().slice(0, 10)}.csv`;
+      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.end(`\ufeff${body}`); return true;
+    }
+    if (sub === 'insights') {
+      allow('GET');
+      limitTrialAndIp(T, req, 'lookups', limits.lookups, limits.lookupsIp, 'lookups');
+      const limit = Math.max(1, Math.min(50, Number(url.searchParams.get('limit')) || 10));
+      sendJson(res, 200, await insights(T, limit)); return true;
+    }
+    return false;
+  }
   async function route(req, res, url, p, m) {
     const parts = p.split('/').filter(Boolean).slice(2); // after /api/studio
     const [a, id, sub, fid, sub2] = parts.map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
@@ -6238,11 +6307,14 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
         allow('GET');
         limitTrialAndIp(T, req, 'numsearch', 20, 60, 'number searches');
         const q = url.searchParams;
-        return sendJson(res, 200, await numbers.search({ areaCode: q.get('areaCode') || '', country: q.get('country') || 'US', city: q.get('city') || '', region: q.get('region') || '' }));
+        return sendJson(res, 200, await numbers.search({ areaCode: q.get('areaCode') || '', country: q.get('country') || 'US', city: q.get('city') || '', region: q.get('region') || '' }, T));
       }
       if (fid === 'checkout') { allow('POST'); limitTrialAndIp(T, req, 'numpay', 10, 30, 'checkouts'); return sendJson(res, 200, await numbers.startCheckout(req, T, await readBody(req))); }
       if (fid === 'topup') { allow('POST'); limitTrialAndIp(T, req, 'numpay', 10, 30, 'checkouts'); return sendJson(res, 200, await numbers.startTopUp(req, T, await readBody(req))); }
       if (fid === 'confirm') { allow('POST'); limitTrialAndIp(T, req, 'numconfirm', 30, 60, 'payment checks'); return sendJson(res, 200, await numbers.confirm(T, (await readBody(req)).sessionId)); }
+      // billed by Shopify (the "KnowBot + Phone" plan): the number at once, no checkout; and the monthly spending limit
+      if (fid === 'activate') { allow('POST'); limitTrialAndIp(T, req, 'numpay', 10, 30, 'number requests'); return sendJson(res, 200, await numbers.activate(req, T, await readBody(req))); }
+      if (fid === 'limit') { allow('PUT'); limitTrialAndIp(T, req, 'numlimit', 30, 60, 'limit changes'); return sendJson(res, 200, await numbers.setLimit(T, await readBody(req))); }
       fail(404, 'not_found', `no such endpoint ${p}`);
     }
     // the Homepage search (server/site.mjs): GET builds it from the files when missing or stale (?download=1: the how-to
@@ -6310,65 +6382,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       return sendJson(res, 200, { ...qv, pending: { files: learning.length, names: learning.map((f) => f.name) }, complete: learning.length === 0,
         expected: { proof: qv.proof.length, probes: qv.probes.length } });
     }
-    if (sub === 'leads' && !fid) {
-      if (m === 'PATCH') {
-        const b = await readBody(req);
-        const hasWindow = b && b.saleWindowDays !== undefined;
-        if (typeof b?.tracking !== 'boolean' && (!hasWindow || b.tracking !== undefined)) fail(400, 'bad_request', 'tracking must be true or false', { field: 'tracking' });
-        const win = hasWindow ? Math.floor(Number(b.saleWindowDays)) : null;
-        if (hasWindow && !(win >= 1 && win <= 30)) fail(400, 'bad_request', 'saleWindowDays must be a whole number of days from 1 to 30', { field: 'saleWindowDays' });
-        T.flags = { ...(T.flags || {}) };
-        if (typeof b.tracking === 'boolean') { T.flags.leadTracking = b.tracking; if (b.tracking) delete T.flags.leadTracking; } // on is the default
-        // the attribution window: how long after a click an order still counts (server/leads.mjs sale); 7 days unless set
-        if (hasWindow) { T.flags.saleWindowDays = win; if (win === SALE_WINDOW_DAYS) delete T.flags.saleWindowDays; }
-        saveSpecSoon(T);
-        return sendJson(res, 200, { tracking: T.flags.leadTracking !== false, saleWindowDays: saleWindowOf(T) });
-      }
-      allow('GET');
-      return sendJson(res, 200, await leadsReport(T, leadDays(url)));
-    }
-    if (sub === 'leads.csv' && !fid) {
-      allow('GET');
-      const days = leadDays(url);
-      const body = o.leads ? await o.leads.csv([T.id], { days }) : '';
-      const name = `knowbot-leads-${String(T.spec?.name || T.id).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'bot'}-${new Date(now()).toISOString().slice(0, 10)}.csv`;
-      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-      return res.end(`\ufeff${body}`); // a BOM so spreadsheet apps read UTF-8 names and questions correctly
-    }
-    // Clicks & sales (server/leads.mjs attribution): links clicked in the chat surfaces and the orders the owner's site reported
-    if (sub === 'attribution' && !fid) {
-      allow('GET');
-      const tz = url.searchParams.has('tz') ? Number(url.searchParams.get('tz')) : 0;
-      const r = o.leads?.attribution ? await o.leads.attribution([T.id], { days: leadDays(url), tz, windowDays: saleWindowOf(T) }) : null;
-      return sendJson(res, 200, { botId: T.id, available: !!r, tracking: T.flags?.leadTracking !== false, saleWindowDays: saleWindowOf(T), ...(r || {}) });
-    }
-    if ((sub === 'clicks.csv' || sub === 'sales.csv') && !fid) {
-      allow('GET');
-      const kind = sub === 'clicks.csv' ? 'clicks' : 'sales';
-      const opts = { days: leadDays(url), tz: url.searchParams.has('tz') ? Number(url.searchParams.get('tz')) : 0, windowDays: saleWindowOf(T) };
-      const body = o.leads?.clicksCsv ? await (kind === 'clicks' ? o.leads.clicksCsv([T.id], opts) : o.leads.salesCsv([T.id], opts)) : '';
-      const name = `knowbot-${kind}-${String(T.spec?.name || T.id).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'bot'}-${new Date(now()).toISOString().slice(0, 10)}.csv`;
-      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-      return res.end(`\ufeff${body}`);
-    }
-    if (sub === 'history' && !fid) {
-      allow('GET');
-      return sendJson(res, 200, await questionsHistory(T, url));
-    }
-    if (sub === 'history.csv' && !fid) {
-      allow('GET');
-      await questionsReady;
-      const body = questionsMod?.questionsCsv ? await withTimeout(Promise.resolve(questionsMod.questionsCsv(historyQuery(T, url))), 40000) : '';
-      const name = `knowbot-questions-${String(T.spec?.name || T.id).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'bot'}-${new Date(now()).toISOString().slice(0, 10)}.csv`;
-      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-      return res.end(`\ufeff${body}`);
-    }
-    if (sub === 'insights') {
-      allow('GET');
-      limitTrialAndIp(T, req, 'lookups', limits.lookups, limits.lookupsIp, 'lookups');
-      const limit = Math.max(1, Math.min(50, Number(url.searchParams.get('limit')) || 10));
-      return sendJson(res, 200, await insights(T, limit));
-    }
+    if (STATS_SUBS.has(sub) && (!fid || sub === 'insights') && await statsRoute(T, req, res, url, sub, m, p)) return;
     if (sub === 'email') {
       allow('POST');
       const body = await readBody(req);
@@ -6394,8 +6408,10 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       allow('GET', 'PUT', 'DELETE');
       if (m === 'PUT') {
         const body = await readBody(req);
-        const shop = normalizeDomain(body?.shop);
-        if (!shop) fail(400, 'bad_request', "That doesn't look like a store address. Try yourstore.myshopify.com.", { field: 'shop' });
+        // no address: the owner only said their store is on Shopify (the app path installs from the App Store listing,
+        // so it never asks for one: App Store requirement 2.3.1); an address is only asked for the by-hand path
+        const shop = body?.shop ? normalizeDomain(body.shop) : null;
+        if (body?.shop && !shop) fail(400, 'bad_request', "That doesn't look like a store address. Try yourstore.myshopify.com.", { field: 'shop' });
         T.flags.shopifyMark = { shop, at: new Date(now()).toISOString() };
         saveSpecSoon(T);
       } else if (m === 'DELETE') { delete T.flags.shopifyMark; saveSpecSoon(T); }
@@ -6719,7 +6735,8 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     async info(id) {
       const T = await liveBot(id);
       if (!T) return null;
-      return { name: botName(T), launched: !!T.converted, products: Number(T.flags.storeProducts?.n) || 0, seenHost: seenOf(T)?.host || null, paused: billing.paused(T.flags) };
+      return { name: botName(T), launched: !!T.converted, products: Number(T.flags.storeProducts?.n) || 0, seenHost: seenOf(T)?.host || null, paused: billing.paused(T.flags),
+        number: numbers.shopifyInfo(T) };
     },
     async link(id, patch = {}) {
       const T = await liveBot(id);
@@ -6728,14 +6745,16 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       delete T.flags.shopify.unlinkedAt; delete T.flags.shopify.reason;
       await flushSpec(T);
     },
-    async applyPlan(id, plan, { shop, planUrl }) {
+    async applyPlan(id, plan, { shop, shopId = null, planUrl }) {
       const T = await liveBot(id);
       if (!T) return;
-      billing.applyShopify(T, plan, { shop, planUrl });
+      billing.applyShopify(T, plan, { shop, shopId, planUrl });
       // a paid bot that is not live yet keeps its files while the owner finishes the KnowDrive step
       if (plan?.active && !T.converted && liveExpiry(T, T.expiresAt) - now() < (SHOPIFY_EXTEND_DAYS - 10) * DAY) await extendTrial(T, SHOPIFY_EXTEND_DAYS);
       await flushSpec(T);
       if (plan?.active && !T.converted) billing.confirmShopify(T).catch((e) => log(`[shopify] launch for ${T.id}: ${e.message}`));
+      // its KnowBot number: a new billing cycle's charge, kept usage events, released when the phone plan is gone
+      await numbers.syncShopify(T).catch((e) => log(`[shopify] number for ${T.id}: ${e.message}`));
     },
     async unlink(id, { reason = 'uninstalled' } = {}) {
       const T = await liveBot(id);
@@ -6743,6 +6762,14 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       T.flags.shopify = { ...(T.flags.shopify || {}), unlinkedAt: new Date(now()).toISOString(), reason, pixel: false };
       billing.endShopify(T);
       await flushSpec(T);
+      // uninstalled: its last usage goes to Shopify now (24 hours at most), then the number is released
+      await numbers.syncShopify(T).catch((e) => log(`[shopify] number for ${T.id}: ${e.message}`));
+    },
+    /** The app home's Stats & Leads (/api/shopify/stats/*): the Studio's own report for this bot. → true when it answered. */
+    async stats(id, sub, req, res, url, m, p) {
+      const T = await liveBot(id);
+      if (!T) fail(404, 'no_bot', 'Build your bot first.');
+      return statsRoute(T, req, res, url, sub, m, p);
     },
     async studioLink(id) {
       const T = await liveBot(id);

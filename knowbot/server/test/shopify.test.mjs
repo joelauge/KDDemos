@@ -42,7 +42,7 @@ describe('Shopify: pure helpers', () => {
   });
   test('plan: Partner API subscription → active, trialing, none; Admin API fallback', () => {
     const now = Date.now();
-    assert.deepEqual(planStateOf(null), { active: false, status: 'none', name: null, interval: null, trialEndsAt: null, periodEnd: null, cancelAtEnd: false, source: 'partner' });
+    assert.deepEqual(planStateOf(null), { active: false, status: 'none', name: null, interval: null, trialEndsAt: null, periodEnd: null, cancelAtEnd: false, source: 'partner', phone: null });
     const p = planStateOf({ billingPeriod: 'MONTHLY', cancelAtEndOfCycle: true, trialEndsAt: null, currentBillingCycle: { endTime: new Date(now + DAY).toISOString() }, items: [{ handle: 'pro', description: 'Pro' }] }, { nowMs: now });
     assert.equal(p.active, true); assert.equal(p.status, 'active'); assert.equal(p.name, 'Pro'); assert.equal(p.interval, 'month'); assert.equal(p.cancelAtEnd, true);
     assert.equal(planStateOf({ billingPeriod: 'ANNUAL', trialEndsAt: new Date(now + DAY).toISOString(), items: [] }, { nowMs: now }).status, 'trialing');
@@ -207,6 +207,34 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     assert.equal(p.url, 'https://admin.shopify.com/store/lumen-test/charges/knowbot/pricing_plans');
   });
 
+  test('Stats & Leads in the app home: the Studio\'s own report for the shop\'s bot, behind the session token', async () => {
+    const get = (p, token = tok()) => S.api(`/api/shopify/${p}`, { headers: token ? { authorization: `Bearer ${token}`, 'x-forwarded-for': nextIp() } : {} });
+    assert.equal((await get('stats/leads', null)).status, 401, 'no session token: refused');
+    const r = await get('stats/leads?days=30');
+    assert.equal(r.status, 200);
+    const mine = await r.json();
+    // the same report the Studio shows for this bot
+    const t = await tokenFor(studioUrl);
+    const theirs = await (await c.json(t, '/leads?days=30')).json();
+    delete mine.since; delete theirs.since; // "now minus the range", a few ms apart
+    assert.deepEqual(mine, theirs);
+    const hist = await (await get('stats/history?days=30&tz=0&limit=5')).json();
+    assert.ok('total' in hist && Array.isArray(hist.items));
+    assert.equal((await get('stats/attribution?days=30&tz=0')).status, 200);
+    assert.equal((await get('stats/insights')).status, 200);
+    const csv = await get('stats/leads.csv?days=30');
+    assert.equal(csv.status, 200);
+    assert.match(csv.headers.get('content-type'), /text\/csv/);
+    assert.equal((await get('stats/files')).status, 404, 'only the report\'s own routes');
+    const patch = (tracking) => S.api('/api/shopify/stats/leads', { method: 'PATCH', headers: { authorization: `Bearer ${tok()}`, 'content-type': 'application/json', 'x-forwarded-for': nextIp() }, body: JSON.stringify({ tracking }) });
+    assert.equal((await (await patch(false)).json()).tracking, false);
+    assert.equal((await (await c.json(t, '/leads?days=30')).json()).tracking, false, 'the same switch as the Studio\'s');
+    await patch(true);
+    assert.equal((await get('stats/leads', tok('no-bot-yet.myshopify.com'))).status, 404, 'another shop never reads this bot\'s report');
+    for (const f of ['statsview.js', 'icons.js', 'salesnippets.js', 'leads.css', 'statskit.css']) assert.equal((await S.api(`/api/shopify/studio/${f}`)).status, 200, f);
+    for (const f of ['api.js', 'leads.js', '../server/shopify.mjs']) assert.notEqual((await S.api(`/api/shopify/studio/${f}`)).status, 200, f);
+  });
+
   test('tokens are refreshed before they lapse (refresh grant), not exchanged again', async () => {
     const SHOP2 = 'refresh-test.myshopify.com';
     F.shop(SHOP2).expiresIn = 30; // its first token is already inside the one-minute margin
@@ -312,6 +340,11 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     assert.equal(j.shop, 'my-store.myshopify.com');
     j = await (await c.json(t, '/shopify', 'DELETE')).json();
     assert.equal(j.shopify, false);
+    // with the app listed, the card marks without an address (App Store 2.3.1: never ask for the shop's domain)
+    j = await (await c.json(t, '/shopify', 'PUT', {})).json();
+    assert.equal(j.shopify, true);
+    assert.equal(j.marked, true);
+    assert.equal(j.shop, null);
     const cfg = await (await S.api('/api/studio/config')).json();
     assert.equal(cfg.shopify.clientId, CID);
     assert.equal(cfg.shopify.embedHandle, 'knowbot-embed');

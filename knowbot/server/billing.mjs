@@ -390,7 +390,7 @@ export function createBilling({ env = {}, log = () => {}, now = () => Date.now()
    * An active plan makes the bot paid (status trialing | active); a plan that ended starts the usual grace period. A bot
    * already paying through our own checkout keeps that subscription (never billed twice). → true when it changed.
    */
-  function applyShopify(T, plan, { shop = null, planUrl = null } = {}) {
+  function applyShopify(T, plan, { shop = null, shopId = null, planUrl = null } = {}) {
     const cur = T.flags.billing || null;
     if (cur && cur.via !== 'shopify' && cur.status && !ENDED.has(cur.status)) { log(`[billing] ${T.id}: has its own subscription; the Shopify plan is not applied`); return false; }
     const before = JSON.stringify(cur);
@@ -400,7 +400,9 @@ export function createBilling({ env = {}, log = () => {}, now = () => Date.now()
       const periodEnd = at(plan.periodEnd);
       T.flags.billing = { via: 'shopify', shop: shop || cur?.shop || null, planUrl: planUrl || cur?.planUrl || null, planName: plan.name || null, status: plan.status === 'trialing' ? 'trialing' : 'active',
         interval: plan.interval || null, trialEnd: at(plan.trialEndsAt), periodEnd, cancelAt: plan.cancelAtEnd ? periodEnd : null, endedAt: null, graceUntil: null, pastDueSince: null,
-        since: cur?.via === 'shopify' && cur.since ? cur.since : new Date(t).toISOString(), trialUsed: true, updatedAt: new Date(t).toISOString() };
+        since: cur?.via === 'shopify' && cur.since ? cur.since : new Date(t).toISOString(), trialUsed: true, updatedAt: new Date(t).toISOString(),
+        // the shop (App Events shop_id) and the plan's phone meters: KnowBot numbers bill usage to them (server/numbers.mjs)
+        shopId: shopId || (cur?.via === 'shopify' ? cur.shopId : null) || null, phone: plan.phone || null, planSource: plan.source || null };
     } else if (cur?.via === 'shopify' && !ENDED.has(cur.status)) {
       Object.assign(cur, { status: 'canceled', endedAt: t, graceUntil: t + graceMs, cancelAt: null, updatedAt: new Date(t).toISOString() });
     } else return false;

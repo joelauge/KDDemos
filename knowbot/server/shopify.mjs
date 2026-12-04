@@ -67,10 +67,20 @@ import { sealKey, openKey } from './providers.mjs';
 import { importShopifyAdmin, countAll, kindsAllowed, ADMIN_KINDS, AdminImportError } from './shopifyimport.mjs';
 import { createQuestionsCheck } from './shopifyqs.mjs';
 import { normHex } from '../lib/look.js';
+import { phoneMetersOf } from './appevents.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WEB_DIR = path.resolve(__dirname, '..', 'integrations', 'shopify-app', 'web');
 const LOOK_JS = path.resolve(__dirname, '..', 'lib', 'look.js');
+/**
+ * The Studio's Stats & Leads view, served to the app home as it is (the same files the Studio loads): the view, its
+ * two small helpers, its styles, and the kit of Studio styles it leans on outside the Studio.
+ */
+const STUDIO_DIR = path.resolve(__dirname, '..', 'studio');
+export const STATS_FILES = Object.freeze({ 'statsview.js': 'text/javascript', 'icons.js': 'text/javascript', 'salesnippets.js': 'text/javascript',
+  'leads.css': 'text/css', 'statskit.css': 'text/css' });
+/** What the app home's Stats & Leads may ask for (server/trials.mjs statsRoute), all for the shop's own bot. */
+const STATS_SUBS = new Set(['leads', 'leads.csv', 'attribution', 'clicks.csv', 'sales.csv', 'history', 'history.csv', 'insights']);
 export const API_VERSION = '2026-10';
 export const PARTNER_API_VERSION = '2026-10';
 export const METAFIELD_NS = 'knowbot';
@@ -132,6 +142,8 @@ export function shopifyConfigOf(env = {}) {
     apiVersion: String(env.KNOWBOT_SHOPIFY_API_VERSION || API_VERSION),
     // the store's brand settings (Shop.brand) are only in the Admin API's unstable version so far, behind read_brand
     brandApiVersion: String(env.KNOWBOT_SHOPIFY_BRAND_API_VERSION || 'unstable'),
+    // the "KnowBot + Phone" plan's usage meters (Partner Dashboard handles; server/appevents.mjs sends the usage)
+    meters: phoneMetersOf(env),
     apiBase: String(env.KNOWBOT_PUBLIC_URL || 'https://agent.knowbot.app').replace(/\/+$/, ''),
     partner: { orgId: String(env.KNOWBOT_SHOPIFY_PARTNER_ORG_ID || '').trim(), token: String(env.KNOWBOT_SHOPIFY_PARTNER_TOKEN || '').trim(), appGid: String(env.KNOWBOT_SHOPIFY_APP_GID || '').trim(),
       base: String(env.KNOWBOT_SHOPIFY_PARTNER_BASE || 'https://partners.shopify.com').replace(/\/+$/, '') },
@@ -206,18 +218,43 @@ export function webhookHmacValid(raw, header, secret) {
 }
 
 // ---------------------------------------------------------------- the plan
+/** A meter item's price for one unit, in cents (FlatRatePrice amount, or a TieredPrice's first tier), else null. */
+function unitCents(item) {
+  const p = item?.price;
+  const t = Array.isArray(p?.tiers) ? p.tiers[0] : null;
+  const n = Number(p?.amount ?? t?.amountPerUnit ?? t?.amount);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100 * 10000) / 10000 : null;
+}
+/**
+ * The phone part of a Partner API subscription (the "KnowBot + Phone" plan: its usage meters, matched by handle), or
+ * null when the plan has none of them. `billing`: a paid billing cycle is running (no free trial), the only time
+ * Shopify bills usage. Prices are what the plan says (for the Studio to show); Shopify bills from its own copy.
+ * → { metered, billing, rates: {numberCents, minuteCents, textCents}, cycleStart, cycleEnd }
+ */
+export function phonePlanOf(sub, meters = phoneMetersOf(), { nowMs = Date.now() } = {}) {
+  const items = Array.isArray(sub?.items) ? sub.items : [];
+  const by = (h) => items.find((i) => i?.handle === h) || null;
+  const n = by(meters.number), m = by(meters.minute), t = by(meters.text);
+  if (!n && !m && !t) return null;
+  const trialing = !!sub.trialEndsAt && Date.parse(sub.trialEndsAt) > nowMs;
+  const start = Date.parse(sub.currentBillingCycle?.startTime), end = Date.parse(sub.currentBillingCycle?.endTime);
+  const cycle = Number.isFinite(start) && Number.isFinite(end) && end > nowMs;
+  return { metered: !!(n && m && t), billing: !trialing && cycle, rates: { numberCents: unitCents(n), minuteCents: unitCents(m), textCents: unitCents(t) },
+    cycleStart: cycle ? new Date(start).toISOString() : null, cycleEnd: cycle ? new Date(end).toISOString() : null };
+}
 /**
  * A subscription as read (Partner API ActiveSubscription, or an Admin API AppSubscription) → the plan on record:
- * { active, status: 'trialing'|'active'|'none', name, interval, trialEndsAt, periodEnd, cancelAtEnd, source }.
+ * { active, status: 'trialing'|'active'|'none', name, interval, trialEndsAt, periodEnd, cancelAtEnd, source, phone }.
  */
-export function planStateOf(sub, { nowMs = Date.now(), source = 'partner' } = {}) {
-  if (!sub) return { active: false, status: 'none', name: null, interval: null, trialEndsAt: null, periodEnd: null, cancelAtEnd: false, source };
+export function planStateOf(sub, { nowMs = Date.now(), source = 'partner', meters = phoneMetersOf() } = {}) {
+  if (!sub) return { active: false, status: 'none', name: null, interval: null, trialEndsAt: null, periodEnd: null, cancelAtEnd: false, source, phone: null };
   const iso = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
   if (source === 'admin') {
     const ok = String(sub.status || '').toUpperCase() === 'ACTIVE';
     const created = Date.parse(sub.createdAt) || 0, trialEnd = sub.trialDays ? created + Number(sub.trialDays) * DAY : 0;
+    // the Admin API does not show the plan's usage meters: no phone plan is seen through it
     return { active: ok, status: !ok ? 'none' : trialEnd > nowMs ? 'trialing' : 'active', name: sub.name ? String(sub.name).slice(0, 80) : null, interval: null,
-      trialEndsAt: trialEnd ? new Date(trialEnd).toISOString() : null, periodEnd: iso(sub.currentPeriodEnd), cancelAtEnd: false, source };
+      trialEndsAt: trialEnd ? new Date(trialEnd).toISOString() : null, periodEnd: iso(sub.currentPeriodEnd), cancelAtEnd: false, source, phone: null };
   }
   const trialEndsAt = iso(sub.trialEndsAt);
   const item = Array.isArray(sub.items) ? sub.items[0] : null;
@@ -225,7 +262,7 @@ export function planStateOf(sub, { nowMs = Date.now(), source = 'partner' } = {}
   return { active: true, status: trialEndsAt && Date.parse(trialEndsAt) > nowMs ? 'trialing' : 'active',
     name: (item?.description || item?.handle) ? String(item.description || item.handle).slice(0, 80) : null,
     interval: period === 'ANNUAL' || period === 'EVERY_365_DAYS' || period === 'YEARLY' ? 'year' : period ? 'month' : null,
-    trialEndsAt, periodEnd: iso(sub.currentBillingCycle?.endTime), cancelAtEnd: sub.cancelAtEndOfCycle === true, source };
+    trialEndsAt, periodEnd: iso(sub.currentBillingCycle?.endTime), cancelAtEnd: sub.cancelAtEndOfCycle === true, source, phone: phonePlanOf(sub, meters, { nowMs }) };
 }
 
 // ---------------------------------------------------------------- the app
@@ -458,13 +495,13 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
   async function readPlan(rec) {
     if (partnerOn()) {
       if (!rec.shopId) return null;
-      const q = 'query ($appId: ID!, $shopId: ID!) { activeSubscription(appId: $appId, shopId: $shopId) { billingPeriod cancelAtEndOfCycle trialEndsAt currentBillingCycle { startTime endTime } items { handle description } } }';
+      const q = 'query ($appId: ID!, $shopId: ID!) { activeSubscription(appId: $appId, shopId: $shopId) { billingPeriod cancelAtEndOfCycle trialEndsAt currentBillingCycle { startTime endTime } items { handle description price { __typename ... on FlatRatePrice { amount } ... on TieredPrice { tiers { upTo amountPerUnit amount } } } } } }';
       const res = await fetchImpl(`${cfg.partner.base}/${encodeURIComponent(cfg.partner.orgId)}/api/${PARTNER_API_VERSION}/graphql.json`, { method: 'POST',
         headers: { 'content-type': 'application/json', 'x-shopify-access-token': cfg.partner.token }, body: JSON.stringify({ query: q, variables: { appId: cfg.partner.appGid, shopId: rec.shopId } }),
         signal: AbortSignal.timeout(15000) });
       const j = await res.json().catch(() => null);
       if (!res.ok || !j || j.errors) throw new Error(`Partner API HTTP ${res.status}`);
-      const p = planStateOf(j.data?.activeSubscription || null, { nowMs: now(), source: 'partner' });
+      const p = planStateOf(j.data?.activeSubscription || null, { nowMs: now(), source: 'partner', meters: cfg.meters });
       if (p.active) p.price = await readPrice(rec);
       return p;
     }
@@ -501,7 +538,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const was = rec.plan;
     rec.plan = { ...plan, checkedAt: new Date(now()).toISOString(), ...(plan.active ? { lastActiveAt: new Date(now()).toISOString() } : { lastActiveAt: was?.lastActiveAt || null }) };
     if (!was || was.status !== plan.status) log(`[shopify] ${rec.shop}: plan ${plan.status}${plan.name ? ` (${plan.name})` : ''}`);
-    if (rec.botId) await bots.applyPlan(rec.botId, rec.plan, { shop: rec.shop, planUrl: planPageUrl(rec.shop, cfg.appHandle) }).catch((e) => log(`[shopify] ${rec.shop}: plan not applied to its bot: ${e.message}`));
+    if (rec.botId) await bots.applyPlan(rec.botId, rec.plan, { shop: rec.shop, shopId: rec.shopId || null, planUrl: planPageUrl(rec.shop, cfg.appHandle) }).catch((e) => log(`[shopify] ${rec.shop}: plan not applied to its bot: ${e.message}`));
     return rec.plan;
   }
 
@@ -587,6 +624,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       // Online Store > Preferences, where a development store's storefront password is turned off
       prefsUrl: `https://admin.shopify.com/store/${encodeURIComponent(storeHandleOf(rec.shop))}/online_store/preferences`,
       pixel: { connected: !!(rec.pixelId && rec.pixelBot === rec.botId) },
+      // the bot's KnowBot number, billed on the "KnowBot + Phone" plan (server/numbers.mjs shopifyInfo): null when numbers are off
+      phone: info?.number || null,
       // the storefront password: while it is on, the bot answers only here (Try your bot), never on the store
       live: { private: !!rec.private?.on, checkedAt: rec.private?.at || null },
     };
@@ -652,7 +691,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       await bots.link(rec.botId, { shop: rec.shop, storefront: rec.storefront || rec.shop, name: rec.name || null });
       await checkPrivate(rec, { force: !rec.private });
       if (rec.private) await bots.setPrivate(rec.botId, rec.private).catch(() => {});
-      await bots.applyPlan(rec.botId, rec.plan, { shop: rec.shop, planUrl: planPageUrl(rec.shop, cfg.appHandle) });
+      await bots.applyPlan(rec.botId, rec.plan, { shop: rec.shop, shopId: rec.shopId || null, planUrl: planPageUrl(rec.shop, cfg.appHandle) });
       await state.put(rec); // the link is on record before the slower Shopify writes
       try { await writeMetafields(rec); } catch (e) { rec.metafieldError = String(e.message || e).slice(0, 200); log(`[shopify] ${rec.shop}: metafields: ${e.message}`); }
       try { if (await connectPixel(rec)) await bots.link(rec.botId, { pixel: true }); } catch (e) { log(`[shopify] ${rec.shop}: pixel: ${e.message}`); }
@@ -1049,6 +1088,20 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       if (sub === 'look.js' && m === 'GET') {
         res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=300' });
         return res.end(await fsp.readFile(LOOK_JS, 'utf8'));
+      }
+      // the Studio's Stats & Leads files (studio/statsview.js and friends), for the app home's panel
+      if (sub.startsWith('studio/') && m === 'GET' && Object.hasOwn(STATS_FILES, sub.slice(7))) {
+        res.writeHead(200, { 'content-type': `${STATS_FILES[sub.slice(7)]}; charset=utf-8`, 'cache-control': 'public, max-age=300' });
+        return res.end(await fsp.readFile(path.join(STUDIO_DIR, sub.slice(7)), 'utf8'));
+      }
+      // Stats & Leads for the shop's own bot: the ID token names the shop, so no other shop's report can be read
+      if (sub.startsWith('stats/')) {
+        const a = authed(req);
+        limitHit(`stats ${a.shop}`, 120, 60000);
+        const rec = await botOf(a);
+        const what = sub.slice(6);
+        if (!STATS_SUBS.has(what) || !(await bots.stats(rec.botId, what, req, res, url, m, p))) fail(404, 'not_found', `no such endpoint ${p}`);
+        return;
       }
       if (sub === 'webhooks' && m === 'POST') {
         const raw = await readRaw(req, 512 * 1024);

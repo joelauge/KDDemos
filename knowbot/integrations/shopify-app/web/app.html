@@ -74,12 +74,12 @@
       </div>
       <span class="kb-live-chip"><span class="kb-pulse" aria-hidden="true"></span>Live · <span id="kb-run-time" class="kb-mono">0:00</span></span>
     </div>
-    <div class="kb-stats">
+    <div class="kb-figs">
       <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-run-read">0</span><span class="kb-stat-l">items read<span id="kb-run-of"></span></span></div>
       <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-run-atoms">0</span><span class="kb-stat-l">answer passages ready</span></div>
       <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-run-cards">0</span><span class="kb-stat-l">product cards</span></div>
     </div>
-    <div class="kb-bar kb-bar-lg" role="progressbar" aria-label="Items read" id="kb-run-bar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+    <div class="kb-prog kb-prog-lg" role="progressbar" aria-label="Items read" id="kb-run-bar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
     <p class="kb-def">Atoms are the small pieces of knowledge your bot quotes in its answers.</p>
     <ul class="kb-kinds" id="kb-run-kinds"></ul>
     <h3 class="kb-h3">Just read</h3>
@@ -103,7 +103,7 @@
       </div>
       <span class="kb-chip is-done" id="kb-done-chip">Ready</span>
     </div>
-    <div class="kb-stats">
+    <div class="kb-figs">
       <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-done-read">0</span><span class="kb-stat-l">items ingested</span></div>
       <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-done-atoms">0</span><span class="kb-stat-l">answer passages</span></div>
       <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-done-cards">0</span><span class="kb-stat-l">product cards</span></div>
@@ -114,7 +114,7 @@
         <b><span class="kb-pulse-dot" aria-hidden="true"></span><span id="kb-learn-t">Learning your store</span></b>
         <span class="kb-mono" id="kb-learn-n">0 / 0</span>
       </div>
-      <div class="kb-bar kb-bar-lg kb-bar-live" role="progressbar" aria-label="Items learned" id="kb-learn-bar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+      <div class="kb-prog kb-prog-lg kb-prog-live" role="progressbar" aria-label="Items learned" id="kb-learn-bar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
       <p class="kb-small" id="kb-learn-sub">Your bot is turning each item into answer passages it can quote. You can leave this page; it keeps going.</p>
       <ul class="kb-recent" id="kb-learn-recent"></ul>
     </div>
@@ -173,7 +173,7 @@
         <b><span class="kb-pulse-dot" aria-hidden="true"></span><span id="kb-qs-run-t">Asking your bot</span></b>
         <span class="kb-mono" id="kb-qs-run-n">0 / 0</span>
       </div>
-      <div class="kb-bar kb-bar-lg kb-bar-live" role="progressbar" aria-label="Questions asked" id="kb-qs-bar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+      <div class="kb-prog kb-prog-lg kb-prog-live" role="progressbar" aria-label="Questions asked" id="kb-qs-bar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
       <p class="kb-small" id="kb-qs-run-sub">Starting…</p>
       <div class="kb-row"><button type="button" class="kb-btn kb-btn-2" id="kb-qs-cancel">Cancel</button></div>
     </div>
@@ -297,6 +297,8 @@
     </div>
   </section>
 
+  <!-- Stats & Leads: the Studio's own report (studio/statsview.js), mounted here once the bot is built -->
+  <section class="kb-statskit kb-stats-home" id="kb-stats-home" hidden aria-labelledby="kb-stats-title"><p class="kb-p">Loading Stats &amp; Leads…</p></section>
   <section class="kb-card" id="kb-status" hidden aria-labelledby="kb-status-t">
     <h2 id="kb-status-t">Go live on your store</h2>
     <ul class="kb-list" id="kb-list"></ul>

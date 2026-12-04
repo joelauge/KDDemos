@@ -61,7 +61,7 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const k of kids) if (k != null) n.append(k);
   return n;
 };
-const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-status']) $(id).hidden = !ids.includes(id); };
+const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-stats-home', 'kb-status']) $(id).hidden = !ids.includes(id); };
 const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
 function bar(node, done, total) {
   const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
@@ -174,7 +174,7 @@ function renderRun(s) {
   const pct = bar($('kb-run-bar'), imp.done, imp.total);
   announce(`Reading your store: ${Math.floor(pct / 25) * 25}% done.`);
   $('kb-run-kinds').replaceChildren(...typesOf(s).map((t) => {
-    const b = el('div', { class: 'kb-bar', role: 'progressbar', 'aria-label': `${t.label} read`, 'aria-valuemin': '0', 'aria-valuemax': '100', style: `--k:${TYPE_COLOR[t.type]}` }, el('span'));
+    const b = el('div', { class: 'kb-prog', role: 'progressbar', 'aria-label': `${t.label} read`, 'aria-valuemin': '0', 'aria-valuemax': '100', style: `--k:${TYPE_COLOR[t.type]}` }, el('span'));
     bar(b, t.done, t.total);
     return el('li', {}, el('div', { class: 'kb-kind-top' }, el('b', {}, el('span', { class: 'kb-swatch', style: `--k:${TYPE_COLOR[t.type]}`, 'aria-hidden': 'true' }), t.label),
       el('span', { class: 'kb-mono', text: `${fmt(t.done)} / ${fmt(t.total)}` })), b);
@@ -250,19 +250,35 @@ function item(label, done, text, action = null, todo = 'Needs setup', { doneText
   if (action?.href) small.append(' ', el('a', { href: action.href, target: action.target || '_top', text: action.text }));
   return el('li', { class: 'kb-item', id }, el('span', {}, el('b', { text: label }), small), el('span', { class: `kb-chip ${done ? 'is-done' : todoClass}`, text: done ? doneText : todo }));
 }
+const usd = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
+/** The phone number line: on, ready to pick (in the Studio), or the plan to switch to (Shopify's plan page). */
+function phoneItem(p) {
+  const n = p.number;
+  if (n) {
+    const text = n.paused ? `${n.display}: paused until your phone plan's billing starts.` : n.out ? `${n.display}: this month's limit of ${usd(n.limitCents)} is reached. Raise it in KnowBot Studio.`
+      : `${n.display} answers texts and calls. ${usd(n.spentCents)} of your ${usd(n.limitCents)} monthly limit used.`;
+    return item('Phone number', !n.paused && !n.out, text, null, n.out ? 'Limit reached' : 'Paused', { doneText: 'On' });
+  }
+  if (p.ready) return item('Phone number', false, 'Your plan includes a phone number. Pick it with "More settings in KnowBot Studio" below.', null, 'Optional', { todoClass: 'is-private' });
+  const skip = p.reason === 'trial';
+  const action = ['plan', 'trial', 'yearly', 'ended'].includes(p.reason) && p.planUrl ? { href: p.planUrl, text: skip ? 'Skip the free trial and add a number' : 'Switch to KnowBot + Phone' } : null;
+  return item('Phone number', false, p.message || 'Phone numbers come with the KnowBot + Phone plan.', action, 'Optional', { todoClass: 'is-private' });
+}
 function renderStatus(s) {
   const list = $('kb-list');
   // the storefront password: the bot is built and tested here, and answers shoppers once the store opens (by itself)
   const priv = !!s.live?.private;
-  list.replaceChildren(
+  list.replaceChildren(...[
     priv ? item('Waiting for your store to open', false, 'Your bot goes live when you remove the password.', null, 'Private', { todoClass: 'is-private', id: 'kb-store-state' })
       : item('Your store is open', true, 'Your bot answers your shoppers.', null, '', { doneText: 'Live', id: 'kb-store-state' }),
     item('Turn on in your theme', !!s.embed?.on, s.embed?.linkError ? s.embed.linkError : s.embed?.on ? (priv ? `The app embed is on. Your bot answers on ${s.embed.seenOn} once your store opens.` : `Your bot is answering on ${s.embed.seenOn}.`) : 'In the theme editor, turn on the KnowBot "Chat and search" app embed, then press Save.',
       s.embed?.on ? null : { href: s.embed?.editorUrl, text: 'Open the theme editor' }, 'Off'),
     item('Plan and billing', !!s.plan?.active, s.plan?.active ? `${planText(s.plan)}. Billed through Shopify.` : 'Choose a plan to keep your bot answering.', { href: s.planUrl, text: 'Manage plan' }),
+    // a phone number for texts and calls: the "KnowBot + Phone" plan (no free trial, so choosing it skips the trial)
+    s.phone ? phoneItem(s.phone) : null,
     item('Sale tracking', !!s.pixel?.connected, s.pixel?.connected ? 'Connected. Orders after a chat are counted automatically.' : 'Not connected yet. Open this page again in a minute.'),
     item('Your bot', !!s.bot?.launched, s.bot?.launched ? `${s.bot.name} is live.` : `${s.bot?.name || 'Your bot'} is built. Finish going live in KnowBot Studio: it asks you to choose where your files live.`, null, 'Next'),
-  );
+  ].filter(Boolean));
 }
 function stopPolling() { clearTimeout(timer); timer = null; clearInterval(tick); tick = null; }
 function render(s) {
@@ -301,13 +317,62 @@ function render(s) {
     return;
   }
   // done: keep the numbers fresh while the last items are still learning
-  show(['kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-status']);
+  show(['kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-stats-home', 'kb-status']);
   renderDone(s);
+  if (!stats) statsLoad(s);
   lookSample(s);
   if (!look) lookLoad();
   // the review keeps what the merchant is typing: the status polls never rebuild it
   if (!qs) qsLoad();
   if ((imp.files?.reading || 0) + (imp.files?.waiting || 0) > 0) poll(2000);
+}
+// ---- Stats & Leads: the Studio's own report (studio/statsview.js, served at ./studio/), its data from ./stats/* (the
+// Studio's routes for this shop's bot, behind the session token). Leads, clicks, sales and questions stay in the
+// merchant's admin (App Store requirement 5.1.5). Connect your CRM stays in the Studio.
+let stats = null;
+const statsQs = (p = {}) => { const sp = new URLSearchParams(); for (const [k, v] of Object.entries(p)) if (v != null && v !== '') sp.set(k, String(v)); return sp.toString(); };
+const statsGet = (p) => call(`stats/${p}`, { method: 'GET' });
+async function statsRaw(p) {
+  const res = await fetch(`./stats/${p}`, { headers: { authorization: `Bearer ${await idToken()}` } });
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+  return res;
+}
+const STATS_API = {
+  leads: (days = 30) => statsGet(`leads?days=${encodeURIComponent(days)}`),
+  leadsCsv: (days = 30) => statsRaw(`leads.csv?days=${encodeURIComponent(days)}`),
+  history: (params = {}) => statsGet(`history?${statsQs(params)}`),
+  historyCsv: (params = {}) => statsRaw(`history.csv?${statsQs(params)}`),
+  insights: () => statsGet('insights'),
+  attribution: (days = 30, tz = -new Date().getTimezoneOffset()) => statsGet(`attribution?days=${encodeURIComponent(days)}&tz=${encodeURIComponent(tz)}`),
+  clicksCsv: (days = 30, tz = -new Date().getTimezoneOffset()) => statsRaw(`clicks.csv?days=${encodeURIComponent(days)}&tz=${encodeURIComponent(tz)}`),
+  salesCsv: (days = 30, tz = -new Date().getTimezoneOffset()) => statsRaw(`sales.csv?days=${encodeURIComponent(days)}&tz=${encodeURIComponent(tz)}`),
+  setLeadTracking: (tracking) => call('stats/leads', { method: 'PATCH', body: { tracking: !!tracking } }),
+};
+const loadCss = (href) => new Promise((resolve) => {
+  if (document.querySelector(`link[href="${href}"]`)) return resolve();
+  const link = el('link', { rel: 'stylesheet', href });
+  link.addEventListener('load', resolve, { once: true }); link.addEventListener('error', resolve, { once: true });
+  document.head.append(link);
+  setTimeout(resolve, 1500);
+});
+async function statsLoad(s) {
+  if (stats) return;
+  stats = 'loading';
+  const box = $('kb-stats-home');
+  try {
+    const mod = await import('./studio/statsview.js');
+    await Promise.all([mod.ensureCss(), loadCss('./studio/statskit.css')]);
+    // sale tracking is the app's own web pixel: nothing to paste (App Store requirement 5.1.1)
+    const view = mod.createStatsView({ api: STATS_API, botName: s.bot?.name || s.name || '', inline: true,
+      saleSetupText: 'No order has followed a click yet. The KnowBot app counts orders by itself with its pixel, so there is nothing to set up. Your store’s own analytics count these visits too (see “How clicks and sales are counted” below).' });
+    box.replaceChildren(view.el);
+    view.start();
+    stats = view;
+  } catch (e) {
+    stats = null;
+    console.error('[stats]', e);
+    box.replaceChildren(el('p', { class: 'kb-p', text: "Couldn't load Stats & Leads. Reload this page to try again." }));
+  }
 }
 function poll(ms) {
   clearTimeout(timer);
@@ -716,7 +781,7 @@ function srcList(sources, label) {
 function btn(text, cls, onClick, extra = {}) { const b = el('button', { type: 'button', class: cls, text, ...extra }); b.addEventListener('click', () => onClick(b)); return b; }
 function history(it) {
   if (!it.audit?.length) return null;
-  return el('details', { class: 'kb-hist' }, el('summary', { text: `History (${it.audit.length})` }),
+  return el('details', { class: 'kb-audit' }, el('summary', { text: `History (${it.audit.length})` }),
     el('ul', {}, ...[...it.audit].reverse().map((a) => el('li', {}, el('b', { text: a.action.charAt(0).toUpperCase() + a.action.slice(1) }), ` ${a.by ? `by ${a.by}, ` : ''}${when(a.at)}${a.note ? `. ${a.note}` : ''}`))));
 }
 /** One line of preview for a row: the draft, the bot's answer or the added answer. */
