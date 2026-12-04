@@ -201,4 +201,15 @@ describe('Shopify phone plan on the KnowBot server (fake Shopify, fake provider)
     assert.equal(await meter(), null, 'no longer metered');
     assert.equal(st.shopify.reason, 'plan');
   });
+
+  test('a switch to the phone plan that Shopify starts next cycle shows as scheduled, with its date', async () => {
+    const sub = F.activeSub({ name: 'KnowBot' });
+    F.shop(SHOP).subscription = { ...sub, pendingUpdate: { items: [{ handle: 'knowbot-phone' }, { handle: 'phone_number' }, { handle: 'call_minute' }, { handle: 'text_segment' }] } };
+    const home = await j(await post('session'));
+    assert.equal(home.phone.reason, 'switching');
+    assert.match(home.phone.message, /scheduled/);
+    assert.equal(home.phone.cycleEnd, new Date(Date.parse(sub.currentBillingCycle.endTime)).toISOString());
+    F.shop(SHOP).subscription = F.phoneSub();
+    assert.equal((await j(await post('session'))).phone.ready, true, 'ready once it starts');
+  });
 });

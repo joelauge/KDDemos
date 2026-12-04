@@ -273,6 +273,10 @@ function phoneItem(p) {
     return item('Phone number', !n.paused && !n.out, text, null, n.out ? 'Limit reached' : 'Paused', { doneText: 'On' });
   }
   if (p.ready) return item('Phone number', false, 'Your plan includes a phone number. Pick it with "More settings in KnowBot Studio" below.', null, 'Optional', { todoClass: 'is-private' });
+  if (p.reason === 'switching') {
+    const on = p.cycleEnd ? new Date(p.cycleEnd).toLocaleDateString(undefined, { month: 'long', day: 'numeric' }) : null;
+    return item('Phone number', false, on ? `Your switch to KnowBot + Phone is scheduled for ${on}, when your current billing cycle ends. Phone numbers open then.` : p.message, null, 'Scheduled', { todoClass: 'is-private' });
+  }
   const skip = p.reason === 'trial';
   const action = ['plan', 'trial', 'yearly', 'ended'].includes(p.reason) && p.planUrl ? { href: p.planUrl, text: skip ? 'Skip the free trial and add a number' : 'Switch to KnowBot + Phone' } : null;
   return item('Phone number', false, p.message || 'Phone numbers come with the KnowBot + Phone plan.', action, 'Optional', { todoClass: 'is-private' });

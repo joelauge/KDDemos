@@ -283,10 +283,10 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
     let reason = 'ready';
     if (!shopifyOn()) reason = 'off';
     else if (b.via !== 'shopify' || !b.status || BILLING_ENDED.has(b.status)) reason = 'ended';
-    else if (!ph?.metered) reason = b.interval === 'year' ? 'yearly' : b.status === 'trialing' ? 'trial' : 'plan';
+    else if (!ph?.metered) reason = b.phonePending ? 'switching' : b.interval === 'year' ? 'yearly' : b.status === 'trialing' ? 'trial' : 'plan';
     else if (!ph.billing || !b.shopId) reason = 'starting';
     return { available: shopifyOn(), ready: reason === 'ready', reason, planUrl: b.planUrl || null, interval: b.interval || null,
-      trialEnd: reason === 'trial' || reason === 'starting' ? iso(b.trialEnd) : null, cycleEnd: ph?.billing ? isoOr(ph.cycleEnd) : null };
+      trialEnd: reason === 'trial' || reason === 'starting' ? iso(b.trialEnd) : null, cycleEnd: ph?.billing ? isoOr(ph.cycleEnd) : reason === 'switching' ? iso(b.periodEnd) : null };
   }
   const PLAN_COPY = {
     off: 'KnowBot numbers are coming soon.',
@@ -294,6 +294,7 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
     plan: 'Phone numbers come with the KnowBot + Phone plan. Switch to it on Shopify\'s plan page, then come back to pick your number.',
     trial: 'Phone numbers come with the KnowBot + Phone plan, which has no free trial. Switching to it ends your trial and billing starts today.',
     yearly: 'Phone numbers need the monthly KnowBot + Phone plan, because calls and texts are billed each month. Switch to it on Shopify\'s plan page.',
+    switching: 'Your switch to KnowBot + Phone is scheduled: Shopify starts it when your current billing cycle ends. Phone numbers open then.',
     starting: 'Your KnowBot + Phone plan is still starting. Phone numbers open once its first billing cycle begins.',
   };
   /** The plan's rates in the units the meter keeps (micro-dollars a minute / a text), else ours as a stand-in. */
@@ -462,7 +463,7 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
     const ph = phoneOf(T);
     const rec = T.flags.number;
     const n = rec?.via === 'shopify' && rec.state === 'active' ? pub(rec) : null;
-    return { ready: ph.ready, reason: ph.reason, message: ph.ready ? null : PLAN_COPY[ph.reason] || null, planUrl: ph.planUrl, trialEnd: ph.trialEnd,
+    return { ready: ph.ready, reason: ph.reason, message: ph.ready ? null : PLAN_COPY[ph.reason] || null, planUrl: ph.planUrl, trialEnd: ph.trialEnd, cycleEnd: ph.cycleEnd,
       number: n ? { display: n.display, phoneNumber: n.phoneNumber, spentCents: n.spentCents, limitCents: n.limitCents, out: n.out, paused: n.paused, cycleEnd: n.cycleEnd } : null };
   }
   function shopifyMeter(T, rec) {

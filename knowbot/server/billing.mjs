@@ -402,7 +402,7 @@ export function createBilling({ env = {}, log = () => {}, now = () => Date.now()
         interval: plan.interval || null, trialEnd: at(plan.trialEndsAt), periodEnd, cancelAt: plan.cancelAtEnd ? periodEnd : null, endedAt: null, graceUntil: null, pastDueSince: null,
         since: cur?.via === 'shopify' && cur.since ? cur.since : new Date(t).toISOString(), trialUsed: true, updatedAt: new Date(t).toISOString(),
         // the shop (App Events shop_id) and the plan's phone meters: KnowBot numbers bill usage to them (server/numbers.mjs)
-        shopId: shopId || (cur?.via === 'shopify' ? cur.shopId : null) || null, phone: plan.phone || null, planSource: plan.source || null };
+        shopId: shopId || (cur?.via === 'shopify' ? cur.shopId : null) || null, phone: plan.phone || null, phonePending: !plan.phone?.metered && !!plan.phonePending, planSource: plan.source || null };
     } else if (cur?.via === 'shopify' && !ENDED.has(cur.status)) {
       Object.assign(cur, { status: 'canceled', endedAt: t, graceUntil: t + graceMs, cancelAt: null, updatedAt: new Date(t).toISOString() });
     } else return false;
