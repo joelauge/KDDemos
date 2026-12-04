@@ -44,5 +44,16 @@ api_version = "2026-10"
   compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
   uri = "https://agent.knowbot.app/api/shopify/webhooks"
 
+# Every server the app's storefront code contacts (required for apps with a theme app extension from 2026-12-08):
+#   https://shopify.dev/docs/apps/build/security/storefront/declare-network-access
+#   knowbot.knowdrive.ai   the app embed's script (lib/embed.js) and the modules it loads: chat widget, voice launcher,
+#                          homepage search (site/overlay.js), sale tracking (site/sale.js)
+#   agent.knowbot.app      the KnowBot API the chat asks (the app's api_base metafield), and its voice WebSocket
+# Not listed: the web pixel (strict sandbox: exempt) and the app home (admin only).
+[network_access]
+allowed_sources = [ "https://knowbot.knowdrive.ai", "https://agent.knowbot.app", "wss://agent.knowbot.app" ]
+# Links the chat sends shoppers to: tracked links redirect through the API; source and proof pages are on the site
+allowed_navigation_hosts = [ "agent.knowbot.app", "knowbot.knowdrive.ai" ]
+
 [pos]
 embedded = false

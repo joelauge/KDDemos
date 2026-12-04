@@ -2,6 +2,7 @@
 // (Qwen2.5-1.5B-Instruct Q4_K_M) and the unchanged KnowBot Node server (server/server.mjs).
 // The static site (dashboard + demos) is served separately at knowbot.knowdrive.ai.
 import { Container, getContainer } from '@cloudflare/containers';
+import { shopifyWebhook } from './shopify-webhook.js';
 
 export class KnowBotContainer extends Container {
   defaultPort = 8787;
@@ -159,7 +160,7 @@ async function fingerprint(vars) {
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type, authorization, x-filename', 'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS' };
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     if (url.pathname === '/' || url.pathname === '/healthz') {
@@ -174,6 +175,15 @@ export default {
     if (upgrade && !/^\/api\/v1\/(?:channels\/[^/]+\/voice\/media|bots\/[^/]+\/voice\/live)\/?$/.test(url.pathname)) return new Response('not found', { status: 404 });
     // One instance: sessions, the dashboard event feed and SSE all live in the same Node process.
     const box = getContainer(env.KNOWBOT, 'main');
+    // Shopify webhooks: signature checked and answered here at once, then handed to the container in the background
+    // (cloudflare/shopify-webhook.js): Shopify allows 5 s, a sleeping container takes 10-20 s to wake
+    const hook = await shopifyWebhook(request, env, ctx, (req) => {
+      const h = new Headers(req.headers);
+      h.set('x-forwarded-for', request.headers.get('cf-connecting-ip') || '0.0.0.0');
+      h.set('x-forwarded-proto', url.protocol.replace(':', ''));
+      return box.fetch(new Request(req, { headers: h }));
+    });
+    if (hook) return hook;
     const headers = new Headers(request.headers);
     // The server only trusts X-Forwarded-For behind a proxy (KNOWBOT_TRUST_PROXY=1): set it, never append.
     headers.set('x-forwarded-for', request.headers.get('cf-connecting-ip') || '0.0.0.0');
