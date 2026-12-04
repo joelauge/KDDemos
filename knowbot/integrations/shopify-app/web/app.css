@@ -431,3 +431,6 @@ textarea:focus-visible, .kb-input:focus-visible, .kb-tab:focus-visible, .kb-link
   .kb-look { grid-template-columns: minmax(0, 1fr); }
   .kb-look-prev { position: static; order: -1; }
 }
+
+/* the plan check line under "Choose a plan": what Shopify reported (support detail) */
+.kb-fine { margin: 12px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }

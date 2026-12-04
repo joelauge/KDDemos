@@ -239,8 +239,12 @@ describe('Shopify phone plan on the KnowBot server (fake Shopify, fake provider)
       currentPeriodEnd: new Date(Date.now() + 28 * DAY).toISOString(), test: true,
       lineItems: [{ plan: { pricingDetails: { __typename: 'AppRecurringPricing', interval: 'EVERY_30_DAYS', price: { amount: '0.0', currencyCode: 'USD' } } } }, ...extra] });
     F.shop(SHOP).subscription = null;
+    const none = await j(await post('session'));
+    assert.equal(none.plan.active, false);
+    assert.match(none.planCheck, /Partner API: no subscription · Admin API: no subscription/, 'what each source reported, for support');
     F.shop(SHOP).adminSubs = [adminSub('KnowBot')];
     let home = await j(await post('session'));
+    assert.equal(home.planCheck, null, 'shown only while no plan is seen');
     assert.equal(home.plan.active, true, 'never sent back to "Choose a plan"');
     assert.equal(home.phone.reason, 'plan', 'the KnowBot plan has no phone numbers');
     F.shop(SHOP).adminSubs = [adminSub('KnowBot + Phone')];

@@ -510,6 +510,11 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
   // ---- the plan (Partner API activeSubscription; Admin API fallback)
   const partnerOn = () => !!(cfg.partner.orgId && cfg.partner.token && cfg.partner.appGid);
   async function readPlan(rec) {
+    // what each source reported, kept on the shop and shown under "Choose a plan" (for support): no ids or secrets
+    const diag = [];
+    const done = (p) => { rec.planCheck = { at: new Date(now()).toISOString(), text: diag.join(' · ').slice(0, 400) }; return p; };
+    if (!partnerOn()) diag.push(`Partner API off (${['orgId', 'token', 'appGid'].filter((k) => !cfg.partner[k]).join(', ')} missing)`);
+    else if (!rec.shopId) diag.push('Partner API skipped (no shop id)');
     if (partnerOn() && rec.shopId) {
       try {
         const q = 'query ($appId: ID!, $shopId: ID!) { activeSubscription(appId: $appId, shopId: $shopId) { billingPeriod cancelAtEndOfCycle trialEndsAt currentBillingCycle { startTime endTime } items { handle description price { __typename ... on FlatRatePrice { amount } ... on TieredPrice { tiers { upTo amountPerUnit amount } } } } pendingUpdate { items { handle } } } }';
@@ -517,23 +522,27 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
           headers: { 'content-type': 'application/json', 'x-shopify-access-token': cfg.partner.token }, body: JSON.stringify({ query: q, variables: { appId: cfg.partner.appGid, shopId: rec.shopId } }),
           signal: AbortSignal.timeout(15000) });
         const j = await res.json().catch(() => null);
-        if (!res.ok || !j || j.errors) throw new Error(`Partner API HTTP ${res.status}`);
+        if (!res.ok || !j || j.errors) throw new Error(`HTTP ${res.status}${j?.errors ? `: ${String(j.errors.map?.((x) => x?.message).join('; ') || JSON.stringify(j.errors)).slice(0, 160)}` : ''}`);
         const sub = j.data?.activeSubscription || null;
         const p = planStateOf(sub, { nowMs: now(), source: 'partner', meters: cfg.meters });
         // what Shopify reports, logged when it changes: which plan items (and meters) the shop has, and any switch it has scheduled
         const seen = `${(sub?.items || []).map((i) => i?.handle || '?').join(',') || '-'} | pending ${(sub?.pendingUpdate?.items || []).map((i) => i?.handle || '?').join(',') || '-'} | trial ${sub?.trialEndsAt || '-'} | cycle ${sub?.currentBillingCycle?.startTime || '-'}..${sub?.currentBillingCycle?.endTime || '-'}`;
         if (rec.planSeen !== seen) { log(`[shopify] ${rec.shop}: subscription items ${seen}`); rec.planSeen = seen; }
-        if (p.active) { p.price = await readPrice(rec); return p; }
+        diag.push(sub ? `Partner API: ${seen}` : 'Partner API: no subscription');
+        if (p.active) { p.price = await readPrice(rec); return done(p); }
         // no managed pricing contract seen for the shop: a plan the Admin API shows still counts (a subscription from
         // before App Pricing, or one the Partner API does not report yet), so a merchant who chose a plan is never sent back
-      } catch (e) { log(`[shopify] ${rec.shop}: Partner API plan read failed (${e.message}); reading the Admin API`); }
+      } catch (e) { diag.push(`Partner API failed: ${e.message}`); log(`[shopify] ${rec.shop}: Partner API plan read failed (${e.message}); reading the Admin API`); }
     }
-    const d = await admin(rec, `{ currentAppInstallation { activeSubscriptions { id name status trialDays createdAt currentPeriodEnd test ${ADMIN_PLAN_FIELDS} } } }`);
+    let d;
+    try { d = await admin(rec, `{ currentAppInstallation { activeSubscriptions { id name status trialDays createdAt currentPeriodEnd test ${ADMIN_PLAN_FIELDS} } } }`); }
+    catch (e) { diag.push(`Admin API failed: ${String(e.message).slice(0, 160)}`); done(null); throw e; }
     const subs = d?.currentAppInstallation?.activeSubscriptions || [];
+    diag.push(`Admin API: ${subs.length ? subs.map((x) => `${x.name || '?'} (${x.status || '?'}${x.test ? ', test' : ''})`).join(', ') : 'no subscription'}`);
     const sub = subs.find((s) => String(s.status).toUpperCase() === 'ACTIVE') || null;
     const p = planStateOf(sub, { nowMs: now(), source: 'admin' });
     if (p.active) p.price = priceOf(sub);
-    return p;
+    return done(p);
   }
   /** The recurring price of the shop's active subscription, as Shopify bills it: { amount, currency, interval } or null. */
   const PRICE_FIELDS = 'lineItems { plan { pricingDetails { __typename ... on AppRecurringPricing { interval price { amount currencyCode } } } } }';
@@ -643,6 +652,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       plan: rec.plan ? { active: !!rec.plan.active, status: rec.plan.status, name: rec.plan.name, trialEndsAt: rec.plan.trialEndsAt, periodEnd: rec.plan.periodEnd, cancelAtEnd: !!rec.plan.cancelAtEnd, price: rec.plan.price || null } : { active: false, status: 'none' },
       offer: cfg.offer,
       planUrl: planPageUrl(rec.shop, cfg.appHandle),
+      // what Shopify reported at the last plan check, shown only while no plan is seen (for support)
+      planCheck: rec.plan?.active ? null : rec.planCheck?.text || null,
       bot: info ? { id: rec.botId, name: info.name, launched: !!info.launched, products: info.products || 0, paused: !!info.paused } : null,
       embed: { on: !!seen, seenOn: seen, editorUrl: themeEditorUrl(rec.shop, cfg), linked: !!(rec.metafieldBot === rec.botId && !rec.metafieldError), linkError: rec.metafieldError ? 'KnowBot could not save its settings to your store, so the theme embed has nothing to show yet. It tries again each time you open this page.' : null },
       // Online Store > Preferences, where a development store's storefront password is turned off

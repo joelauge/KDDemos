@@ -306,7 +306,12 @@ function render(s) {
   $('kb-plan-offer').textContent = offerText(s.offer);
   $('kb-plan-offer').hidden = !offerText(s.offer);
   $('kb-locked-prefs').href = s.prefsUrl || '#';
-  if (!s.plan?.active && !s.bot) { show(['kb-plan']); return; }
+  if (!s.plan?.active && !s.bot) {
+    // what Shopify reported (support detail): seen when a plan was chosen but is not recognised
+    $('kb-plan-check').textContent = s.planCheck ? `Plan check: ${s.planCheck}` : '';
+    $('kb-plan-check').hidden = !s.planCheck;
+    show(['kb-plan']); return;
+  }
   if (!s.bot) { show(['kb-scan']); if (!plan) loadPlan(); return; }
   const imp = s.import || { state: 'none' };
   renderStatus(s);
