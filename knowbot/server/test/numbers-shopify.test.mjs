@@ -233,4 +233,22 @@ describe('Shopify phone plan on the KnowBot server (fake Shopify, fake provider)
     assert.equal(other.status, 404, 'a shop without a bot gets nothing');
     assert.equal((await S.api('/api/shopify/number')).status, 401);
   });
+
+  test('no managed pricing contract on the Partner API: the plan the Admin API shows counts, and its phone plan opens numbers', async () => {
+    const adminSub = (name, extra = []) => ({ id: 'gid://shopify/AppSubscription/9', name, status: 'ACTIVE', trialDays: 0, createdAt: new Date(Date.now() - 2 * DAY).toISOString(),
+      currentPeriodEnd: new Date(Date.now() + 28 * DAY).toISOString(), test: true,
+      lineItems: [{ plan: { pricingDetails: { __typename: 'AppRecurringPricing', interval: 'EVERY_30_DAYS', price: { amount: '0.0', currencyCode: 'USD' } } } }, ...extra] });
+    F.shop(SHOP).subscription = null;
+    F.shop(SHOP).adminSubs = [adminSub('KnowBot')];
+    let home = await j(await post('session'));
+    assert.equal(home.plan.active, true, 'never sent back to "Choose a plan"');
+    assert.equal(home.phone.reason, 'plan', 'the KnowBot plan has no phone numbers');
+    F.shop(SHOP).adminSubs = [adminSub('KnowBot + Phone')];
+    home = await j(await post('session'));
+    assert.equal(home.plan.active, true);
+    assert.equal(home.phone.reason, 'ready', 'the phone plan, known by its name');
+    F.shop(SHOP).adminSubs = [adminSub('Something', [{ plan: { pricingDetails: { __typename: 'AppUsagePricing', terms: 'Phone usage' } } }])];
+    assert.equal((await j(await post('session'))).phone.reason, 'ready', 'or by its usage line item');
+    F.shop(SHOP).adminSubs = [];
+  });
 });

@@ -256,9 +256,20 @@ export function planStateOf(sub, { nowMs = Date.now(), source = 'partner', meter
   if (source === 'admin') {
     const ok = String(sub.status || '').toUpperCase() === 'ACTIVE';
     const created = Date.parse(sub.createdAt) || 0, trialEnd = sub.trialDays ? created + Number(sub.trialDays) * DAY : 0;
-    // the Admin API does not show the plan's usage meters: no phone plan is seen through it
-    return { active: ok, status: !ok ? 'none' : trialEnd > nowMs ? 'trialing' : 'active', name: sub.name ? String(sub.name).slice(0, 80) : null, interval: null,
-      trialEndsAt: trialEnd ? new Date(trialEnd).toISOString() : null, periodEnd: iso(sub.currentPeriodEnd), cancelAtEnd: false, source, phone: null };
+    const status = !ok ? 'none' : trialEnd > nowMs ? 'trialing' : 'active';
+    const periodEnd = iso(sub.currentPeriodEnd);
+    // the Admin API does not show the meters themselves: the phone plan is known by its name or its usage line item
+    // (Shopify App Pricing's usage meters), and billed at KnowBot's own rates (server/numbers.mjs shopifyRates)
+    const usage = (sub.lineItems || []).some((li) => li?.plan?.pricingDetails?.__typename === 'AppUsagePricing');
+    const isPhone = ok && (usage || /phone/i.test(String(sub.name || '')));
+    // its billing cycle: the 30 days to the period's end; with no period end shown, the calendar month (UTC)
+    let end = Date.parse(periodEnd), start = end - 30 * DAY;
+    if (!(Number.isFinite(end) && end > nowMs)) { const d = new Date(nowMs); start = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); end = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1); }
+    const cycle = status === 'active';
+    const phone = isPhone ? { metered: true, billing: cycle, rates: { numberCents: null, minuteCents: null, textCents: null },
+      cycleStart: cycle ? new Date(start).toISOString() : null, cycleEnd: cycle ? new Date(end).toISOString() : null } : null;
+    return { active: ok, status, name: sub.name ? String(sub.name).slice(0, 80) : null, interval: null,
+      trialEndsAt: trialEnd ? new Date(trialEnd).toISOString() : null, periodEnd, cancelAtEnd: false, source, phone };
   }
   const trialEndsAt = iso(sub.trialEndsAt);
   const item = Array.isArray(sub.items) ? sub.items[0] : null;
@@ -499,23 +510,25 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
   // ---- the plan (Partner API activeSubscription; Admin API fallback)
   const partnerOn = () => !!(cfg.partner.orgId && cfg.partner.token && cfg.partner.appGid);
   async function readPlan(rec) {
-    if (partnerOn()) {
-      if (!rec.shopId) return null;
-      const q = 'query ($appId: ID!, $shopId: ID!) { activeSubscription(appId: $appId, shopId: $shopId) { billingPeriod cancelAtEndOfCycle trialEndsAt currentBillingCycle { startTime endTime } items { handle description price { __typename ... on FlatRatePrice { amount } ... on TieredPrice { tiers { upTo amountPerUnit amount } } } } pendingUpdate { items { handle } } } }';
-      const res = await fetchImpl(`${cfg.partner.base}/${encodeURIComponent(cfg.partner.orgId)}/api/${PARTNER_API_VERSION}/graphql.json`, { method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-shopify-access-token': cfg.partner.token }, body: JSON.stringify({ query: q, variables: { appId: cfg.partner.appGid, shopId: rec.shopId } }),
-        signal: AbortSignal.timeout(15000) });
-      const j = await res.json().catch(() => null);
-      if (!res.ok || !j || j.errors) throw new Error(`Partner API HTTP ${res.status}`);
-      const sub = j.data?.activeSubscription || null;
-      const p = planStateOf(sub, { nowMs: now(), source: 'partner', meters: cfg.meters });
-      // what Shopify reports, logged when it changes: which plan items (and meters) the shop has, and any switch it has scheduled
-      const seen = `${(sub?.items || []).map((i) => i?.handle || '?').join(',') || '-'} | pending ${(sub?.pendingUpdate?.items || []).map((i) => i?.handle || '?').join(',') || '-'} | trial ${sub?.trialEndsAt || '-'} | cycle ${sub?.currentBillingCycle?.startTime || '-'}..${sub?.currentBillingCycle?.endTime || '-'}`;
-      if (rec.planSeen !== seen) { log(`[shopify] ${rec.shop}: subscription items ${seen}`); rec.planSeen = seen; }
-      if (p.active) p.price = await readPrice(rec);
-      return p;
+    if (partnerOn() && rec.shopId) {
+      try {
+        const q = 'query ($appId: ID!, $shopId: ID!) { activeSubscription(appId: $appId, shopId: $shopId) { billingPeriod cancelAtEndOfCycle trialEndsAt currentBillingCycle { startTime endTime } items { handle description price { __typename ... on FlatRatePrice { amount } ... on TieredPrice { tiers { upTo amountPerUnit amount } } } } pendingUpdate { items { handle } } } }';
+        const res = await fetchImpl(`${cfg.partner.base}/${encodeURIComponent(cfg.partner.orgId)}/api/${PARTNER_API_VERSION}/graphql.json`, { method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-shopify-access-token': cfg.partner.token }, body: JSON.stringify({ query: q, variables: { appId: cfg.partner.appGid, shopId: rec.shopId } }),
+          signal: AbortSignal.timeout(15000) });
+        const j = await res.json().catch(() => null);
+        if (!res.ok || !j || j.errors) throw new Error(`Partner API HTTP ${res.status}`);
+        const sub = j.data?.activeSubscription || null;
+        const p = planStateOf(sub, { nowMs: now(), source: 'partner', meters: cfg.meters });
+        // what Shopify reports, logged when it changes: which plan items (and meters) the shop has, and any switch it has scheduled
+        const seen = `${(sub?.items || []).map((i) => i?.handle || '?').join(',') || '-'} | pending ${(sub?.pendingUpdate?.items || []).map((i) => i?.handle || '?').join(',') || '-'} | trial ${sub?.trialEndsAt || '-'} | cycle ${sub?.currentBillingCycle?.startTime || '-'}..${sub?.currentBillingCycle?.endTime || '-'}`;
+        if (rec.planSeen !== seen) { log(`[shopify] ${rec.shop}: subscription items ${seen}`); rec.planSeen = seen; }
+        if (p.active) { p.price = await readPrice(rec); return p; }
+        // no managed pricing contract seen for the shop: a plan the Admin API shows still counts (a subscription from
+        // before App Pricing, or one the Partner API does not report yet), so a merchant who chose a plan is never sent back
+      } catch (e) { log(`[shopify] ${rec.shop}: Partner API plan read failed (${e.message}); reading the Admin API`); }
     }
-    const d = await admin(rec, `{ currentAppInstallation { activeSubscriptions { id name status trialDays createdAt currentPeriodEnd test ${PRICE_FIELDS} } } }`);
+    const d = await admin(rec, `{ currentAppInstallation { activeSubscriptions { id name status trialDays createdAt currentPeriodEnd test ${ADMIN_PLAN_FIELDS} } } }`);
     const subs = d?.currentAppInstallation?.activeSubscriptions || [];
     const sub = subs.find((s) => String(s.status).toUpperCase() === 'ACTIVE') || null;
     const p = planStateOf(sub, { nowMs: now(), source: 'admin' });
@@ -524,6 +537,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
   }
   /** The recurring price of the shop's active subscription, as Shopify bills it: { amount, currency, interval } or null. */
   const PRICE_FIELDS = 'lineItems { plan { pricingDetails { __typename ... on AppRecurringPricing { interval price { amount currencyCode } } } } }';
+  const ADMIN_PLAN_FIELDS = 'lineItems { plan { pricingDetails { __typename ... on AppRecurringPricing { interval price { amount currencyCode } } ... on AppUsagePricing { terms } } } }';
   function priceOf(sub) {
     for (const li of sub?.lineItems || []) {
       const pd = li?.plan?.pricingDetails;
