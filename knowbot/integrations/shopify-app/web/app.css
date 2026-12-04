@@ -202,6 +202,10 @@ button, input { font: inherit; color: inherit; }
 .kb-item b { display: block; color: var(--strong); font-weight: 600; }
 .kb-item small { color: var(--muted); display: block; font-size: 13px; }
 .kb-item a { color: var(--accent-2); font-weight: 600; }
+.kb-howto { margin-top: 6px; font-size: 13px; }
+.kb-howto summary { cursor: pointer; color: var(--accent-2); font-weight: 600; width: fit-content; }
+.kb-howto summary:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; border-radius: 4px; }
+.kb-howto video { display: block; width: 100%; max-width: 560px; aspect-ratio: 16 / 9; margin-top: 8px; border-radius: 10px; background: #0b0b12; }
 .kb-more summary { cursor: pointer; color: var(--muted); margin-top: 14px; font-size: 13px; }
 .kb-more p { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .kb-foot { margin: 24px 0 0; font-size: 13px; color: var(--muted); }

@@ -276,6 +276,11 @@ try {
     check('"Waiting for your store to open", Private', /^Waiting for your store to open Your bot goes live when you remove the password\. Private$/.test(d.steps[0]), d.steps[0]);
     check('no password banner and no Check again on the normal path', !(await visible(A.page, '#kb-locked')));
     check('the theme editor deep link (app embed on)', d.links.some((h) => /lumen-bikes\.myshopify\.com\/admin\/themes\/current\/editor\?context=apps.*activateAppId=/.test(h)), d.links.join(' '));
+    {
+      const how = await A.page.evaluate(async () => { const d = document.querySelector('#kb-list .kb-howto'); if (!d) return null; const before = !!d.querySelector('video'); d.open = true; await new Promise((r) => setTimeout(r, 50)); const v = d.querySelector('video'); return { before, src: v?.getAttribute('src'), controls: v?.hasAttribute('controls') }; });
+      check('Turn on in your theme: "Watch how" opens the onboarding video (loaded only when opened)', how && !how.before && /\/media\/knowbot-theme-onboarding\.mp4$/.test(how.src || '') && how.controls, JSON.stringify(how));
+      await A.page.evaluate(() => { const d = document.querySelector('#kb-list .kb-howto'); if (d) d.open = false; });
+    }
     check('Manage plan: Shopify\'s plan page', d.links.some((h) => /admin\.shopify\.com\/store\/lumen-bikes\/charges\/knowbot\/pricing_plans/.test(h)));
     await hygiene(A.page, 'done');
     await axe(A.page, 'done, light');

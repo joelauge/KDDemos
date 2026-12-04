@@ -245,10 +245,23 @@ function renderLearning(imp, learning) {
   $('kb-learn-recent').replaceChildren(...(rows.length ? rows.map(recentRow) : [el('li', { class: 'kb-empty', text: 'Getting ready to learn…' })]));
   announce(`Learning your store: ${Math.floor((total ? ready / total : 0) * 4) * 25}% learned.`);
 }
-function item(label, done, text, action = null, todo = 'Needs setup', { doneText = 'Done', todoClass = 'is-todo', id = null } = {}) {
+function item(label, done, text, action = null, todo = 'Needs setup', { doneText = 'Done', todoClass = 'is-todo', id = null, extra = null } = {}) {
   const small = el('small', { text });
   if (action?.href) small.append(' ', el('a', { href: action.href, target: action.target || '_top', text: action.text }));
-  return el('li', { class: 'kb-item', id }, el('span', {}, el('b', { text: label }), small), el('span', { class: `kb-chip ${done ? 'is-done' : todoClass}`, text: done ? doneText : todo }));
+  return el('li', { class: 'kb-item', id }, el('span', {}, el('b', { text: label }), small, extra), el('span', { class: `kb-chip ${done ? 'is-done' : todoClass}`, text: done ? doneText : todo }));
+}
+// the theme onboarding video (listing/make-onboarding.mjs): choose the theme, turn the app embed on and off, where it
+// shows, its settings. Loaded only when opened.
+const HOWTO_VIDEO = 'https://knowbot.knowdrive.ai/media/knowbot-theme-onboarding.mp4';
+function howToVideo() {
+  const box = el('details', { class: 'kb-howto' }, el('summary', { text: 'Watch how (2 min video)' }));
+  box.addEventListener('toggle', () => {
+    const v = box.querySelector('video');
+    if (box.open && !v) {
+      box.append(el('video', { src: HOWTO_VIDEO, poster: HOWTO_VIDEO.replace(/\.mp4$/, '.jpg'), controls: '', playsinline: '', preload: 'metadata', 'aria-label': 'Video: how to turn on KnowBot in your theme, where it shows and its settings' }));
+    } else if (!box.open && v) v.pause();
+  });
+  return box;
 }
 const usd = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
 /** The phone number line: on, ready to pick (in the Studio), or the plan to switch to (Shopify's plan page). */
@@ -272,7 +285,7 @@ function renderStatus(s) {
     priv ? item('Waiting for your store to open', false, 'Your bot goes live when you remove the password.', null, 'Private', { todoClass: 'is-private', id: 'kb-store-state' })
       : item('Your store is open', true, 'Your bot answers your shoppers.', null, '', { doneText: 'Live', id: 'kb-store-state' }),
     item('Turn on in your theme', !!s.embed?.on, s.embed?.linkError ? s.embed.linkError : s.embed?.on ? (priv ? `The app embed is on. Your bot answers on ${s.embed.seenOn} once your store opens.` : `Your bot is answering on ${s.embed.seenOn}.`) : 'In the theme editor, turn on the KnowBot "Chat and search" app embed, then press Save.',
-      s.embed?.on ? null : { href: s.embed?.editorUrl, text: 'Open the theme editor' }, 'Off'),
+      s.embed?.on ? null : { href: s.embed?.editorUrl, text: 'Open the theme editor' }, 'Off', { extra: howToVideo() }),
     item('Plan and billing', !!s.plan?.active, s.plan?.active ? `${planText(s.plan)}. Billed through Shopify.` : 'Choose a plan to keep your bot answering.', { href: s.planUrl, text: 'Manage plan' }),
     // a phone number for texts and calls: the "KnowBot + Phone" plan (no free trial, so choosing it skips the trial)
     s.phone ? phoneItem(s.phone) : null,
