@@ -1126,8 +1126,10 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       }
       // the Studio's Stats & Leads files (studio/statsview.js and friends), for the app home's panel
       if (sub.startsWith('studio/') && m === 'GET' && Object.hasOwn(STATS_FILES, sub.slice(7))) {
+        // read first: a file missing from the image is an error, never an empty 200 (a module that silently fails)
+        const body = await fsp.readFile(path.join(STUDIO_DIR, sub.slice(7)), 'utf8').catch((e) => { log(`[shopify] studio file ${sub.slice(7)}: ${e.code || e.message}`); fail(404, 'not_found', `no such file ${p}`); });
         res.writeHead(200, { 'content-type': `${STATS_FILES[sub.slice(7)]}; charset=utf-8`, 'cache-control': 'public, max-age=300' });
-        return res.end(await fsp.readFile(path.join(STUDIO_DIR, sub.slice(7)), 'utf8'));
+        return res.end(body);
       }
       // Stats & Leads for the shop's own bot: the ID token names the shop, so no other shop's report can be read
       if (sub.startsWith('stats/')) {

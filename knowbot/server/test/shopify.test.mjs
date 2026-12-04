@@ -4,7 +4,10 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { verifySessionToken, webhookHmacValid, planStateOf, planPageUrl, themeEditorUrl, normalizeShop, normalizeDomain, shopifyConfigOf } from '../shopify.mjs';
+import { verifySessionToken, webhookHmacValid, planStateOf, planPageUrl, themeEditorUrl, normalizeShop, normalizeDomain, shopifyConfigOf, STATS_FILES } from '../shopify.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { billingPublic, billingPaused } from '../billing.mjs';
 import { startFakeShopify, signSessionToken, signWebhook } from './fake-shopify.mjs';
 import { boot, client, fakeShop, sleep, nextIp, useFakeSpeed, FAST_SPEED, DAY, voiceStart } from './trials-helpers.mjs';
@@ -873,3 +876,20 @@ test('the plan on offer: the default, an override, and a malformed override', as
   assert.deepEqual(planOfferOf({ KNOWBOT_SHOPIFY_PLAN: '{"name":"Pro","currency":"CAD","monthly":699,"trialDays":14}' }), { name: 'Pro', currency: 'CAD', monthly: 699, yearly: null, trialDays: 14 });
   assert.equal(planOfferOf({ KNOWBOT_SHOPIFY_PLAN: 'not json' }).monthly, 649);
 });
+
+describe('the Studio files the app home reuses ship in the container image', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  test('every served file is copied by cloudflare/Dockerfile, and what each imports is served too', () => {
+    const docker = fs.readFileSync(path.join(root, 'cloudflare', 'Dockerfile'), 'utf8');
+    const copied = new Set(docker.split('\n').filter((l) => /^COPY\s/.test(l)).flatMap((l) => l.trim().split(/\s+/).slice(1, -1)));
+    for (const f of Object.keys(STATS_FILES)) {
+      assert.ok(copied.has(`studio/${f}`) || copied.has('studio'), `studio/${f} is served (STATS_FILES) but not copied into the image`);
+      assert.ok(fs.existsSync(path.join(root, 'studio', f)), `studio/${f} exists`);
+      if (f.endsWith('.js')) {
+        const src = fs.readFileSync(path.join(root, 'studio', f), 'utf8');
+        for (const [, dep] of src.matchAll(/(?:from\s*|import\(\s*|new URL\(\s*)'\.\/([^']+)'/g)) assert.ok(Object.hasOwn(STATS_FILES, dep), `studio/${f} loads ./${dep}, which is not served`);
+      }
+    }
+  });
+});
+

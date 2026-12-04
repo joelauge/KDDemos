@@ -48,6 +48,9 @@ COPY studio/samples ./studio/samples
 COPY studio/kb ./studio/kb
 # the Shopify app's home page (server/shopify.mjs serves these files)
 COPY integrations/shopify-app/web ./integrations/shopify-app/web
+# ... and the Studio files its panels reuse (server/shopify.mjs STATS_FILES: Stats & Leads, the phone number panel).
+# Keep in step with STATS_FILES: server/test/shopify.test.mjs checks every one is copied here.
+COPY studio/statsview.js studio/icons.js studio/salesnippets.js studio/numbers.js studio/leads.css studio/statskit.css studio/golive.css ./studio/
 # The evidence selector (absent when the build had no engine source; entrypoint.sh then skips it)
 COPY --from=attendd /out/ /opt/attendd/
 COPY cloudflare/entrypoint.sh /entrypoint.sh
