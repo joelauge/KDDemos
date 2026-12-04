@@ -887,7 +887,7 @@ describe('the Studio files the app home reuses ship in the container image', () 
       assert.ok(fs.existsSync(path.join(root, 'studio', f)), `studio/${f} exists`);
       if (f.endsWith('.js')) {
         const src = fs.readFileSync(path.join(root, 'studio', f), 'utf8');
-        for (const [, dep] of src.matchAll(/(?:from\s*|import\(\s*|new URL\(\s*)'\.\/([^']+)'/g)) assert.ok(Object.hasOwn(STATS_FILES, dep), `studio/${f} loads ./${dep}, which is not served`);
+        for (const [, dep] of src.matchAll(/(?:from\s*|import\(\s*|new URL\(\s*)'\.\/([^'?]+)[^']*'/g)) assert.ok(Object.hasOwn(STATS_FILES, dep), `studio/${f} loads ./${dep}, which is not served`);
       }
     }
   });
