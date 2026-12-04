@@ -28,7 +28,7 @@ import { spawn } from 'node:child_process';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const OUT = path.join(__dirname, 'out', 'screencast');
+const OUT = process.env.KB_VIDEO_OUT ? path.resolve(process.env.KB_VIDEO_OUT) : path.join(__dirname, 'out', 'screencast');
 const REC = path.join(OUT, 'rec');
 const STILLS = path.join(OUT, 'stills');
 const PARTS = path.join(OUT, 'parts');
@@ -791,14 +791,14 @@ body{background:${C.deep};font-family:${FONT};-webkit-font-smoothing:antialiased
 <div class="txt">${kicker ? `<p class="kick">${esc(kicker)}</p>` : ''}<p class="cap">${esc(text)}</p></div>${demo ? '<span class="demo">Demo store: Lumen Bikes</span>' : ''}</body></html>`;
 }
 
-async function renderBands(browser, name, captions) {
+async function renderBands(browser, name, captions, { demo = name === 'merchant' ? 3 : 0 } = {}) {
   const dir = path.join(REC, name, 'bands');
   await fsp.rm(dir, { recursive: true, force: true }); await fsp.mkdir(dir, { recursive: true });
   const ctx = await browser.newContext({ viewport: { width: FW, height: BAND }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   const out = [];
   for (const [i, c] of captions.entries()) {
-    await page.setContent(bandHtml({ ...c, demo: name === 'merchant' && i < 3 }), { waitUntil: 'load' });
+    await page.setContent(bandHtml({ ...c, demo: i < demo }), { waitUntil: 'load' });
     await page.evaluate(() => document.fonts.ready);
     const over = await page.evaluate(() => { const e = document.querySelector('.cap'); return e.scrollWidth > e.clientWidth + 1; });
     if (over) throw new Error(`caption too long for the band: ${c.text}`);
@@ -811,13 +811,13 @@ async function renderBands(browser, name, captions) {
 }
 
 /** A recorded part: page frames (1920 x 930) over the caption band (1920 x 150). */
-async function renderRecorded(browser, name) {
+async function renderRecorded(browser, name, { demo } = {}) {
   const tl = JSON.parse(await fsp.readFile(path.join(REC, name, 'timeline.json'), 'utf8'));
   const end = tl.end / 1000;
   const frames = tl.frames.map((x) => ({ f: x.f, t: x.t / 1000 }));
   frames[0].t = 0;
   const pageList = await concatList(path.join(REC, name, 'frames'), frames, end);
-  const { dir, bands } = await renderBands(browser, name, tl.captions);
+  const { dir, bands } = await renderBands(browser, name, tl.captions, demo == null ? {} : { demo });
   const bandFrames = bands.map((b) => ({ f: b.f, t: b.t / 1000 })); bandFrames[0].t = 0;
   const bandList = await concatList(dir, bandFrames, end);
   const out = path.join(PARTS, `${name}.mp4`);
@@ -1120,5 +1120,11 @@ async function render() {
   console.log(chap);
 }
 
-if (!process.argv.includes('--render')) await record();
-await render();
+// make-onboarding.mjs imports the helpers below; run directly, this file makes the screencast
+export { OUT, REC, STILLS, PARTS, FPS, APP, SITE, VW, VH, SCALE, FW, FH, BAND, MARK, C, FONT, FONT_LINK, X264, AAC, CURSOR_JS, SHOP, STORE_HOST, SCOPES,
+  sleep, log, run, ffmpeg, probeDuration, esc, Recorder, actor, waitFor, freePort, renderFrames, concatList, encodePart, bandHtml, renderBands,
+  renderRecorded, pageHead, RENDER_LIB, titleCardHtml, renderCard };
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (!process.argv.includes('--render')) await record();
+  await render();
+}

@@ -1,5 +1,6 @@
 {%- comment -%}
   KnowBot app embed. Loads KnowBot's one website line with the bot this store is linked to.
+  Homepage search (a search box over the page) is printed on the homepage only (request.page_type 'index').
   The bot id and API address come from the app's own app-data metafields (only the KnowBot app can write them:
   server/shopify.mjs writeMetafields). Every value printed here goes through `escape`.
   Docs: https://shopify.dev/docs/apps/build/online-store/theme-app-extensions/configuration
@@ -17,7 +18,7 @@
   if block.settings.voice
     assign kb_voice = 'on'
   endif
-  if block.settings.homepage
+  if block.settings.homepage and request.page_type == 'index'
     assign kb_home = 'on'
   endif
 -%}

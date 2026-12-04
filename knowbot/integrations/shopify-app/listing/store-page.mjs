@@ -49,13 +49,23 @@ const HEAD = `<div class="bar">Free shipping in the US on orders over $100</div>
 <header><span class="logo">LUMEN BIKES</span><nav><span>City</span><span>Trail</span><span>Gravel</span><span>Kids</span><span>Journal</span><span>Help</span></nav><span class="icons">${icons}</span></header>`;
 
 /** A product page, with the same theme app embed line as the home page (the chat bubble). */
-function product({ api, bot, handle }) {
+function product({ api, bot, handle, chat = 'on', voice = 'off', homepage = 'off' }) {
   const [t, price, desc] = PRODUCTS[handle] || PRODUCTS['trail-pro'];
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${t} – Lumen Bikes</title><meta property="og:site_name" content="Lumen Bikes"><style>${CSS}</style></head><body>
 ${HEAD}
 <section class="pdp"><img src="/img/${handle}.svg" alt="${t}"><div><p class="crumb">Bikes / ${t}</p><h1>${t}</h1><p class="price">${price}</p><p>${desc}</p>
 <div class="sizes"><span class="on">M</span><span>L</span></div><button class="add" type="button" onclick="document.getElementById('added').textContent='Added to your cart'">Add to cart</button><p class="added" id="added"></p></div></section>
-<script type="module" src="${api}/lib/embed.js" data-bot="${bot}" data-api="${api}" data-chat="on" data-voice="off" data-homepage="off" data-via="shopify-app"></script>
+<script type="module" src="${api}/lib/embed.js" data-bot="${bot}" data-api="${api}" data-chat="${chat}" data-voice="${voice}" data-homepage="${homepage}" data-via="shopify-app"></script>
+</body></html>`;
+}
+
+/** A collection page (all bikes), with the same theme app embed line. */
+function collection({ api, bot, chat = 'on', voice = 'off', homepage = 'off' }) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>All bikes – Lumen Bikes</title><style>${CSS}</style></head><body>
+${HEAD}
+<h2 style="font-size:34px;margin-top:34px">All bikes</h2>
+<div class="grid">${BIKES.map(([h, t, p]) => `<div class="card"><img src="/img/${h}.svg" alt="${t}"><b>${t}</b><span>${p}</span></div>`).join('')}</div>
+<script type="module" src="${api}/lib/embed.js" data-bot="${bot}" data-api="${api}" data-chat="${chat}" data-voice="${voice}" data-homepage="${homepage}" data-via="shopify-app"></script>
 </body></html>`;
 }
 
@@ -69,17 +79,21 @@ ${HEAD}
 </body></html>`;
 }
 
-/** Serves the store home ("/"), "/search" with Homepage search on, and "/products/<handle>". → { port, close() } */
+/** Serves the store home ("/"), "/search" with Homepage search on, "/collections/all" and "/products/<handle>". → { port, close() } */
 export async function startStorePage({ api, bot, port = 0 }) {
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     const img = /^\/img\/([a-z0-9-]+)\.svg$/.exec(u.pathname);
     if (img) { res.writeHead(200, { 'content-type': 'image/svg+xml' }); return res.end(productSvg(img[1])); }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    // ?chat=on|off&voice=on|off&homepage=on|off: the app embed's three settings (the onboarding video shows each)
+    const set = {};
+    for (const k of ['chat', 'voice', 'homepage']) { const v = u.searchParams.get(k); if (v === 'on' || v === 'off') set[k] = v; }
     const prod = /^\/products\/([a-z0-9-]+)$/.exec(u.pathname);
-    if (prod) return res.end(product({ api, bot, handle: prod[1] }));
-    if (u.pathname === '/search') return res.end(home({ api, bot, chat: 'off', voice: 'on', homepage: 'on' }));
-    return res.end(home({ api, bot }));
+    if (prod) return res.end(product({ api, bot, handle: prod[1], ...set }));
+    if (u.pathname === '/collections/all') return res.end(collection({ api, bot, ...set }));
+    if (u.pathname === '/search') return res.end(home({ api, bot, chat: 'off', voice: 'on', homepage: 'on', ...set }));
+    return res.end(home({ api, bot, ...set }));
   });
   await new Promise((r) => srv.listen(port, '127.0.0.1', r));
   return { port: srv.address().port, close: () => { srv.closeAllConnections?.(); return new Promise((r) => srv.close(() => r())); } };

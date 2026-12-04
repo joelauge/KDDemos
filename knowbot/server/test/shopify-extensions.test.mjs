@@ -95,7 +95,9 @@ function renderEmbed(src, ctx) {
     const stack = [true];
     for (const raw of body.split('\n').map((l) => l.trim()).filter(Boolean)) {
       let m;
-      if ((m = /^if (.+)$/.exec(raw))) stack.push(stack.at(-1) && !!val(m[1]));
+      // conditions: `a`, `a == 'x'`, joined by `and`
+      const cond = (c) => c.split(/\s+and\s+/).every((p) => { const e = /^(.+?)\s*==\s*'([^']*)'$/.exec(p.trim()); return e ? val(e[1]) === e[2] : !!val(p.trim()); });
+      if ((m = /^if (.+)$/.exec(raw))) stack.push(stack.at(-1) && cond(m[1]));
       else if (raw === 'endif') stack.pop();
       else if ((m = /^assign (\w+) = (.+)$/.exec(raw))) { if (stack.at(-1)) vars[m[1]] = val(m[2]); }
       else throw new Error(`liquid line not handled: ${raw}`);
@@ -110,7 +112,7 @@ function renderEmbed(src, ctx) {
 
 describe('theme app embed (Liquid)', () => {
   const src = read('extensions/knowbot-theme/blocks/knowbot-embed.liquid');
-  const ctx = (bot, api, s = { chat: true, voice: false, homepage: true }) => ({ app: { metafields: { knowbot: { bot_id: { value: bot }, api_base: { value: api } } } }, block: { settings: s } });
+  const ctx = (bot, api, s = { chat: true, voice: false, homepage: true }, pageType = 'index') => ({ app: { metafields: { knowbot: { bot_id: { value: bot }, api_base: { value: api } } } }, block: { settings: s }, request: { page_type: pageType } });
   test('every printed value goes through escape', () => {
     const body = src.replace(/\{%\s*schema\s*%\}[\s\S]*?\{%\s*endschema\s*%\}/, '').replace(/\{%-?\s*comment\s*-?%\}[\s\S]*?\{%-?\s*endcomment\s*-?%\}/, '');
     const outputs = [...body.matchAll(/\{\{([\s\S]*?)\}\}/g)].map((m) => m[1].trim());
@@ -122,6 +124,11 @@ describe('theme app embed (Liquid)', () => {
     assert.equal(renderEmbed(src, ctx('tr_abcdefghijklmnop', 'https://agent.knowbot.app')),
       '<script type="module" src="https://knowbot.knowdrive.ai/lib/embed.js" data-bot="tr_abcdefghijklmnop" data-api="https://agent.knowbot.app" data-chat="on" data-voice="off" data-homepage="on" data-via="shopify-app"></script>');
     assert.match(renderEmbed(src, ctx('tr_abcdefghijklmnop', null, { chat: false, voice: true, homepage: false })), /data-api="https:\/\/agent\.knowbot\.app" data-chat="off" data-voice="on" data-homepage="off"/, 'the default API');
+  });
+  test('Homepage search is printed on the homepage only', () => {
+    for (const t of ['product', 'collection', 'cart', 'page', 'article', 'blog', 'search']) {
+      assert.match(renderEmbed(src, ctx('tr_abcdefghijklmnop', null, { chat: true, voice: false, homepage: true }, t)), /data-chat="on" data-voice="off" data-homepage="off"/, t);
+    }
   });
   test('hostile metafield values cannot break out of the attributes', () => {
     const out = renderEmbed(src, ctx('"><script>alert(1)</script>', `x" onload="alert('y')`));
