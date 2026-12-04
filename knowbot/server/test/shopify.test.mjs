@@ -642,6 +642,19 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
     assert.doesNotMatch(v.raw.join('\n'), /Aurora|Lumen|lamp|admin-test|lumen\.example|kb_trial_/i, 'no content, store name or key leaks');
   });
 
+  test('while the store is private: the chat bubble still gets its look and switches, and nothing else', async () => {
+    const r = await S.api(`/v1/channels/${botId}`, { headers: { 'x-forwarded-for': nextIp() } });
+    assert.equal(r.status, 200, 'the password-protected store\'s own chat bubble can read its look');
+    const text = await r.text();
+    const j = JSON.parse(text);
+    assert.equal(j.private, true);
+    assert.deepEqual(Object.keys(j).sort(), ['bot', 'look', 'private', 'website']);
+    assert.equal(j.channels, undefined, 'no channels, webhooks or endpoints while private');
+    assert.doesNotMatch(text, /Aurora|lamp|admin-test|kb_trial_|\/chat"|webhook/i, 'no content, endpoint or key leaks');
+    // the chat itself still refuses
+    assert.equal((await ask(botId, 'How much is the Aurora Desk Lamp?')).status, 403);
+  });
+
   test('Try your bot works while the store is private, and needs the Shopify session', async () => {
     assert.equal((await post('try', null, { question: 'How much is the Aurora Desk Lamp?' })).status, 401);
     assert.equal((await post('try', signSessionToken({ shop: SHOP, clientId: CID, secret: 'wrong' }), { question: 'x' })).status, 401);

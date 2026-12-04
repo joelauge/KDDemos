@@ -360,7 +360,7 @@ export function createDevApi(o = {}) {
       return JSON.parse(await res.text());
     } catch { return null; }
   }
-  async function resolveTarget(botId, who = null) {
+  async function resolveTarget(botId, who = null, { allowPrivate = false } = {}) {
     const id = String(botId || '').toLowerCase();
     if (TRIAL_ID_RE.test(id)) {
       if (!studio?.enabled) throw new ApiError(503, 'no_store', 'Trial bots need the Studio (a knowDrive store) on this server.');
@@ -383,7 +383,11 @@ export function createDevApi(o = {}) {
       // a Shopify app bot whose store still has its storefront password is private: every public endpoint (the website
       // chat, Homepage search, voice, channels, agents, the API with a site key) refuses with nothing about the bot or
       // its store; it goes live by itself when the store opens. Its owner tests it in the app (POST /api/shopify/try).
-      if (!(who?.kind === 'trial' && !who.scope) && await studio.shopifyPrivate?.(flags || T?.flags || null)) throw new ApiError(403, 'bot_private', PRIVATE_MESSAGE);
+      // allowPrivate: only the public settings route (GET /v1/channels/:id), which then returns the chat's look and switches
+      // and nothing about the store's content, so a password-protected store's own chat bubble still wears its look
+      const isPrivate = !(who?.kind === 'trial' && !who.scope) && await studio.shopifyPrivate?.(flags || T?.flags || null);
+      if (isPrivate && !allowPrivate) throw new ApiError(403, 'bot_private', PRIVATE_MESSAGE);
+      if (isPrivate) return { kind: 'trial', id, T, spec, flags: flags || T?.flags || null, private: true };
       // flags (e.g. the Shopify store import that turns on texted product links) also when only the saved doc is loaded
       return { kind: 'trial', id, T, spec, flags: flags || T?.flags || null, expiresAt: expiresAt || now() + 86400000, name: spec.name || 'Your bot', converted: !!(converted ?? T?.converted) };
     }
@@ -1922,8 +1926,14 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
     }
     if ((mt = /^\/v1\/channels\/([^/]+)\/?$/.exec(p))) {
       if (m !== 'GET') throw new ApiError(405, 'method_not_allowed', 'GET only');
-      const t = await resolveTarget(decodeURIComponent(mt[1]));
+      const t = await resolveTarget(decodeURIComponent(mt[1]), null, { allowPrivate: true });
       seenOnSite(t, req);   // the website line (lib/embed.js) reads this on every page load of the owner's site
+      // a store that still has its password: the chat's look and the website switches only (no channels, endpoints or
+      // anything from the store's files); the chat itself still answers "Chat opens when the store opens."
+      if (t.private) {
+        const info = channelsInfo(req, t.id, t);
+        return send(res, 200, { bot: t.id, private: true, website: info.website, look: info.look });
+      }
       return send(res, 200, channelsInfo(req, t.id, t));
     }
     if ((mt = /^\/v1\/channels\/([^/]+)\/([a-z]+)(?:\/(.+))?$/.exec(p))) return channelRoute(req, res, url, decodeURIComponent(mt[1]), mt[2], mt[3] ? decodeURIComponent(mt[3]) : '');
