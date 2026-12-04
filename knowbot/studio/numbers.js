@@ -52,9 +52,11 @@ export const numberCache = { trial: null, info: null };
 
 /**
  * mountNumbers(el, { apiBase, trial: () => ({id, token}), icon(name, size), announce(text, politeness), onState(info) })
+ * Outside the Studio (the Shopify app home): request(path, {method, body}) → the JSON, throwing {message, status, code}
+ * like api() below, in place of apiBase and trial; planTarget: where Shopify's plan page opens ('_top' inside the admin).
  * → { destroy() }
  */
-export function mountNumbers(root, { apiBase, trial, icon = () => '', announce = null, onState = () => {} } = {}) {
+export function mountNumbers(root, { apiBase, trial = () => ({}), request = null, planTarget = '_blank', icon = () => '', announce = null, onState = () => {} } = {}) {
   const box = h('section', { class: 'nb', 'aria-labelledby': `nb-t-${rid()}` });
   const titleId = box.getAttribute('aria-labelledby');
   const live = h('p', { class: 'co-sr', 'aria-live': 'polite', role: 'status' });
@@ -65,6 +67,7 @@ export function mountNumbers(root, { apiBase, trial, icon = () => '', announce =
   // the Studio's own announcer when there is one; else this panel's polite status line
   const say = (text) => { if (announce) announce(text, 'polite'); else live.textContent = text; };
   async function api(p, { method = 'GET', body } = {}) {
+    if (request) return request(p, { method, body });
     const t = trial();
     const res = await fetch(`${apiBase}/api/studio/trials/${encodeURIComponent(t.id || '')}/number${p}`, {
       method, credentials: 'omit',
@@ -286,8 +289,8 @@ export function mountNumbers(root, { apiBase, trial, icon = () => '', announce =
       note ? h('p', { class: 'nb-note' }, h('span', { html: icon('info', 14), 'aria-hidden': 'true' }), ' ', note) : null,
       h('p', { class: 'nb-note' }, h('span', { html: icon('info', 14), 'aria-hidden': 'true' }), ' ', sh.message || 'Phone numbers come with the KnowBot + Phone plan.'),
       q ? h('p', { class: 'nb-fine' }, `Your number is ${money(q.monthlyCents)}/mo. ${shopifyRates(q)}, up to a monthly limit you set. All on your Shopify bill.`) : null,
-      canSwitch ? h('a', { class: 'btn btn-primary nb-btn', href: sh.planUrl, target: '_blank', rel: 'noopener' },
-        skip ? 'Skip the free trial and add a number' : 'Switch to KnowBot + Phone', h('span', { class: 'co-sr' }, ' (opens Shopify in a new tab)')) : null,
+      canSwitch ? h('a', { class: 'btn btn-primary nb-btn', href: sh.planUrl, target: planTarget, rel: 'noopener' },
+        skip ? 'Skip the free trial and add a number' : 'Switch to KnowBot + Phone', planTarget === '_blank' ? h('span', { class: 'co-sr' }, ' (opens Shopify in a new tab)') : null) : null,
       h('button', { type: 'button', class: 'btn btn-ghost nb-btn', onclick: () => load() }, 'I switched. Check again'));
   }
   function renderShopifySummary(sum, q) {

@@ -78,9 +78,13 @@ const LOOK_JS = path.resolve(__dirname, '..', 'lib', 'look.js');
  */
 const STUDIO_DIR = path.resolve(__dirname, '..', 'studio');
 export const STATS_FILES = Object.freeze({ 'statsview.js': 'text/javascript', 'icons.js': 'text/javascript', 'salesnippets.js': 'text/javascript',
-  'leads.css': 'text/css', 'statskit.css': 'text/css' });
+  'leads.css': 'text/css', 'statskit.css': 'text/css',
+  // the Studio's phone number panel (studio/numbers.js) and its styles (all nb-/gl-/co- prefixed)
+  'numbers.js': 'text/javascript', 'golive.css': 'text/css' });
 /** What the app home's Stats & Leads may ask for (server/trials.mjs statsRoute), all for the shop's own bot. */
 const STATS_SUBS = new Set(['leads', 'leads.csv', 'attribution', 'clicks.csv', 'sales.csv', 'history', 'history.csv', 'insights']);
+/** What the app home's phone panel may ask for (server/trials.mjs numberRoute): billed by Shopify, so no checkout. */
+const NUMBER_SUBS = new Set(['', 'search', 'activate', 'limit']);
 export const API_VERSION = '2026-10';
 export const PARTNER_API_VERSION = '2026-10';
 export const METAFIELD_NS = 'knowbot';
@@ -1107,6 +1111,15 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
         const rec = await botOf(a);
         const what = sub.slice(6);
         if (!STATS_SUBS.has(what) || !(await bots.stats(rec.botId, what, req, res, url, m, p))) fail(404, 'not_found', `no such endpoint ${p}`);
+        return;
+      }
+      // the shop's KnowBot number (the "KnowBot + Phone" plan), managed here: its state, a search, adding it, its monthly limit
+      if (sub === 'number' || sub.startsWith('number/')) {
+        const a = authed(req);
+        limitHit(`number ${a.shop}`, 60, 60000);
+        const rec = await botOf(a);
+        const what = sub === 'number' ? '' : sub.slice(7);
+        if (!NUMBER_SUBS.has(what) || !(await bots.number(rec.botId, what, req, res, url, m, p))) fail(404, 'not_found', `no such endpoint ${p}`);
         return;
       }
       if (sub === 'webhooks' && m === 'POST') {

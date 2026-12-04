@@ -5863,6 +5863,26 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
    * their CSVs, for one bot. The Studio's trial routes and the Shopify app home (/api/shopify/stats/*, through
    * shopifyBots.stats) both answer through here, so the two show the same report. → true when it answered.
    */
+  /** The bot's KnowBot number routes (shared by the Studio and the Shopify app home): fid '' | search | checkout | topup |
+   * confirm | activate | limit. → true when it answered. */
+  async function numberRoute(T, req, res, url, fid, m, p) {
+    const allow = (...ms) => { if (!ms.includes(m)) fail(405, 'not_found', `method ${m} not allowed on ${p}`); };
+    const send = (v) => { sendJson(res, 200, v); return true; };
+    if (!fid) { allow('GET'); return send(await numbers.status(T)); }
+    if (fid === 'search') {
+      allow('GET');
+      limitTrialAndIp(T, req, 'numsearch', 20, 60, 'number searches');
+      const q = url.searchParams;
+      return send(await numbers.search({ areaCode: q.get('areaCode') || '', country: q.get('country') || 'US', city: q.get('city') || '', region: q.get('region') || '' }, T));
+    }
+    if (fid === 'checkout') { allow('POST'); limitTrialAndIp(T, req, 'numpay', 10, 30, 'checkouts'); return send(await numbers.startCheckout(req, T, await readBody(req))); }
+    if (fid === 'topup') { allow('POST'); limitTrialAndIp(T, req, 'numpay', 10, 30, 'checkouts'); return send(await numbers.startTopUp(req, T, await readBody(req))); }
+    if (fid === 'confirm') { allow('POST'); limitTrialAndIp(T, req, 'numconfirm', 30, 60, 'payment checks'); return send(await numbers.confirm(T, (await readBody(req)).sessionId)); }
+    // billed by Shopify (the "KnowBot + Phone" plan): the number at once, no checkout; and the monthly spending limit
+    if (fid === 'activate') { allow('POST'); limitTrialAndIp(T, req, 'numpay', 10, 30, 'number requests'); return send(await numbers.activate(req, T, await readBody(req))); }
+    if (fid === 'limit') { allow('PUT'); limitTrialAndIp(T, req, 'numlimit', 30, 60, 'limit changes'); return send(await numbers.setLimit(T, await readBody(req))); }
+    return false;
+  }
   async function statsRoute(T, req, res, url, sub, m, p) {
     const allow = (...ms) => { if (!ms.includes(m)) fail(405, 'not_found', `method ${m} not allowed on ${p}`); };
     if (sub === 'leads') {
@@ -6301,22 +6321,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     }
 
     // "Get your KnowBot number": search, pay in place (embedded checkout), confirm, top up (server/numbers.mjs)
-    if (sub === 'number') {
-      if (!fid) { allow('GET'); return sendJson(res, 200, await numbers.status(T)); }
-      if (fid === 'search') {
-        allow('GET');
-        limitTrialAndIp(T, req, 'numsearch', 20, 60, 'number searches');
-        const q = url.searchParams;
-        return sendJson(res, 200, await numbers.search({ areaCode: q.get('areaCode') || '', country: q.get('country') || 'US', city: q.get('city') || '', region: q.get('region') || '' }, T));
-      }
-      if (fid === 'checkout') { allow('POST'); limitTrialAndIp(T, req, 'numpay', 10, 30, 'checkouts'); return sendJson(res, 200, await numbers.startCheckout(req, T, await readBody(req))); }
-      if (fid === 'topup') { allow('POST'); limitTrialAndIp(T, req, 'numpay', 10, 30, 'checkouts'); return sendJson(res, 200, await numbers.startTopUp(req, T, await readBody(req))); }
-      if (fid === 'confirm') { allow('POST'); limitTrialAndIp(T, req, 'numconfirm', 30, 60, 'payment checks'); return sendJson(res, 200, await numbers.confirm(T, (await readBody(req)).sessionId)); }
-      // billed by Shopify (the "KnowBot + Phone" plan): the number at once, no checkout; and the monthly spending limit
-      if (fid === 'activate') { allow('POST'); limitTrialAndIp(T, req, 'numpay', 10, 30, 'number requests'); return sendJson(res, 200, await numbers.activate(req, T, await readBody(req))); }
-      if (fid === 'limit') { allow('PUT'); limitTrialAndIp(T, req, 'numlimit', 30, 60, 'limit changes'); return sendJson(res, 200, await numbers.setLimit(T, await readBody(req))); }
-      fail(404, 'not_found', `no such endpoint ${p}`);
-    }
+    if (sub === 'number') { if (await numberRoute(T, req, res, url, fid || '', m, p)) return; fail(404, 'not_found', `no such endpoint ${p}`); }
     // the Homepage search (server/site.mjs): GET builds it from the files when missing or stale (?download=1: the how-to
     // HTML file with the homepage snippet), POST saves the owner's edits ({name, tagline, logo, chips, showOn, showChips,
     // published}; regenerate:true builds it again)
@@ -6770,6 +6775,12 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       const T = await liveBot(id);
       if (!T) fail(404, 'no_bot', 'Build your bot first.');
       return statsRoute(T, req, res, url, sub, m, p);
+    },
+    /** The app home's phone panel (/api/shopify/number/*): this bot's KnowBot number routes. → true when it answered. */
+    async number(id, sub, req, res, url, m, p) {
+      const T = await liveBot(id);
+      if (!T) fail(404, 'no_bot', 'Build your bot first.');
+      return numberRoute(T, req, res, url, sub, m, p);
     },
     async studioLink(id) {
       const T = await liveBot(id);

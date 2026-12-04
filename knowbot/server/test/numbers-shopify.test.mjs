@@ -69,6 +69,9 @@ describe('Shopify phone plan on the KnowBot server (fake Shopify, fake provider)
   const post = (p, body = {}) => S.api(`/api/shopify/${p}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok()}`, 'x-forwarded-for': nextIp() }, body: JSON.stringify(body) });
   const num = (p = '', method = 'GET', body) => S.api(`/api/studio/trials/${t.trialId}/number${p}`, { method,
     headers: { authorization: `Bearer ${t.token}`, 'x-forwarded-for': nextIp(), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  // the same routes from the Shopify app home, behind the session token (server/shopify.mjs /api/shopify/number/*)
+  const home = (p = '', method = 'GET', body) => S.api(`/api/shopify/number${p}`, { method,
+    headers: { authorization: `Bearer ${tok()}`, 'x-forwarded-for': nextIp(), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = async (r, status = 200) => { const x = await r.json(); assert.equal(r.status, status, JSON.stringify(x)); return x; };
   const evs = (handle) => F.events.filter((e) => e.event_handle === handle);
   const meter = () => S.kb.studio.numbers.meterFor({ kind: 'trial', id: botId, flags: { number: true } });
@@ -211,5 +214,23 @@ describe('Shopify phone plan on the KnowBot server (fake Shopify, fake provider)
     assert.equal(home.phone.cycleEnd, new Date(Date.parse(sub.currentBillingCycle.endTime)).toISOString());
     F.shop(SHOP).subscription = F.phoneSub();
     assert.equal((await j(await post('session'))).phone.ready, true, 'ready once it starts');
+  });
+
+  test('the app home manages the number itself: its state, a search, adding it, its monthly limit; no checkout', async () => {
+    const st = await j(await home());
+    assert.equal(st.via, 'shopify');
+    assert.equal(st.shopify.ready, true);
+    const found = await j(await home('/search?areaCode=212'));
+    const pick = found.numbers[0];
+    const r = await j(await home('/activate', 'POST', { phoneNumber: pick.phoneNumber, locality: pick.locality, region: pick.region }));
+    assert.equal(r.state.state, 'active');
+    const l = await j(await home('/limit', 'PUT', { limitCents: 12000 }));
+    assert.equal(l.state.limitCents, 12000);
+    assert.equal((await j(await post('session'))).phone.number.phoneNumber, pick.phoneNumber, 'the checklist shows it');
+    assert.equal((await j(await home('/checkout', 'POST', { pack: 1000 }), 404)).error.code, 'not_found', 'no Stripe from the app home');
+    assert.equal((await home('', 'GET', undefined, )).status, 200);
+    const other = await S.api('/api/shopify/number', { headers: { authorization: `Bearer ${signSessionToken({ shop: 'someone-else.myshopify.com', clientId: CID, secret: SECRET })}`, 'x-forwarded-for': nextIp() } });
+    assert.equal(other.status, 404, 'a shop without a bot gets nothing');
+    assert.equal((await S.api('/api/shopify/number')).status, 401);
   });
 });

@@ -61,7 +61,7 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const k of kids) if (k != null) n.append(k);
   return n;
 };
-const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-stats-home', 'kb-status']) $(id).hidden = !ids.includes(id); };
+const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-phone-home', 'kb-stats-home', 'kb-status']) $(id).hidden = !ids.includes(id); };
 const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
 function bar(node, done, total) {
   const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
@@ -272,7 +272,7 @@ function phoneItem(p) {
       : `${n.display} answers texts and calls. ${usd(n.spentCents)} of your ${usd(n.limitCents)} monthly limit used.`;
     return item('Phone number', !n.paused && !n.out, text, null, n.out ? 'Limit reached' : 'Paused', { doneText: 'On' });
   }
-  if (p.ready) return item('Phone number', false, 'Your plan includes a phone number. Pick it with "More settings in KnowBot Studio" below.', null, 'Optional', { todoClass: 'is-private' });
+  if (p.ready) return item('Phone number', false, 'Your plan includes a phone number. Pick it under "Get your KnowBot number" above.', null, 'Optional', { todoClass: 'is-private' });
   if (p.reason === 'switching') {
     const on = p.cycleEnd ? new Date(p.cycleEnd).toLocaleDateString(undefined, { month: 'long', day: 'numeric' }) : null;
     return item('Phone number', false, on ? `Your switch to KnowBot + Phone is scheduled for ${on}, when your current billing cycle ends. Phone numbers open then.` : p.message, null, 'Scheduled', { todoClass: 'is-private' });
@@ -334,8 +334,9 @@ function render(s) {
     return;
   }
   // done: keep the numbers fresh while the last items are still learning
-  show(['kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-stats-home', 'kb-status']);
+  show(['kb-done', 'kb-try', 'kb-qs', 'kb-look', ...(s.phone ? ['kb-phone-home'] : []), 'kb-stats-home', 'kb-status']);
   renderDone(s);
+  if (s.phone) phoneLoad(s); else if (phone) { phone.destroy?.(); phone = null; }
   if (!stats) statsLoad(s);
   lookSample(s);
   if (!look) lookLoad();
@@ -372,6 +373,32 @@ const loadCss = (href) => new Promise((resolve) => {
   document.head.append(link);
   setTimeout(resolve, 1500);
 });
+// ---- The KnowBot number: the Studio's own panel (studio/numbers.js, served at ./studio/), its data from ./number/* (the
+// Studio's number routes for this shop's bot, behind the session token). Billed on the "KnowBot + Phone" plan: pick a
+// number, add it, set the monthly limit for calls and texts, all here.
+let phone = null, phoneKey = '';
+const PHONE_ICONS = { phone: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/></svg>',
+  info: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>',
+  warn: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m10.3 3.9-8.2 14A2 2 0 0 0 3.8 21h16.4a2 2 0 0 0 1.7-3.1l-8.2-14a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg>' };
+const phoneRequest = (p, { method = 'GET', body } = {}) => call(`number${p}`, { method, ...(method === 'GET' ? {} : { body: body || {} }) });
+async function phoneLoad(s) {
+  // mounted once; mounted again only when the plan's phone state changes (a switch, a number added elsewhere)
+  const key = `${s.phone?.reason}|${s.phone?.ready}|${s.phone?.number?.phoneNumber || ''}`;
+  if (phone && phone !== 'loading' && key === phoneKey) return;
+  if (phone === 'loading') return;
+  const was = phone; phone = 'loading'; phoneKey = key;
+  const box = $('kb-phone-home');
+  try {
+    const [mod] = await Promise.all([import('./studio/numbers.js'), loadCss('./studio/statskit.css'), loadCss('./studio/golive.css')]);
+    was?.destroy?.();
+    box.replaceChildren();
+    phone = mod.mountNumbers(box, { request: phoneRequest, planTarget: '_top', icon: (n) => PHONE_ICONS[n] || '', announce: (t) => announce(t) });
+  } catch (e) {
+    phone = null; phoneKey = '';
+    console.error('[phone]', e);
+    box.replaceChildren(el('p', { class: 'kb-p', text: "Couldn't load your phone number. Reload this page to try again." }));
+  }
+}
 async function statsLoad(s) {
   if (stats) return;
   stats = 'loading';
