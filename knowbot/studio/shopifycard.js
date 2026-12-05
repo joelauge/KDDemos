@@ -99,7 +99,8 @@ export function shopifyCard({ h, api, icon, announce, copyButton, websiteLine, p
     const app = data.app || {};
     const canApp = !!(app.app && app.installUrl) || !!app.linked;
     // once the app can be installed (or is), it is the only path: no theme code to paste (App Store requirement 5.1.1)
-    path = app.linked || canApp ? 'app' : 'hand';
+    // a bot the app made never gets the by-hand path, even once the app is gone (install it again instead)
+    path = app.linked || canApp || app.madeByApp ? 'app' : 'hand';
     const shop = data.shop || data.storefront;
     const storeName = data.storefront || shop || 'your store';
     const seenOk = !!data.seen?.match;

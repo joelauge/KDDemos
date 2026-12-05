@@ -206,6 +206,7 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     for (let i = 0; i < 100; i++) { g = await (await c.json(t, '')).json(); if (g.converted) break; await sleep(50); }
     assert.equal(g.converted, true, 'launched');
     assert.equal(g.billing.via, 'shopify');
+    assert.deepEqual(g.shopifyApp, { linked: true, shop: SHOP }, 'the Studio shows the app\'s way onto the store, no code to paste');
     const p = await (await c.json(t, '/billing/portal', 'POST', {})).json();
     assert.equal(p.url, 'https://admin.shopify.com/store/lumen-test/charges/knowbot/pricing_plans');
   });
@@ -309,6 +310,15 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     const T = await trialOf(botId);
     assert.ok(T.flags.shopify.unlinkedAt);
     assert.equal(studio().billingPaused(T.flags), true, 'stops answering now');
+    // the app is gone: the Studio still treats it as the app's bot, and never charges for it itself
+    const t = await tokenFor(studioUrl);
+    const g = await (await c.json(t, '')).json();
+    assert.deepEqual(g.shopifyApp, { linked: false, shop: SHOP });
+    const card = await (await c.json(t, '/shopify')).json();
+    assert.equal(card.app.madeByApp, true, 'the Shopify card keeps the app path, never the by-hand paste');
+    const co = await S.api(`/api/studio/trials/${t.trialId}/checkout`, { method: 'POST', headers: c.h(t, null, { 'content-type': 'application/json', origin: 'http://127.0.0.1:9999' }), body: JSON.stringify({ email: 'owner@example.com' }) });
+    assert.equal(co.status, 409);
+    assert.equal((await co.json()).error.code, 'billed_by_shopify');
     // reinstall: a new session, then Build links the bot it had
     assert.equal((await post('session', tok())).status, 200);
     const s = await (await post('build', tok())).json();

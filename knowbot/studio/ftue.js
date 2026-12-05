@@ -333,6 +333,14 @@ export function mountFtue(ctx, hooks = {}) {
         actions: h('div', { class: 'st-ftue-acts' }, btn('Open Set up', () => hooks.openSetup?.(), { primary: true }), done),
       });
     }
+    // a bot made by the KnowBot app for Shopify: the app's theme embed puts it on the store, nothing to paste
+    if (s.trial?.shopifyApp) {
+      return frame('done', {
+        title: 'Put it on your store',
+        body: 'The KnowBot app adds it to your Shopify store. In your Shopify admin, open Online Store, then Themes, then Customize. Under App embeds, switch on KnowBot and press Save.',
+        actions: h('div', { class: 'st-ftue-acts' }, btn('Open Set up', () => hooks.openSetup?.(), { primary: true }), done),
+      });
+    }
     const holder = h('div', { class: 'st-ftue-next' }, h('p', { class: 'st-ftue-p', role: 'status' }, 'Getting your line…'));
     const parts = frame('done', {
       title: 'Put it on your site',

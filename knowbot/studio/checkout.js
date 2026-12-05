@@ -1598,6 +1598,8 @@ export function mount(ctx) {
         h('button', { type: 'button', class: 'btn btn-primary co-btn co-btn-primary is-small', onclick: () => addOwnFiles() }, h('span', { html: icon('upload', 14) }), 'Add your files')) : null,
       // fixer r7 (D8): one solid next step per Live card: "Add your files" when the samples were removed, else "Copy
       // embed". The dashboard is an outline link; channels and the API are the turn's chips (never repeated here).
+      // a bot made by the KnowBot app for Shopify: the app's theme embed puts it on the store (App Store requirement 5.1.1)
+      getState().trial?.shopifyApp ? h('p', { class: 'co-success-note' }, 'On your Shopify store, the KnowBot app shows it: switch on KnowBot under App embeds in your theme editor.') :
       h('div', { class: 'co-codewrap' }, h('div', { class: 'co-code-head' }, h('span', null, 'Embed on your site'), copyButton(embed, 'Copy embed', { small: true, what: 'Embed code copied', primary: data.ownFiles !== 0 })), code),
       h('div', { class: 'co-success-actions' }, manage,
         h('a', { class: 'btn btn-ghost co-btn co-btn-ghost', href: dash, target: '_blank', rel: 'noopener' }, 'Open KnowDrive dashboard', h('span', { html: icon('external', 14) }), h('span', { class: 'co-sr' }, ' (opens in a new tab)'))));

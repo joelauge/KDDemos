@@ -263,6 +263,9 @@ export async function getTrial() {
   if ((inst?.host || null) !== (T().installed?.host || null) || (inst && r.expiresAt && r.expiresAt !== T().expiresAt)) {
     setState({ trial: { ...T(), installed: inst, ...(inst && r.expiresAt ? { expiresAt: r.expiresAt } : {}) } }, 'trial:installed');
   }
+  // a bot made by the KnowBot app for Shopify: Set up shows the app's way onto the store, never code to paste
+  const app = r.shopifyApp && typeof r.shopifyApp === 'object' ? { linked: !!r.shopifyApp.linked, shop: r.shopifyApp.shop || null } : null;
+  if (JSON.stringify(app) !== JSON.stringify(T().shopifyApp ?? null)) setState({ trial: { ...T(), shopifyApp: app } }, 'trial:shopifyApp');
   return { ...r, trial: { ...t, id: r.trialId || t.id, expiresAt: r.expiresAt || t.expiresAt, converted: !!r.converted, email: r.email ?? t.email } };
 }
 

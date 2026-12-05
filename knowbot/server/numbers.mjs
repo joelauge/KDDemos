@@ -172,6 +172,8 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
   const meters = phoneMetersOf(env);
   const shopifyOn = () => providerOn() && !!events.on;
   const viaShopify = (T) => T?.flags?.billing?.via === 'shopify';
+  // a bot the Shopify app made pays for its number through Shopify only, even once the app is gone (requirement 1.2.1)
+  const shopifyOnly = (T) => viaShopify(T) || T?.flags?.shopify?.via === 'app';
   const twAuth = () => `Basic ${Buffer.from(`${sid}:${env.TWILIO_AUTH_TOKEN}`).toString('base64')}`;
 
   // ---------------------------------------------------------------- provider REST
@@ -496,7 +498,7 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
   function needOn() { if (!enabled()) fail(503, 'numbers_off', 'KnowBot numbers are coming soon.'); }
   function packOrFail(p) { const c = Number(p); if (!PACKS.includes(c)) fail(400, 'bad_request', 'Pick a credit pack: $10, $25 or $50.', { field: 'pack' }); return c; }
   async function startCheckout(req, T, body = {}) {
-    if (viaShopify(T)) billedByShopify();
+    if (shopifyOnly(T)) billedByShopify();
     needOn();
     const rec = T.flags.number;
     if (rec && (rec.state === 'active' || rec.state === 'buying')) fail(409, 'has_number', 'This bot already has a KnowBot number.');
@@ -526,7 +528,7 @@ export function createNumbers({ env = {}, log = () => {}, now = () => Date.now()
     return { sessionId: session.id, clientSecret: session.client_secret, quote: q };
   }
   async function startTopUp(req, T, body = {}) {
-    if (viaShopify(T) || T.flags.number?.via === 'shopify') billedByShopify();
+    if (shopifyOnly(T) || T.flags.number?.via === 'shopify') billedByShopify();
     needOn();
     const rec = T.flags.number;
     if (!rec || rec.state !== 'active') fail(409, 'no_number', 'Get a KnowBot number first.');

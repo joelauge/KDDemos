@@ -166,6 +166,8 @@ export function createBilling({ env = {}, log = () => {}, now = () => Date.now()
     if (mode() !== 'hosted') fail(503, 'checkout_unavailable', "Checkout isn't available yet. Your bot is saved; please try again soon.");
     const b = T.flags.billing;
     if (b?.via === 'shopify' && b.status && !ENDED.has(b.status)) fail(409, 'billed_by_shopify', 'This bot is billed through your Shopify plan. Open Manage billing to change it.');
+    // a bot the Shopify app made is paid for through Shopify only, even after its plan ended (App Store requirement 1.2.1)
+    if (b?.via === 'shopify' || T.flags.shopify?.via === 'app') fail(409, 'billed_by_shopify', 'This bot was made with the KnowBot app for Shopify, so it is paid for through Shopify. Install the KnowBot app on your store again and choose a plan there.');
     if (b?.subscriptionId && b.status && !ENDED.has(b.status)) fail(409, 'already_subscribed', 'This bot already has a subscription. Open Manage billing to change it.');
     const name = botName(T);
     const firstTime = !b?.trialUsed;

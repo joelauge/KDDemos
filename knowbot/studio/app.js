@@ -947,7 +947,7 @@ function priceIntent(text, label) {
   }
   if (isLive()) {
     localSay(`${botName()} is already live: your plan is active, so there's nothing more to pay here. To change or cancel it, open Manage billing in the ⋯ menu.`, { reply: true, chips: [
-      { id: 'live_copy', label: 'Copy embed code', kind: 'primary', local: true, run: () => { copyText(embedSnippet()); toast({ kind: 'info', text: 'Embed code copied' }); } },
+      ...(getState().trial?.shopifyApp ? [] : [{ id: 'live_copy', label: 'Copy embed code', kind: 'primary', local: true, run: () => { copyText(embedSnippet()); toast({ kind: 'info', text: 'Embed code copied' }); } }]),
       { id: 'channels', label: 'Set up channels', local: true, run: () => openGoLive('channels') },
     ] });
     return;
@@ -5246,11 +5246,13 @@ function sayLive({ restored = false } = {}) {
   // CONTRACT-GAP (A): after convert, GET /trials/:id lists no files (they moved to the account bucket), so the map is
   // empty on a reload of a live bot; the Builder says where they are instead of showing an empty bot as "new".
   const samplesOnly = restored && !own && !savedOwnFiles;
+  // a bot made by the KnowBot app for Shopify: the app puts it on the store, so no embed snippet is offered
+  const put = getState().trial?.shopifyApp ? 'The KnowBot app shows it on your Shopify store' : 'Paste the embed snippet on your site';
   const text = own
-    ? `${name} is live and answering from ${own} file${own === 1 ? '' : 's'}. Paste the embed snippet on your site, or connect a channel.`
+    ? `${name} is live and answering from ${own} file${own === 1 ? '' : 's'}. ${put}, or connect a channel.`
     : samplesOnly
       ? `${name} is live. Sample files were removed at launch, so it has no files yet: add your docs and it starts answering from them.`
-      : `${name} is live. ${restored ? 'Its files now live in your KnowDrive account. ' : ''}Paste the embed snippet on your site, add more docs, or connect a channel.`;
+      : `${name} is live. ${restored ? 'Its files now live in your KnowDrive account. ' : ''}${put}, add more docs, or connect a channel.`;
   // integrator r8: with the SuccessCard on screen the chips follow checkout.js (fixer r7 D8): they never repeat the card's
   // buttons (Copy embed, Add your files), so only the channel/API next actions; the text-only Live line keeps all three.
   const chips = restored && store.hasCard('success') ? liveCardChips() : liveChips(samplesOnly);
@@ -5286,7 +5288,8 @@ function liveCardChips() {
 }
 function liveChips(addFirst = false) {
   return [
-    { id: 'live_copy', label: 'Copy embed code', kind: addFirst ? 'default' : 'primary', local: true, run: () => { copyText(embedSnippet()); toast({ kind: 'info', text: 'Embed code copied' }); } },
+    ...(getState().trial?.shopifyApp ? [] : [
+    { id: 'live_copy', label: 'Copy embed code', kind: addFirst ? 'default' : 'primary', local: true, run: () => { copyText(embedSnippet()); toast({ kind: 'info', text: 'Embed code copied' }); } }]),
     { id: 'live_add', label: 'Add your files', kind: addFirst ? 'primary' : 'default', local: true, run: () => { if (isMobile()) setTab('bot'); emit('intake:open', {}); if (store.listenerCount('intake:pick')) emit('intake:pick', {}); else fallbackPick(); } },
     { id: 'channels', label: 'Set up channels', local: true, run: () => openGoLive('channels') },
   ];

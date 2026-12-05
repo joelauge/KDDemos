@@ -503,7 +503,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
     const id = botId();
     const ch = (name) => `${apiRoot}/v1/channels/${id}/${name}`;
     const embed = `<script type="module" src="${siteBase}lib/embed.js" data-instance="${id}"${apiAttrFor(siteBase, apiBase)}></script>`;
-    return mineFirst(phoneByEngine([
+    return forShopifyApp(mineFirst(phoneByEngine([
       // Owner rule: customer-facing copy never names the phone vendor; it is "your KnowBot number" / "your phone number provider".
       { id: 'sms', name: 'Texts', blurb: 'Customers text your KnowBot number, your bot texts back with [1] citations and a proof link.', provider: 'KnowBot Messaging', hue: 1, url: ch('sms'), status: 'Needs a KnowBot number', tryLabel: 'Preview an SMS reply',
         needs: ['A KnowBot number that can send and receive texts (or a number from your own phone provider)'],
@@ -566,8 +566,21 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
           { label: 'Homepage line', lang: 'html', code: overlayLine() },
           { label: 'Hosted link', lang: 'text', code: siteLink() },
         ] },
-    ]));
+    ])));
   };
+  /** A bot made by the KnowBot app for Shopify (GET trial → shopifyApp): the app's theme embed puts the website features
+   *  on the store, so they get the app's steps and no code to paste (App Store requirement 5.1.1). */
+  const appBot = () => getState().trial?.shopifyApp || null;
+  const APP_EMBED_STEP = 'In your Shopify admin, open Online Store, then Themes, then Customize. Under App embeds, switch on KnowBot (Chat and search) and press Save.';
+  const APP_SWITCH = { text: 'Chat bubble', voice: 'Voice', site: 'Homepage search' };
+  const toolBlurb = (t) => (t.id === 'website' && appBot() ? 'The KnowBot app puts the chat bubble, voice and homepage search on your Shopify store.' : t.blurb);
+  function forShopifyApp(list) {
+    if (!appBot()) return list;
+    return list.map((c) => APP_SWITCH[c.id] ? { ...c, blurb: c.blurb.replace(/ It comes with your one website line;/, ''),
+      needs: ['The KnowBot app on your Shopify store'],
+      steps: [APP_EMBED_STEP, `In the same panel, switch ${APP_SWITCH[c.id]} on or off. Your store follows when you save.`, ...(c.id === 'site' ? ['Pick the look and when it shows below, then press Publish.'] : [])],
+      configs: [] } : c);
+  }
   /** Phone calls are Gemini Live voice-to-voice only (GET …/devkey → channels.voice). Texted checkout links are described
    *  only when voice.texts is true (a Shopify store for this bot, texting configured). */
   const mine = new Set((Array.isArray(surfaces) ? surfaces : []).map((x) => SURFACE_CH[x]).filter(Boolean));
@@ -636,7 +649,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
           h('span', { class: 'gl-chcard-ico', 'aria-hidden': 'true', html: GLYPH[TOOL_GLYPH[t.id]] }),
           h('span', { class: 'gl-tool-text' }, h('b', { id: `gl-tool-${t.id}-t` }, t.label), h('small', null, t.sub)),
           h('span', { class: 'chip gray is-label gl-tool-count' })),
-        h('p', { class: 'gl-tool-blurb gl-sr', id: `gl-tool-${t.id}-d` }, t.blurb),
+        h('p', { class: 'gl-tool-blurb gl-sr', id: `gl-tool-${t.id}-d` }, toolBlurb(t)),
         feats);
       chGrid.append(h('div', { role: 'listitem', class: 'gl-toolitem' }, card));
     });
@@ -761,7 +774,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       return { chip: 'Detected on your site', tone: 'green', text: `Detected on your site: ${SALE_VIA_HOW[t.via] || SALE_VIA_HOW.snippet}.${seen}${last}${unread}` };
     }
     if (status === 'waiting') return { chip: 'Waiting for the first order page', tone: 'gray', text: `Waiting for the first order page.${t.siteSeenAt ? ` Your KnowBot line was seen on your site on ${saleDay(t.siteSeenAt)}.` : ''} The first order placed after a click will show here and in Stats & Leads.${unread}` };
-    return { chip: 'Not seen yet', tone: 'gray', text: 'Not seen yet. This starts by itself once your website line is on your site and a visitor opens a link from an answer.' };
+    return { chip: 'Not seen yet', tone: 'gray', text: appBot() ? 'Not seen yet. This starts by itself once a shopper opens a link from an answer and then buys.' : 'Not seen yet. This starts by itself once your website line is on your site and a visitor opens a link from an answer.' };
   }
   function saleTrackingCard() {
     const winId = `gl-sale-win-${rid(4)}`;
@@ -806,14 +819,14 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       h('div', { class: 'gl-si-head' },
         h('span', { class: 'gl-chcard-ico', 'aria-hidden': 'true', html: icon('trending', 18) }),
         h('div', { class: 'gl-si-text' }, h('h3', { class: 'gl-si-t', id: 'gl-sale-t', tabindex: '-1' }, 'Sale tracking'),
-          h('p', { class: 'gl-si-help' }, h('b', null, 'Already tracking: '), 'your KnowBot website line reports orders on its own on most sites. There is nothing else to install.')),
+          h('p', { class: 'gl-si-help' }, h('b', null, 'Already tracking: '), appBot() ? 'the KnowBot app reports orders from your Shopify checkout by itself. There is nothing to set up.' : 'your KnowBot website line reports orders on its own on most sites. There is nothing else to install.')),
         state),
       h('div', { class: 'gl-sale-body' },
         live,
         h('div', { class: 'gl-sale-row' },
           h('label', { class: 'gl-sale-winlabel', for: winId }, 'Count an order when it comes within'), win, h('span', { class: 'gl-sale-winlabel' }, 'of a click'),
           h('button', { type: 'button', class: 'st-link-btn gl-sale-stats', id: 'gl-sale-stats', onclick: () => document.dispatchEvent(new CustomEvent('knowbot:open-sales')) }, 'See clicks and sales')),
-        h('div', { class: 'gl-sale-mores' }, shopify, snippet, how)));
+        h('div', { class: 'gl-sale-mores' }, appBot() ? null : shopify, appBot() ? null : snippet, how)));
     // what the server knows: the window, and what the owner's site has reported so far
     const paint = (r) => {
       const st = saleStatus(r);
@@ -1143,7 +1156,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
     }
     if (TESTABLE[c.id]) left.append(h('h4', { class: 'gl-h4' }, 'Test event'), testWebhook(c));
     left.append(h('h4', { class: 'gl-h4' }, ownNumber ? 'Or use a number you already have' : 'Set it up'), h('ol', { class: 'gl-steps' }, c.steps.map((s, i) => h('li', null, h('span', { class: 'gl-step-n' }, String(i + 1)), h('span', null, s)))));
-    left.append(h('h4', { class: 'gl-h4' }, 'Copyable config'), codeTabs(c.configs, `gl-cfg-${c.id}`));
+    if (c.configs.length) left.append(h('h4', { class: 'gl-h4' }, 'Copyable config'), codeTabs(c.configs, `gl-cfg-${c.id}`));
     const right = keep || h('div', { class: 'gl-try' });
     if (!keep) buildTry(c, right);
     chDetail.append(head, h('div', { class: 'gl-cd-grid' }, left, right));
@@ -1157,7 +1170,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
     const t = toolOfCh(chId);
     const bar = h('div', { class: 'gl-toolbar' },
       h('div', { class: 'gl-toolbar-top' },
-        h('p', { class: 'gl-toolbar-k' }, h('span', { 'aria-hidden': 'true', html: GLYPH[TOOL_GLYPH[t.id]] }), h('b', null, t.label), h('span', { class: 'gl-toolbar-blurb' }, t.blurb)),
+        h('p', { class: 'gl-toolbar-k' }, h('span', { 'aria-hidden': 'true', html: GLYPH[TOOL_GLYPH[t.id]] }), h('b', null, t.label), h('span', { class: 'gl-toolbar-blurb' }, toolBlurb(t))),
         h('button', { type: 'button', class: 'gl-drawer-x', 'aria-label': `Close ${CH().find((x) => x.id === chId)?.name || t.label} setup`, html: icon('x', 16), onclick: () => closeDrawer() })));
     if (t.features.length > 1) {
       bar.append(h('div', { class: 'gl-ftabs', role: 'group', 'aria-label': `${t.label} features` }, t.features.map((sid) => h('button', {
@@ -1285,6 +1298,11 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
     if (!box) return;
     box.innerHTML = '';
     const on = liveSurfaces().filter((x) => ['webchat', 'webvoice', 'site'].includes(x)).map(featureLabel);
+    if (appBot()) {
+      box.append(h('h4', { class: 'gl-h4' }, 'On your Shopify store'),
+        h('p', { class: 'gl-tw-hint' }, 'The KnowBot app puts these on your store, with nothing to paste. Switch them on in your theme editor under App embeds (KnowBot, Chat and search).'));
+      return;
+    }
     box.append(h('h4', { class: 'gl-h4' }, 'Your one website line'),
       h('p', { class: 'gl-tw-hint' }, on.length ? `Paste it once, just before </body>. It turns on ${on.length === 1 ? on[0] : `${on.slice(0, -1).join(', ')} and ${on[on.length - 1]}`}; switch features above and the line follows.` : 'Switch a Website feature on above to use this line.'),
       codeTabs([{ label: 'Website line', lang: 'html', secret: true, code: (mode) => websiteLine(mode) }], 'gl-webline-code'));
@@ -1674,7 +1692,7 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
       const pub = h('button', { type: 'button', class: `btn ${v.published ? 'btn-ghost' : 'btn-primary'} gl-sp-pub`, 'aria-pressed': String(!!v.published) }, v.published ? 'Unpublish' : 'Publish');
       pub.addEventListener('click', async () => {
         pub.disabled = true; status.textContent = v.published ? 'Unpublishing…' : 'Publishing…';
-        try { v = await call('POST', { published: !v.published }); paint(); status.textContent = v.published ? 'Published. Paste the line into your homepage, or share the link.' : 'Unpublished. The search box no longer shows on your homepage.'; }
+        try { v = await call('POST', { published: !v.published }); paint(); status.textContent = v.published ? (appBot() ? 'Published. It shows on your homepage when Homepage search is on in your theme editor.' : 'Published. Paste the line into your homepage, or share the link.') : 'Unpublished. The search box no longer shows on your homepage.'; }
         catch (err) { status.textContent = err.message; pub.disabled = false; }
       });
       const dl = h('button', { type: 'button', class: 'btn btn-ghost gl-sp-dl' }, 'Download how-to');
@@ -1696,11 +1714,12 @@ export function openGoLive(ctx, { tab = 'channels', channel = null, invoker = nu
           h('div', { class: 'gl-code-tools' }, copyButton(snippet, 'Copy', { what: 'Line copied', aria: 'Copy the line for your homepage', iconOnly: false }))),
         h('pre', { class: 'gl-sp-pre' }, h('code', { class: 'gl-mono' }, snippet)));
       const link = h('div', { class: 'gl-url gl-sp-url' }, h('code', { class: 'gl-mono gl-url-v' }, v.hostedUrl), copyButton(v.hostedUrl, 'Copy', { what: 'Link copied', aria: 'Copy the link to your page', iconOnly: true }));
+      const app = !!appBot();
       box.replaceChildren(...[
-        h('div', { class: 'gl-sp-pubrow' }, h('span', { class: `chip ${v.published ? 'green' : 'gray'} is-label` }, v.published ? 'Published' : 'Not published'), pub, dl),
-        h('h4', { class: 'gl-h4' }, 'Add to your homepage'),
-        h('p', { class: 'gl-note' }, 'Paste this one line into your homepage. The search box shows on top of your site; visitors close it with ×.'),
-        line,
+        h('div', { class: 'gl-sp-pubrow' }, h('span', { class: `chip ${v.published ? 'green' : 'gray'} is-label` }, v.published ? 'Published' : 'Not published'), pub, app ? null : dl),
+        h('h4', { class: 'gl-h4' }, app ? 'On your Shopify store' : 'Add to your homepage'),
+        h('p', { class: 'gl-note' }, app ? 'The KnowBot app shows the search box on your homepage when Homepage search is switched on under App embeds in your theme editor. Visitors close it with ×.' : 'Paste this one line into your homepage. The search box shows on top of your site; visitors close it with ×.'),
+        app ? null : line,
         v.published ? null : h('p', { class: 'gl-note' }, 'It shows on your homepage once you publish.'),
         (fr = frame()),
         h('h4', { class: 'gl-h4' }, 'Look and timing'),

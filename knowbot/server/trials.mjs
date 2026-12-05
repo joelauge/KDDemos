@@ -5555,6 +5555,16 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     return { host: String(i.host), lastSeenAt: i.lastSeenAt };
   }
   /** flags.installed for the owner (GET /trials/:id): {host, lastSeenAt}, or null (never seen, not seen for a week, launched). */
+  /**
+   * A bot made by the KnowBot app for Shopify (or billed through it): the Studio shows the app's own way onto the store
+   * (its theme app embed and pixel) instead of code to paste, and never offers its own checkout (App Store requirements
+   * 5.1.1 and 1.2.1). → { linked, shop } or null.
+   */
+  function shopifyAppOf(T) {
+    const s = T.flags?.shopify;
+    if (s?.via !== 'app' && T.flags?.billing?.via !== 'shopify') return null;
+    return { linked: !!(s?.shop && !s.unlinkedAt), shop: s?.shop || T.flags?.billing?.shop || null };
+  }
   function installedOf(T) {
     const i = T.flags.installed;
     if (!i || !i.host || T.converted || !(now() - (Date.parse(i.lastSeenAt) || 0) <= INSTALL_FRESH_MS)) return null;
@@ -6084,7 +6094,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
         await Promise.race([billing.confirmSoon(T), sleep(1500)]);
         const files = await filesOf(T, { maxAgeMs: 0 });
         return sendJson(res, 200, { trialId: T.id, expiresAt: new Date(T.expiresAt).toISOString(), spec: publicSpec(T), files, usage: usageOf(T, files), converted: T.converted,
-          convertedFiles: T.converted ? (T.convertedFiles ?? files.length) : null, email: T.email, kd: kdPublic(T), billing: billing.pub(T), installed: installedOf(T),
+          convertedFiles: T.converted ? (T.convertedFiles ?? files.length) : null, email: T.email, kd: kdPublic(T), billing: billing.pub(T), installed: installedOf(T), shopifyApp: shopifyAppOf(T),
           // where the bot was last seen answering on a website (launched or not; within a week), and the last Proof Run
           // the Studio (or an AI agent) reported: what an agent reads to confirm the bot is installed and tested
           seen: seenOf(T), proof: T.proofDone ? { at: new Date(T.proofDone.at).toISOString(), passed: T.proofDone.passed, total: T.proofDone.total, mini: !!T.proofDone.mini, partial: !!T.proofDone.partial } : null,
@@ -6438,6 +6448,9 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
         billing.confirmShopify(T).catch((e) => log(`[billing] Shopify launch for ${T.id}: ${e.message}`));
         return sendJson(res, 200, { url: `${originOf(req)}/?t=${T.id}&k=${encodeURIComponent(signRestore(T.id, T.expiresAt))}&launched=1#launched`, mode: 'shopify' });
       }
+      // a Shopify app bot whose app is gone (uninstalled, its plan ended): never charged here. It is paid for again
+      // through Shopify, by installing the app and choosing a plan (App Store requirement 1.2.1)
+      if (shopifyAppOf(T)) fail(409, 'billed_by_shopify', 'This bot was made with the KnowBot app for Shopify, so it is paid for through Shopify. Install the KnowBot app on your store again and choose a plan there.');
       const kdAccount = kdReady(T) ? T.kdLink.account : null;
       const email = String(body.email ?? T.email ?? T.kdLink?.email ?? '').trim();
       if (email && (email.length > 254 || !EMAIL_RE.test(email))) fail(400, 'bad_request', "That email address doesn't look right.", { field: 'email' });
@@ -6994,7 +7007,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     const seen = seenOf(T);
     const cfg = shopify.publicConfig();
     return { shopify: detected || !!mark || !!link, detected, marked: !!mark, shop, storefront: link?.storefront || mark?.shop || (detected ? hostOf(sl.url) : null) || shop, hosts,
-      app: { ...cfg, linked: !!link, pixel: !!link?.pixel },
+      app: { ...cfg, linked: !!link, pixel: !!link?.pixel, madeByApp: !!shopifyAppOf(T) },
       products: { count: Number(T.flags.storeProducts?.n) || 0, at: T.flags.storeProducts?.at || null },
       refreshing: T.refreshJob?.state === 'running' || T.storeJob?.state === 'running',
       seen: seen ? { host: seen.host, at: seen.lastSeenAt, match: hosts.includes(seen.host.toLowerCase()) } : null,
