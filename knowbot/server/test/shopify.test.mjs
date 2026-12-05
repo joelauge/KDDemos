@@ -802,6 +802,22 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
     assert.equal(s.embed.linkError, null);
   });
 
+  test('a reinstall whose uninstall webhook never arrived: opening the app home puts the metafields and pixel back', async () => {
+    const st = F.shop(SHOP);
+    const want = st.metafields['knowbot.bot_id'];
+    assert.ok(want && st.pixel, 'linked, with a pixel');
+    // Shopify removed the app's data on uninstall; the record still says both are there (no webhook came)
+    st.metafields = {}; st.pixel = null;
+    let r = await get('status', tok());
+    assert.equal(st.metafields['knowbot.bot_id'], undefined, 'status alone trusts its recent check');
+    r = await post('session', tok());
+    assert.equal(r.status, 200);
+    assert.equal(st.metafields['knowbot.bot_id'], want, 'written again on the app home\'s session');
+    assert.ok(st.pixel, 'pixel created again');
+    const s = await (await get('status', tok())).json();
+    assert.equal(s.embed.linked, true);
+  });
+
   test('ticked types are honoured by the Admin API import', async () => {
     const r = await post('import', tok(), { types: ['products', 'policies'] });
     assert.equal(r.status, 200);

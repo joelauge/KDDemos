@@ -606,10 +606,10 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
    * record and shown on the app home.
    */
   const metaChecked = new Map();
-  async function ensureMetafields(rec) {
+  async function ensureMetafields(rec, { force = false } = {}) {
     if (!rec.botId) return;
     const last = metaChecked.get(rec.shop) || 0;
-    const due = rec.metafieldError || rec.metafieldBot !== rec.botId || now() - last > 600000;
+    const due = force || rec.metafieldError || rec.metafieldBot !== rec.botId || now() - last > 600000;
     if (!due) return;
     metaChecked.set(rec.shop, now());
     try {
@@ -689,7 +689,13 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       await accessToken(rec, a.token);
       if (!rec.shopId || !rec.storefront) await shopDetails(rec, a.token);
       await checkPlan(rec);
-      if (rec.botId && rec.plan?.active && !(rec.pixelId && rec.pixelBot === rec.botId)) { try { await connectPixel(rec); } catch (e) { log(`[shopify] ${rec.shop}: pixel: ${e.message}`); } }
+      // Each app home load checks what the store holds instead of trusting this record: an uninstall whose webhook
+      // never arrived (the container asleep or being replaced) leaves the record saying the app's metafields and
+      // pixel are there after a reinstall, when Shopify removed both. Without them the theme embed prints nothing.
+      if (rec.botId) {
+        await ensureMetafields(rec, { force: true });
+        if (rec.plan?.active) { try { await connectPixel(rec); } catch (e) { log(`[shopify] ${rec.shop}: pixel: ${e.message}`); } }
+      }
       await checkPrivate(rec, { force: true });
       privateRuns.set(rec.shop, { at: now(), on: !!rec.private?.on });
       await state.put(rec);
