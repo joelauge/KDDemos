@@ -434,3 +434,20 @@ textarea:focus-visible, .kb-input:focus-visible, .kb-tab:focus-visible, .kb-link
 
 /* the plan check line under "Choose a plan": what Shopify reported (support detail) */
 .kb-fine { margin: 12px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+
+/* Folding sections: heading and one line always shown; "Show more" opens the rest */
+.kb-fold-head { cursor: pointer; margin-bottom: 0; }
+.kb-fold-head .kb-fold-sub { margin: 6px 0 0; }
+.kb-fold-bar { display: flex; margin: 10px 0 0; }
+.kb-fold-btn { display: inline-flex; align-items: center; gap: 6px; background: none; border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--accent-2); cursor: pointer; }
+.kb-fold-btn:hover { background: var(--accent-soft); }
+.kb-fold-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kb-fold-btn svg { transition: transform .15s ease; }
+.kb-fold-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+.kb-fold-body { margin-top: 16px; }
+.kb-fold-body > .kb-p { margin-bottom: 14px; }
+.kb-card > .kb-learn { margin-top: 14px; }
+.kb-inline-btn { padding: 0 2px; font-size: inherit; }
+/* Stats & Leads keeps the card's own heading: its view's title stays for screen readers only */
+#kb-stats-box .kb-stats-titles { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: -1px; padding: 0; border: 0; }
+@media (prefers-reduced-motion: reduce) { .kb-fold-btn svg { transition: none; } }

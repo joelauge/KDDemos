@@ -101,6 +101,7 @@
       <div>
         <span class="kb-eyebrow" id="kb-done-eyebrow">Done</span>
         <h2 id="kb-done-t">Your bot is ready</h2>
+        <p class="kb-p kb-fold-sub">What your bot learned from your store, and a map of what it knows.</p>
       </div>
       <span class="kb-chip is-done" id="kb-done-chip">Ready</span>
     </div>
@@ -110,7 +111,7 @@
       <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-done-cards">0</span><span class="kb-stat-l">product cards</span></div>
       <div class="kb-stat"><span class="kb-stat-n kb-mono" id="kb-done-fail">0</span><span class="kb-stat-l">not read</span></div>
     </div>
-    <div class="kb-learn" id="kb-learn" hidden>
+    <div class="kb-learn" id="kb-learn" hidden data-fold-keep>
       <div class="kb-learn-top">
         <b><span class="kb-pulse-dot" aria-hidden="true"></span><span id="kb-learn-t">Learning your store</span></b>
         <span class="kb-mono" id="kb-learn-n">0 / 0</span>
@@ -150,6 +151,7 @@
       <div>
         <span class="kb-eyebrow">Next · Before you go live</span>
         <h2 id="kb-qs-t">Check your bot against the questions shoppers ask most</h2>
+        <p class="kb-p kb-fold-sub">Test your bot on 100 common shopper questions and fill any gaps before you go live.</p>
       </div>
       <span class="kb-chip" id="kb-qs-chip" hidden></span>
     </div>
@@ -299,11 +301,29 @@
   </section>
 
   <!-- The KnowBot number: the Studio's own phone panel (studio/numbers.js), shown when phone numbers are on -->
-  <section class="kb-statskit kb-phone-home" id="kb-phone-home" hidden aria-label="Phone number"><p class="kb-p">Loading your phone number…</p></section>
+  <section class="kb-card" id="kb-phone-home" hidden aria-labelledby="kb-phone-t">
+    <div class="kb-card-head">
+      <span class="kb-eyebrow">Phone</span>
+      <h2 id="kb-phone-t">Your KnowBot phone number</h2>
+      <p class="kb-p">A number shoppers can call or text. Your bot answers from your store, and the costs show on your Shopify bill.</p>
+    </div>
+    <div class="kb-statskit kb-phone-home" id="kb-phone-box"><p class="kb-p">Loading your phone number…</p></div>
+  </section>
   <!-- Stats & Leads: the Studio's own report (studio/statsview.js), mounted here once the bot is built -->
-  <section class="kb-statskit kb-stats-home" id="kb-stats-home" hidden aria-labelledby="kb-stats-title"><p class="kb-p">Loading Stats &amp; Leads…</p></section>
+  <section class="kb-card" id="kb-stats-home" hidden aria-labelledby="kb-stats-home-t">
+    <div class="kb-card-head">
+      <span class="kb-eyebrow">Results</span>
+      <h2 id="kb-stats-home-t">Stats &amp; Leads</h2>
+      <p class="kb-p">What shoppers asked, who your bot talked to, what they clicked, and the sales that followed.</p>
+    </div>
+    <div class="kb-statskit kb-stats-home" id="kb-stats-box"><p class="kb-p">Loading Stats &amp; Leads…</p></div>
+  </section>
   <section class="kb-card" id="kb-status" hidden aria-labelledby="kb-status-t">
-    <h2 id="kb-status-t">Go live on your store</h2>
+    <div class="kb-card-head">
+      <span class="kb-eyebrow">Go live</span>
+      <h2 id="kb-status-t">Go live on your store</h2>
+      <p class="kb-p">The steps that put the chat on your store, and where to find more settings.</p>
+    </div>
     <ul class="kb-list" id="kb-list"></ul>
     <div class="kb-row">
       <button type="button" class="kb-btn kb-btn-2" id="kb-studio">More settings in KnowBot Studio</button>

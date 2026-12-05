@@ -62,6 +62,44 @@ const el = (tag, attrs = {}, ...kids) => {
   return n;
 };
 const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-phone-home', 'kb-stats-home', 'kb-status']) $(id).hidden = !ids.includes(id); };
+// Folding: each section of the home shows its heading and one line; "Show more" opens the rest. Each section's
+// open or closed state is remembered in this browser, and every section starts closed so the page stays short.
+const FOLDS = ['kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-phone-home', 'kb-stats-home', 'kb-status'];
+const CHEVRON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const foldSaved = (id) => { try { return localStorage.getItem(`kb-fold:${id}`); } catch { return null; } };
+function setFold(id, open, save = true) {
+  const btn = $(`${id}-fold`);
+  if (!btn) return;
+  $(id).classList.toggle('is-folded', !open);
+  $(`${id}-body`).hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+  btn.querySelector('.kb-fold-l').textContent = open ? 'Show less' : 'Show more';
+  if (save) try { localStorage.setItem(`kb-fold:${id}`, open ? '1' : '0'); } catch { /* storage off: this visit only */ }
+}
+/** Opens a section and brings it into view (a link elsewhere on the page that points into it). */
+function openFold(id) {
+  setFold(id, true);
+  $(id).scrollIntoView({ block: 'start', behavior: 'smooth' });
+  $(`${id}-fold`)?.focus({ preventScroll: true });
+}
+function foldSections() {
+  for (const id of FOLDS) {
+    const sec = $(id);
+    const head = sec.querySelector(':scope > .kb-card-head');
+    const body = el('div', { class: 'kb-fold-body', id: `${id}-body` });
+    for (const n of [...sec.children]) if (n !== head && !n.hasAttribute('data-fold-keep')) body.append(n);
+    const btn = el('button', { type: 'button', class: 'kb-fold-btn', id: `${id}-fold`, 'aria-controls': body.id, 'aria-expanded': 'false' },
+      el('span', { class: 'kb-fold-l', text: 'Show more' }), el('span', { class: 'kb-sr', text: `: ${head.querySelector('h2').textContent}` }));
+    btn.insertAdjacentHTML('beforeend', CHEVRON);
+    btn.addEventListener('click', () => setFold(id, btn.getAttribute('aria-expanded') !== 'true'));
+    // the heading area toggles too (a click that isn't on a link, button or field in it)
+    head.classList.add('kb-fold-head');
+    head.addEventListener('click', (ev) => { if (!ev.target.closest('a, button, input, select, textarea, summary, label')) btn.click(); });
+    sec.append(el('div', { class: 'kb-fold-bar' }, btn), body);
+    setFold(id, foldSaved(id) === '1', false);
+  }
+}
+foldSections();
 const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
 function bar(node, done, total) {
   const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
@@ -248,6 +286,7 @@ function renderLearning(imp, learning) {
 function item(label, done, text, action = null, todo = 'Needs setup', { doneText = 'Done', todoClass = 'is-todo', id = null, extra = null } = {}) {
   const small = el('small', { text });
   if (action?.href) small.append(' ', el('a', { href: action.href, target: action.target || '_top', text: action.text }));
+  else if (action?.onClick) { const b = el('button', { type: 'button', class: 'kb-link-btn kb-inline-btn', text: action.text }); b.addEventListener('click', action.onClick); small.append(' ', b); }
   return el('li', { class: 'kb-item', id }, el('span', {}, el('b', { text: label }), small, extra), el('span', { class: `kb-chip ${done ? 'is-done' : todoClass}`, text: done ? doneText : todo }));
 }
 // the theme onboarding video (listing/make-onboarding.mjs): choose the theme, turn the app embed on and off, where it
@@ -272,7 +311,7 @@ function phoneItem(p) {
       : `${n.display} answers texts and calls. ${usd(n.spentCents)} of your ${usd(n.limitCents)} monthly limit used.`;
     return item('Phone number', !n.paused && !n.out, text, null, n.out ? 'Limit reached' : 'Paused', { doneText: 'On' });
   }
-  if (p.ready) return item('Phone number', false, 'Your plan includes a phone number. Pick it under "Get your KnowBot number" above.', null, 'Optional', { todoClass: 'is-private' });
+  if (p.ready) return item('Phone number', false, 'Your plan includes a phone number.', { text: 'Pick your number', onClick: () => openFold('kb-phone-home') }, 'Optional', { todoClass: 'is-private' });
   if (p.reason === 'switching') {
     const on = p.cycleEnd ? new Date(p.cycleEnd).toLocaleDateString(undefined, { month: 'long', day: 'numeric' }) : null;
     return item('Phone number', false, on ? `Your switch to KnowBot + Phone is scheduled for ${on}, when your current billing cycle ends. Phone numbers open then.` : p.message, null, 'Scheduled', { todoClass: 'is-private' });
@@ -392,7 +431,7 @@ async function phoneLoad(s) {
   if (phone && phone !== 'loading' && key === phoneKey) return;
   if (phone === 'loading') return;
   const was = phone; phone = 'loading'; phoneKey = key;
-  const box = $('kb-phone-home');
+  const box = $('kb-phone-box');
   try {
     const [mod] = await Promise.all([import('./studio/numbers.js'), loadCss('./studio/statskit.css'), loadCss('./studio/golive.css')]);
     was?.destroy?.();
@@ -407,7 +446,7 @@ async function phoneLoad(s) {
 async function statsLoad(s) {
   if (stats) return;
   stats = 'loading';
-  const box = $('kb-stats-home');
+  const box = $('kb-stats-box');
   try {
     const mod = await import('./studio/statsview.js');
     await Promise.all([mod.ensureCss(), loadCss('./studio/statskit.css')]);
