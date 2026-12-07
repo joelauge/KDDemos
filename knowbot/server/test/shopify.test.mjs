@@ -338,7 +338,7 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
       assert.equal(await studio().shopify.leadToCustomer(SHOP, { type: 'email', value: 'sam@example.com', channel: 'web', question: 'Can you email me the Trail Pro specs?', name: 'Sam' }), 'created');
       const c = st.customers.find((x) => x.email === 'sam@example.com');
       assert.deepEqual(c.tags, ['KnowBot lead']);
-      assert.equal(c.firstName, 'Sam');
+      assert.equal(c.firstName, undefined, 'never a name: only the address the shopper gave');
       assert.match(c.note, /^From KnowBot \(web\)\. Asked: Can you email me the Trail Pro specs\?$/);
       assert.equal(c.emailMarketingConsent, undefined, 'asking for one answer is not consent to marketing');
       // the same shopper again: only tagged, never a duplicate

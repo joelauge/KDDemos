@@ -1266,8 +1266,9 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       return 'tagged';
     }
     const asked = String(lead.question || '').replace(/\s+/g, ' ').trim().slice(0, 300);
-    const input = { [type]: value, tags: [LEAD_TAG], note: `From KnowBot (${String(lead.channel || 'web')})${asked ? `. Asked: ${asked}` : ''}`.slice(0, 500),
-      ...(lead.name ? { firstName: String(lead.name).slice(0, 80) } : {}) };
+    // only the one address the shopper gave (email OR phone): never a name or an address, so the app needs no protected
+    // customer fields beyond Email and Phone (Shopify protected customer data, level 2)
+    const input = { [type]: value, tags: [LEAD_TAG], note: `From KnowBot (${String(lead.channel || 'web')})${asked ? `. Asked: ${asked}` : ''}`.slice(0, 500) };
     const c = await admin(rec, 'mutation ($input: CustomerInput!) { customerCreate(input: $input) { customer { id } userErrors { field message } } }', { input });
     if (c?.customerCreate?.userErrors?.length) throw new Error(`customerCreate: ${String(c.customerCreate.userErrors[0].message).slice(0, 120)}`);
     return 'created';
