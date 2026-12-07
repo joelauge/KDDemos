@@ -430,6 +430,8 @@ textarea:focus-visible, .kb-input:focus-visible, .kb-tab:focus-visible, .kb-link
 .kb-fold-body > .kb-p { margin-bottom: 14px; }
 .kb-card > .kb-learn { margin-top: 14px; }
 .kb-inline-btn { padding: 0 2px; font-size: inherit; }
+/* App Bridge draws the save bar in the admin itself: its element never shows inside the page */
+ui-save-bar { display: none; }
 /* the KnowDrive account card: the keep code is the one thing to keep */
 .kb-kd-form .kb-label { display: block; font-weight: 550; margin: 0 0 6px; }
 .kb-field-err { margin: 6px 0 0; color: var(--bad); font-size: 13px; }
