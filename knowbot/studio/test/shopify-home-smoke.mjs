@@ -87,8 +87,12 @@ const photo = (r) => r.fulfill({ status: 200, contentType: 'image/svg+xml',
   body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120"><rect width="160" height="120" fill="#e8f1ee"/><g fill="none" stroke="#0f766e" stroke-width="5"><circle cx="48" cy="80" r="22"/><circle cx="112" cy="80" r="22"/><path d="M48 80l22-34h28l14 34M70 46l12 34"/></g></svg>' });
 let browser, dev;
 const contexts = [];
-async function open(shop, { theme = 'light', viewport = DESKTOP, stay = false, wait = true } = {}) {
+// The app home folds each section to its heading (app.js FOLDS) and remembers each one per browser. The checks read
+// every section's content, so they open as a merchant who opened them all once; `folded: true` is a first visit.
+const FOLDS = ['kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-phone-home', 'kb-stats-home', 'kb-kd', 'kb-status'];
+async function open(shop, { theme = 'light', viewport = DESKTOP, stay = false, wait = true, folded = false } = {}) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 2, colorScheme: theme });
+  if (!folded) await context.addInitScript((ids) => { try { for (const id of ids) localStorage.setItem(`kb-fold:${id}`, '1'); } catch { /* */ } }, FOLDS);
   contexts.push(context);
   const page = await context.newPage();
   const errors = watchErrors(page, { allow: [/admin\.shopify\.com|myshopify\.com|cdn\.shopify\.com|lumen-bikes\.example/] });
@@ -115,7 +119,10 @@ async function axe(page, label) {
 async function hygiene(page, label) {
   const body = await page.evaluate(() => document.body.innerText);
   check(`no em dashes (${label})`, !/—/.test(body));
-  check(`no generic Studio steps: no website address, embed code, checkout (${label})`, !/paste|your website address|embed code|checkout|Stripe|enter a (store|site) url/i.test(body), (body.match(/paste|website address|embed code|checkout|Stripe/i) || [])[0]);
+  // the setup steps only: Stats & Leads (#kb-stats-home) is the Studio's shared report, whose "Checkout links sent"
+  // counts are a report, not a step
+  const steps = await page.evaluate(() => { const c = document.body.cloneNode(true); c.querySelector('#kb-stats-home')?.remove(); document.body.append(c); c.hidden = false; const t = c.innerText; c.remove(); return t; });
+  check(`no generic Studio steps: no website address, embed code, checkout (${label})`, !/paste|your website address|embed code|checkout|Stripe|enter a (store|site) url/i.test(steps), (steps.match(/[^\n]{0,60}(paste|website address|embed code|checkout|Stripe)[^\n]{0,60}/i) || [])[0]);
   const vendors = (body.match(/\b(Polaris|Google|Anthropic|Claude|OpenAI|Stripe|Twilio)\b/g) || []);
   check(`no vendor names beyond Shopify (${label})`, !vendors.length, vendors.join(', '));
 }
@@ -272,7 +279,7 @@ try {
     check('the legend: ingested items per type', d.legend.length >= 3 && d.legend.some((l) => /^Products\d+$/.test(l)) && !d.legend.some((l) => /\D0$/.test(l)), d.legend.join(' | '));
     check('Try your bot: questions about the store\'s own products and policies, and an off-topic test', d.sugs.some((s) => /Trail Pro|Commuter|E-City|Kids|Gravel/.test(s)) && d.sugs.some((s) => /return policy/.test(s)) && d.sugs.some((s) => /^Off-topic test/.test(s)), d.sugs.join(' | '));
     check('every item imported: as many as step 1 counted', Number(d.read) === 18, d.read);
-    check('Go live: the store\'s state, theme, plan and billing, sale tracking, your bot', d.steps.length === 5 && /Turn on in your theme/.test(d.steps[1]) && /Chat and search/.test(d.steps[1]) && /Plan and billing.*Pro, \$649 per month, free trial until .*Billed through Shopify/.test(d.steps[2]) && /Sale tracking.*Done/.test(d.steps[3]), d.steps.join(' | '));
+    check('Go live: the store\'s state, theme, plan and billing, phone number, sale tracking, your bot', d.steps.length === 6 && /Turn on in your theme/.test(d.steps[1]) && /Chat and search/.test(d.steps[1]) && /Plan and billing.*Pro, \$649 per month, free trial until .*Billed through Shopify/.test(d.steps[2]) && /^Phone number .*Optional$/.test(d.steps[3]) && /Sale tracking.*Done/.test(d.steps[4]) && /^Your bot /.test(d.steps[5]), d.steps.map((x) => x.slice(0, 40)).join(' | '));
     check('"Waiting for your store to open", Private', /^Waiting for your store to open Your bot goes live when you remove the password\. Private$/.test(d.steps[0]), d.steps[0]);
     check('no password banner and no Check again on the normal path', !(await visible(A.page, '#kb-locked')));
     check('the theme editor deep link (app embed on)', d.links.some((h) => /lumen-bikes\.myshopify\.com\/admin\/themes\/current\/editor\?context=apps.*activateAppId=/.test(h)), d.links.join(' '));
@@ -282,6 +289,15 @@ try {
       await A.page.evaluate(() => { const d = document.querySelector('#kb-list .kb-howto'); if (d) d.open = false; });
     }
     check('Manage plan: Shopify\'s plan page', d.links.some((h) => /admin\.shopify\.com\/store\/lumen-bikes\/charges\/knowbot\/pricing_plans/.test(h)));
+    {
+      // a first visit: done sections show their heading and Show more; Go live opens by itself while there is still
+      // something to do there (here: the store is private and the embed is off)
+      const F1 = await open(SHOP, { folded: true });
+      const f = await F1.page.evaluate((ids) => ids.filter((id) => !document.getElementById(id).hidden).map((id) => ({ id, open: !document.getElementById(`${id}-body`)?.hidden, btn: document.getElementById(`${id}-fold`)?.getAttribute('aria-expanded') })), FOLDS);
+      const opened = f.filter((x) => x.open).map((x) => x.id).sort().join(',');
+      check('a first visit: finished sections folded (Show more), Go live open', f.length >= 5 && f.every((x) => x.open === (x.btn === 'true')) && /kb-status/.test(opened) && ['kb-done', 'kb-try', 'kb-look'].every((id) => f.some((x) => x.id === id && !x.open)), `open: ${opened}`);
+      await F1.context.close();
+    }
     await hygiene(A.page, 'done');
     await axe(A.page, 'done, light');
     await shot(A.page, '3-done-desktop');
