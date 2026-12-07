@@ -1173,6 +1173,28 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
         if (!STATS_SUBS.has(what) || !(await bots.stats(rec.botId, what, req, res, url, m, p))) fail(404, 'not_found', `no such endpoint ${p}`);
         return;
       }
+      // the merchant's KnowDrive account, made inside the app (KnowDrive's agent onboarding; Built for Shopify 3.1.3):
+      // GET kd → where it stands (+ the shop's email to suggest); POST kd {email} → make it; POST kd/claimed → reminder off
+      if (sub === 'kd' || sub === 'kd/claimed') {
+        const a = authed(req);
+        limitHit(`kd ${a.shop}`, 30, 60000);
+        const rec = await botOf(a);
+        if (sub === 'kd' && m === 'GET') {
+          const info = await bots.kdInfo(rec.botId);
+          let suggest = null;
+          if (info?.state === 'none') { try { suggest = (await admin(rec, '{ shop { email } }'))?.shop?.email || null; } catch { /* typed by the merchant */ } }
+          return json(200, { ...info, suggestEmail: suggest });
+        }
+        if (sub === 'kd' && m === 'POST') {
+          limitHit(`kdstart ${a.shop}`, 5, 600000, 'Too many tries. Try again in a few minutes.');
+          const body = await bodyOf(req);
+          // the Studio's refusal (account_exists, sandbox_pending, bad_request …) keeps its code for the app home
+          try { return json(200, await bots.kdStart(rec.botId, { email: String(body?.email || '').trim() })); }
+          catch (e) { if (e?.code && Number(e?.status) >= 400 && Number(e.status) < 500) fail(Number(e.status), e.code, e.message, e.extra || {}); throw e; }
+        }
+        if (sub === 'kd/claimed' && m === 'POST') return json(200, await bots.kdClaimed(rec.botId));
+        fail(405, 'not_found', `method ${m} not allowed`);
+      }
       // the shop's KnowBot number (the "KnowBot + Phone" plan), managed here: its state, a search, adding it, its monthly limit
       if (sub === 'number' || sub.startsWith('number/')) {
         const a = authed(req);

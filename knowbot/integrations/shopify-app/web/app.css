@@ -430,6 +430,14 @@ textarea:focus-visible, .kb-input:focus-visible, .kb-tab:focus-visible, .kb-link
 .kb-fold-body > .kb-p { margin-bottom: 14px; }
 .kb-card > .kb-learn { margin-top: 14px; }
 .kb-inline-btn { padding: 0 2px; font-size: inherit; }
+/* the KnowDrive account card: the keep code is the one thing to keep */
+.kb-kd-form .kb-label { display: block; font-weight: 550; margin: 0 0 6px; }
+.kb-field-err { margin: 6px 0 0; color: var(--bad); font-size: 13px; }
+.kb-kd-keep { display: grid; gap: 10px; }
+.kb-kd-code { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); }
+.kb-kd-code code { font-size: 18px; font-weight: 650; letter-spacing: .06em; color: var(--strong); user-select: all; }
+.kb-kd-steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.kb-kd-keep > .kb-btn { justify-self: start; }
 /* Stats & Leads keeps the card's own heading: its view's title stays for screen readers only */
 #kb-stats-box .kb-stats-titles { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: -1px; padding: 0; border: 0; }
 @media (prefers-reduced-motion: reduce) { .kb-fold-btn svg { transition: none; } }

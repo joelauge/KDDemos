@@ -6756,6 +6756,51 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       return { name: botName(T), launched: !!T.converted, products: Number(T.flags.storeProducts?.n) || 0, seenHost: seenOf(T)?.host || null, paused: billing.paused(T.flags),
         number: numbers.shopifyInfo(T) };
     },
+    /**
+     * The merchant's KnowDrive account, made inside the app (KnowDrive's agent onboarding): GET → where it stands;
+     * start({ email }) → KnowDrive makes a free account and store for that email, the bot's files are copied there,
+     * and a paid bot launches. The keep code is returned to the app home (its owner) until the account is claimed:
+     * typed when claiming, it keeps KnowBot's key working (Built for Shopify 3.1.3: no separate sign-up).
+     */
+    async kdInfo(id) {
+      const T = await liveBot(id);
+      if (!T) return null;
+      const L = T.kdLink;
+      if (!L) return { state: 'none', available: !!kdAcct };
+      const claim = L.claim || null;
+      const pending = L.kind === 'agent' && claim && !L.claimedAt && (!claim.expiresAt || Date.parse(claim.expiresAt) > now());
+      return { state: L.status === 'reconnect' ? 'reconnect' : L.kind === 'agent' ? (pending ? 'claim' : 'ready') : 'linked', available: true, email: L.email || null,
+        moving: T.kdMove?.state === 'moving', moved: !!L.moved, live: !!L.home,
+        ...(pending ? { claim: { sentTo: claim.sentTo || L.email || null, expiresAt: claim.expiresAt || null, how: claim.how || null, why: claim.why || null, keepCode: kdAcct.keepCodeOf(claim) } } : {}) };
+    },
+    async kdStart(id, { email } = {}) {
+      const T = await liveBot(id);
+      if (!T) fail(404, 'no_bot', 'Build your bot first.');
+      if (!kdAcct) fail(404, 'kd_off', 'KnowDrive accounts are not available on this server.');
+      if (T.kdLink && T.kdLink.status !== 'reconnect') return this.kdInfo(id);
+      let r;
+      try { r = await kdAcct.startAgent({ ownerEmail: email, label: `KnowBot for ${String(T.flags.shopify?.shop || botName(T)).slice(0, 60)}` }); }
+      catch (e) { if (e instanceof KdError) fail(e.status || 502, e.code, e.message, e.expiresAt ? { expiresAt: e.expiresAt } : {}); throw e; }
+      T.kdLink = { ...r.link, claim: r.claim, root: `KnowBot/${slugify(botName(T)) || 'bot'}-${T.id.slice(-6)}/`, moved: false, home: false, linkedBy: 'shopify-app' };
+      kdClients.delete(T.id); kdAcct.forget(T.id);
+      if (!T.email) T.email = r.link.email;
+      await flushSpec(T);
+      log(`[kd] ${T.id}: KnowDrive account made in the Shopify app (agent onboarding), store ${r.link.store}`);
+      // the bot's own files go to the new store; a paid bot launches when the copy is done (kdMoveRun → kdLaunchIfPaid)
+      const st = await kdStatus(T);
+      if (st.movable) kdMove(T);
+      else { T.kdMove = { state: 'done', total: 0, items: {}, startedAt: new Date(now()).toISOString(), finishedAt: new Date(now()).toISOString() }; T.kdLink.moved = true; await flushSpec(T); kdLaunchIfPaid(T); }
+      pushEvent(T, 'kd', kdPublic(T));
+      return this.kdInfo(id);
+    },
+    /** The merchant says they claimed the account with the keep code: the reminder goes (a 401 later still flags it). */
+    async kdClaimed(id) {
+      const T = await liveBot(id);
+      if (!T?.kdLink || T.kdLink.kind !== 'agent') return this.kdInfo(id);
+      T.kdLink.claimedAt = new Date(now()).toISOString();
+      await flushSpec(T);
+      return this.kdInfo(id);
+    },
     async link(id, patch = {}) {
       const T = await liveBot(id);
       if (!T) return;

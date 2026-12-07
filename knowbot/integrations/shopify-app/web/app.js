@@ -61,12 +61,12 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const k of kids) if (k != null) n.append(k);
   return n;
 };
-const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-phone-home', 'kb-stats-home', 'kb-status']) $(id).hidden = !ids.includes(id); };
+const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-phone-home', 'kb-stats-home', 'kb-kd', 'kb-status']) $(id).hidden = !ids.includes(id); };
 // Folding: each section of the home shows its heading and one line; "Show more" opens the rest. Each section's
 // open or closed state is remembered in this browser once the merchant toggles it. Until then a setup step that is
 // not done yet (Go live, the questions check) starts OPEN, so onboarding is never hidden (Built for Shopify 4.2.2),
 // and a finished one folds away by itself; the rest start closed so the page stays short.
-const FOLDS = ['kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-phone-home', 'kb-stats-home', 'kb-status'];
+const FOLDS = ['kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-phone-home', 'kb-stats-home', 'kb-kd', 'kb-status'];
 const CHEVRON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const foldSaved = (id) => { try { return localStorage.getItem(`kb-fold:${id}`); } catch { return null; } };
 function setFold(id, open, save = true) {
@@ -372,7 +372,8 @@ function renderStatus(s) {
     // a phone number for texts and calls: the "KnowBot + Phone" plan (no free trial, so choosing it skips the trial)
     s.phone ? phoneItem(s.phone) : null,
     item('Sale tracking', !!s.pixel?.connected, s.pixel?.connected ? 'Connected. Orders after a chat are counted automatically.' : 'Not connected yet. Open this page again in a minute.'),
-    item('Your bot', !!s.bot?.launched, s.bot?.launched ? `${s.bot.name} is live.` : `${s.bot?.name || 'Your bot'} is built. Finish going live in KnowBot Studio: it asks you to choose where your files live.`, null, 'Next'),
+    item('Your bot', !!s.bot?.launched, s.bot?.launched ? `${s.bot.name} is live.` : `${s.bot?.name || 'Your bot'} is built. It goes live once its files are in your KnowDrive account.`,
+      s.bot?.launched ? null : { text: 'Set up your account', onClick: () => openFold('kb-kd') }, 'Next'),
   ].filter(Boolean));
 }
 function stopPolling() { clearTimeout(timer); timer = null; clearInterval(tick); tick = null; }
@@ -417,7 +418,8 @@ function render(s) {
     return;
   }
   // done: keep the numbers fresh while the last items are still learning
-  show(['kb-done', 'kb-try', 'kb-qs', 'kb-look', ...(s.phone ? ['kb-phone-home'] : []), 'kb-stats-home', 'kb-status']);
+  show(['kb-done', 'kb-try', 'kb-qs', 'kb-look', ...(s.phone ? ['kb-phone-home'] : []), 'kb-stats-home', 'kb-kd', 'kb-status']);
+  kdLoad();
   renderDone(s);
   if (s.phone) phoneLoad(s); else if (phone) { phone.destroy?.(); phone = null; }
   if (!stats) statsLoad(s);
@@ -509,6 +511,69 @@ function poll(ms) {
     catch (e) { if (e.code === 'rate_limited') poll(ms * 2); else { say("Couldn't refresh the progress. It keeps going; reload the page to check.", true); poll(ms * 2); } }
   }, ms);
 }
+
+// ---------------------------------------------------------------- your KnowDrive account (made here)
+// KnowDrive's agent onboarding: KnowBot asks KnowDrive for a free account for the merchant's email; KnowDrive emails a
+// claim link. The KEEP CODE shown here is what keeps the bot working: typed when claiming, KnowBot's key survives.
+// Shown (with Copy) until the merchant says they claimed the account, or the claim window ends.
+let kd = null, kdLoading = false;
+let kdAt = 0;
+async function kdLoad() {
+  // read once, then again only while files are being copied (every 10 s): the status poll runs every 2 s
+  if (kdLoading || (kd && !kd.moving) || Date.now() - kdAt < 10000) return;
+  kdAt = Date.now();
+  kdLoading = true;
+  try { kdPaint(await call('kd', { method: 'GET' })); } catch { /* the card keeps its last state */ } finally { kdLoading = false; }
+}
+function kdPaint(v) {
+  kd = v || { state: 'none' };
+  const st = kd.state;
+  $('kb-kd-form').hidden = st !== 'none';
+  $('kb-kd-keep').hidden = st !== 'claim';
+  const note = $('kb-kd-state');
+  note.hidden = st === 'none' || st === 'claim';
+  if (st === 'none') {
+    $('kb-kd-sub').textContent = "Your bot's files live in a free KnowDrive account that you own. Create it here: it takes a moment.";
+    if (!$('kb-kd-email').value && kd.suggestEmail) $('kb-kd-email').value = kd.suggestEmail;
+  } else if (st === 'claim') {
+    $('kb-kd-sub').textContent = kd.moving ? 'Your account is ready. Your bot\'s files are being copied into it.' : 'Your account is ready, and your bot\'s files are in it.';
+    $('kb-kd-code').textContent = kd.claim?.keepCode || '';
+    $('kb-kd-to').textContent = kd.claim?.sentTo || kd.email || 'you';
+    $('kb-kd-by').textContent = kd.claim?.expiresAt ? ` by ${shortDate(kd.claim.expiresAt)}` : '';
+  } else if (st === 'reconnect') {
+    $('kb-kd-sub').textContent = 'KnowBot can no longer reach your bot\'s files.';
+    note.textContent = 'This happens when the account is claimed without the keep code. Open KnowBot Studio (More settings, under Go live) to connect your KnowDrive account again.';
+  } else {
+    $('kb-kd-sub').textContent = `Your bot's files are in your KnowDrive account${kd.email ? ` (${kd.email})` : ''}.`;
+    note.textContent = kd.moving ? 'Copying your bot\'s files into it…' : 'You own them there, and they stay yours.';
+  }
+  foldAuto('kb-kd', st === 'none' || st === 'claim' || st === 'reconnect');
+}
+function kdError(msg) {
+  const e = $('kb-kd-err');
+  e.textContent = msg || ''; e.hidden = !msg;
+  $('kb-kd-email').setAttribute('aria-invalid', String(!!msg));
+}
+$('kb-kd-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const email = $('kb-kd-email').value.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { kdError('Enter an email address, like you@yourstore.com.'); $('kb-kd-email').focus(); return; }
+  kdError('');
+  const btn = $('kb-kd-go');
+  btn.disabled = true; btn.textContent = 'Creating your account…';
+  try { kdPaint(await call('kd', { body: { email } })); announce('Your KnowDrive account is ready. Save your keep code.'); $('kb-kd-code').focus?.(); }
+  catch (e) { kdError(e.message || "Couldn't create the account. Try again in a minute."); $('kb-kd-email').focus(); }
+  finally { btn.disabled = false; btn.textContent = 'Create my free account'; }
+});
+$('kb-kd-email').addEventListener('input', () => { if (!$('kb-kd-err').hidden) kdError(''); });
+$('kb-kd-copy').addEventListener('click', async () => {
+  const code = kd?.claim?.keepCode || '';
+  try { await navigator.clipboard.writeText(code); $('kb-kd-copy').textContent = 'Copied'; announce('Keep code copied.'); setTimeout(() => { $('kb-kd-copy').textContent = 'Copy code'; }, 2000); }
+  catch { const r = document.createRange(); r.selectNodeContents($('kb-kd-code')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); announce('Keep code selected. Copy it with your keyboard.'); }
+});
+$('kb-kd-done').addEventListener('click', async () => {
+  try { kdPaint(await call('kd/claimed', { body: {} })); announce('Thanks. Your account is claimed.'); } catch { /* stays as it is */ }
+});
 
 // ---------------------------------------------------------------- Try your bot
 /** An answer's text: [label](https://…) → a link (http and https only), **bold** markers dropped; nothing else is HTML. */

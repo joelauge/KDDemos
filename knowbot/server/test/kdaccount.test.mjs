@@ -122,6 +122,26 @@ describe('kdaccount.mjs: PKCE, state, sealing, refresh', () => {
     assert.notEqual(pkcePair().verifier, verifier);
   });
 
+  test('agent onboarding: an account made for an email, its key and keep code sealed, the key used as the bearer', async () => {
+    const A = createKdAccount({ env: { KNOWBOT_KD_AUTH_URL: kd.url }, secret: 's1' });
+    const r = await A.startAgent({ ownerEmail: 'Owner@Shop.example', label: 'KnowBot for shop.example' });
+    assert.equal(r.link.kind, 'agent');
+    assert.equal(r.link.email, 'owner@shop.example');
+    assert.match(r.link.store, /^vs_agent_/);
+    assert.ok(r.link.storeChosenAt, 'the new store is the bot\'s store: nothing to choose');
+    const row = kd.auth.agentSignups.at(-1);
+    assert.ok(!JSON.stringify(r).includes(row.apiKey), 'the key is sealed, never kept in clear');
+    assert.ok(!JSON.stringify(r).includes(row.keepCode), 'so is the keep code');
+    assert.equal(await A.accessFor('t1', r.link), row.apiKey, 'the key is the bearer');
+    assert.equal(A.keepCodeOf(r.claim), row.keepCode, 'the keep code opens for its owner');
+    assert.equal(r.claim.sentTo, 'owner@shop.example');
+    assert.ok(Date.parse(r.claim.expiresAt) > Date.now());
+    assert.equal(await A.revoke(r.link), false, 'nothing to revoke for an agent key');
+    // the same email again: KnowDrive says it is waiting to be claimed
+    await assert.rejects(A.startAgent({ ownerEmail: 'owner@shop.example' }), (e) => e.code === 'sandbox_pending' && e.status === 409);
+    await assert.rejects(A.startAgent({ ownerEmail: 'not an email' }), (e) => e.code === 'bad_request');
+  });
+
   test('state: sealed (no verifier in the URL), bound to the trial, tamper-proof, single use, expires', async () => {
     let clock = Date.now();
     const A = createKdAccount({ env: { KNOWBOT_KD_AUTH_URL: kd.url }, secret: 's1', now: () => clock });

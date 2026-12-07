@@ -349,6 +349,11 @@ export function createKdAccount(o = {}) {
    */
   async function accessFor(key, link, { force = false, onRotate } = {}) {
     if (!link?.sealed) throw new KdError('reconnect', 'KnowDrive is not connected', 401);
+    // an account KnowDrive made for the merchant (agent onboarding, startAgent): its API key is the bearer, with no
+    // refresh. KnowDrive revokes it if the owner claims the account without the keep code → 401 → reconnect.
+    if (link.kind === 'agent') {
+      try { return openKey(link.sealed, tokenKey); } catch { throw new KdError('reconnect', 'The saved KnowDrive key cannot be read (the server secret changed)', 401); }
+    }
     const c = cache.get(key);
     if (!force && c && c.exp - REFRESH_MARGIN_MS > now()) return c.token;
     if (!inflight.has(key)) {
@@ -372,7 +377,7 @@ export function createKdAccount(o = {}) {
 
   /** Revokes the refresh token where KnowDrive advertises a revocation endpoint (RFC 7009); best effort. */
   async function revoke(link) {
-    if (!link?.sealed) return false;
+    if (!link?.sealed || link.kind === 'agent') return false;
     try {
       const md = await metadata();
       if (!md.revocation_endpoint) return false;
@@ -423,5 +428,41 @@ export function createKdAccount(o = {}) {
     }
   }
 
-  return { authBase, apiBase, required, scope, metadata, clientFor, start, finish, peekState, discover, stores, accessFor, prime, forget, revoke, client, bearerHash };
+  // ------------------------------------------------------------------ agent onboarding (no sign-up page)
+  /**
+   * KnowDrive's agent onboarding (POST /invite/v1/agent, public): KnowDrive makes a free account and store for
+   * ownerEmail and emails the owner a link to claim it. KnowBot gets the store's API key (shown once: sealed here at
+   * once) and a KEEP CODE: the owner types it when claiming so KnowBot's key keeps working; without it the claim revokes
+   * the key and the bot stops answering. Unclaimed, the account expires at claim.expiresAt.
+   * → { link, claim } with the key and the keep code sealed. Errors: KdError account_exists | sandbox_pending (409),
+   * rate_limited (429), bad_request (400), upstream (502/503).
+   */
+  async function startAgent({ ownerEmail, label = 'KnowBot' }) {
+    const email = String(ownerEmail || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new KdError('bad_request', "That email address doesn't look right.", 400);
+    let r, j;
+    try {
+      r = await doFetch(`${authBase}/invite/v1/agent`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ owner_email: email, agent_label: String(label).slice(0, 80) }), signal: AbortSignal.timeout(30000) });
+      j = await r.json().catch(() => null);
+    } catch (e) { throw new KdError('upstream', `KnowDrive did not answer (${e.name === 'TimeoutError' ? 'timed out' : 'network'}).`); }
+    if (r.status === 409) {
+      const code = j?.error === 'sandbox_pending' ? 'sandbox_pending' : 'account_exists';
+      throw Object.assign(new KdError(code, code === 'sandbox_pending' ? 'A KnowDrive account for this email is already waiting to be claimed. Claim it from the email KnowDrive sent, or use another email.' : 'This email already has a KnowDrive account. Use another email, or connect that account in KnowBot Studio.', 409), { expiresAt: j?.expires_at || null });
+    }
+    if (r.status === 429) throw new KdError('rate_limited', 'KnowDrive was asked for this email a moment ago. Try again in a few minutes.', 429);
+    if (r.status === 400) throw new KdError('bad_request', String(j?.fix || "KnowDrive didn't accept that email address.").slice(0, 200), 400);
+    if (!r.ok || !j?.api_key || !j?.store_id) throw new KdError('upstream', `KnowDrive couldn't create the account just now (HTTP ${r.status}). Try again in a few minutes.`);
+    const c = j.claim || {};
+    const at = new Date(now()).toISOString();
+    return {
+      link: { kind: 'agent', status: 'linked', sealed: sealKey(String(j.api_key), tokenKey), keyId: j.key_id || null, account: String(j.store_id), email: String(j.owner_email || email),
+        store: String(j.store_id), storeName: 'KnowBot', storeChosenAt: at, storeOwnership: 'owned', apiBase, linkedAt: at },
+      claim: { sentTo: String(c.sent_to || email), expiresAt: c.expires_at || j.sandbox?.expires_at || null, how: c.how ? String(c.how).slice(0, 400) : null,
+        why: c.keep_code_why ? String(c.keep_code_why).slice(0, 400) : null, keepSealed: c.keep_code ? sealKey(String(c.keep_code), tokenKey) : null },
+    };
+  }
+  /** The keep code of an agent account, opened for its owner (the Shopify app home shows it until the account is claimed). */
+  function keepCodeOf(claim) { try { return claim?.keepSealed ? openKey(claim.keepSealed, tokenKey) : null; } catch { return null; } }
+
+  return { authBase, apiBase, required, scope, metadata, startAgent, keepCodeOf, clientFor, start, finish, peekState, discover, stores, accessFor, prime, forget, revoke, client, bearerHash };
 }

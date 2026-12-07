@@ -1,6 +1,7 @@
 // The KnowBot Shopify app (server/shopify.mjs and its Studio side in server/trials.mjs, server/billing.mjs,
 // server/leads.mjs). Fakes only: a fake Shopify (server/test/fake-shopify.mjs), the fake knowDrive and a local
 // Shopify-shaped storefront. Never calls Shopify.
+import { KdError } from '../kdaccount.mjs';
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -398,7 +399,14 @@ describe('Shopify app with KnowDrive accounts required (the production rule)', (
     F = await startFakeShopify({ clientId: CID, clientSecret: SECRET });
     store = await fakeShop();
     // a KnowDrive account step that is required and not done: the bot is paid for but cannot launch yet
-    S = await boot({ env: F.env(), studio: { kdAccount: { required: true, client: () => null, forget: () => {}, prime: () => {} },
+    // KnowDrive's agent onboarding, stubbed: the account it makes for an email, its key and keep code (sealed upstream)
+    const agent = { startAgent: async ({ ownerEmail }) => {
+      if (/taken@/.test(ownerEmail)) throw Object.assign(new KdError('account_exists', 'This email already has a KnowDrive account.', 409));
+      const at = new Date().toISOString();
+      return { link: { kind: 'agent', status: 'linked', sealed: 'sealed-key', account: 'vs_agent_1', email: ownerEmail, store: 'vs_agent_1', storeName: 'KnowBot', storeChosenAt: at, storeOwnership: 'owned', linkedAt: at },
+        claim: { sentTo: ownerEmail, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(), how: 'Open the email.', why: 'Keeps the key.', keepSealed: 'sealed-keep' } };
+    }, keepCodeOf: (c) => (c?.keepSealed === 'sealed-keep' ? 'KEEP-123456' : null) };
+    S = await boot({ env: F.env(), studio: { kdAccount: { required: true, client: () => null, forget: () => {}, prime: () => {}, ...agent },
       storeNet: { allowAddresses: ['127.0.0.1'], allowPorts: 'any', paceMs: 0 }, storeRetryMs: 20, productImageMissMs: 0, shopifyStorefrontUrl: () => store.base } });
     F.shop(SHOP).subscription = F.activeSub({ name: 'Pro' });
   });
@@ -423,6 +431,35 @@ describe('Shopify app with KnowDrive accounts required (the production rule)', (
     for (let i = 0; i < 100 && [...S.kd.files.values()].some((f) => f.filename.startsWith(`knowbot/trials/${b.bot.id}/`)); i++) await sleep(30);
     assert.equal([...S.kd.files.values()].filter((f) => f.filename.startsWith(`knowbot/trials/${b.bot.id}/`)).length, 0, 'its files are deleted');
     assert.equal([...S.kd.files.values()].filter((f) => f.filename === `knowbot/shopify/${SHOP}.json`).length, 0, 'the shop record is deleted');
+  });
+
+  test('the KnowDrive account is made inside the app: the shop\'s email suggested, the keep code shown until claimed', async () => {
+    const get = (p) => S.api(`/api/shopify/${p}`, { headers: { authorization: `Bearer ${tok()}`, 'x-forwarded-for': nextIp() } });
+    const send = (p, body) => S.api(`/api/shopify/${p}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok()}`, 'x-forwarded-for': nextIp() }, body: JSON.stringify(body) });
+    assert.equal((await post('session')).status, 200);
+    const b = await (await post('build')).json();
+    assert.ok(b.bot?.id, JSON.stringify(b));
+    let k = await (await get('kd')).json();
+    assert.equal(k.state, 'none');
+    assert.equal(k.suggestEmail, F.shop(SHOP).email ?? null, 'the shop\'s own email, when Shopify gives one');
+    const taken = await send('kd', { email: 'taken@example.com' });
+    assert.equal(taken.status, 409);
+    assert.equal((await taken.json()).error.code, 'account_exists');
+    k = await (await send('kd', { email: 'owner@kd-test.example' })).json();
+    assert.equal(k.state, 'claim');
+    assert.equal(k.claim.keepCode, 'KEEP-123456');
+    assert.equal(k.claim.sentTo, 'owner@kd-test.example');
+    const T = S.kb.studio.trials.get(b.bot.id);
+    assert.equal(T.kdLink.kind, 'agent');
+    assert.equal(T.kdLink.store, 'vs_agent_1');
+    assert.ok(!JSON.stringify(T.kdLink).includes('KEEP-123456'), 'the keep code is kept sealed');
+    // a second start does not make a second account
+    assert.equal((await (await send('kd', { email: 'other@kd-test.example' })).json()).claim.sentTo, 'owner@kd-test.example');
+    k = await (await send('kd/claimed', {})).json();
+    assert.equal(k.state, 'ready');
+    assert.equal(k.claim, undefined, 'the reminder goes once claimed');
+    const other = await S.api('/api/shopify/kd', { headers: { 'x-forwarded-for': nextIp() } });
+    assert.equal(other.status, 401, 'a session token is required');
   });
 });
 

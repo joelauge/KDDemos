@@ -599,6 +599,24 @@ ${signup ? '<button id="kd-create" name="action" value="create">Create account</
       }
       return json(400, { error: 'unsupported_grant_type' });
     }
+    // KnowDrive's agent onboarding (public): a free account + store for an owner's email, its API key shown once, and
+    // the keep code the owner types when claiming so the agent's key survives. An email used before → 409.
+    if (p === '/invite/v1/agent' && req.method === 'POST') {
+      let b = {};
+      try { b = JSON.parse(body.toString('utf8') || '{}'); } catch { return json(400, { error: 'bad_json', fix: 'Send JSON.' }); }
+      const email = String(b.owner_email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !b.agent_label) return json(400, { error: 'bad_request', fix: 'owner_email and agent_label are required.' });
+      auth.agentSignups ||= [];
+      if (auth.agentSignups.some((x) => x.email === email)) return json(409, { error: 'sandbox_pending', fix: 'Claim the account from the email.', expires_at: new Date(Date.now() + 7 * 86400000).toISOString() });
+      const id = randomBytes(6).toString('hex');
+      const row = { email, label: String(b.agent_label), apiKey: `kdak_${randomBytes(12).toString('hex')}`, store: `vs_agent_${id}`, keepCode: `KEEP-${id.slice(0, 6).toUpperCase()}` };
+      auth.agentSignups.push(row);
+      const exp = new Date(Date.now() + 7 * 86400000).toISOString();
+      return json(201, { api_key: row.apiKey, api_key_note: 'Shown once.', key_id: '00000000-0000-4000-8000-000000000001', store_id: row.store, owner_email: email,
+        sandbox: { plan: 'free', quota_bytes: 104857600, quota_atoms: 100000, used_bytes: 0, used_atoms: 0, expires_at: exp },
+        claim: { sent_to: email, expires_at: exp, how: 'Open the email from KnowDrive and set a password.', keep_code: row.keepCode, keep_code_why: 'Type it when claiming to keep the agent\'s key working.' },
+        mcp: { url: `${base}/api/v1/mcp` }, next: [] });
+    }
     if (p === '/-/oauth/revoke' && req.method === 'POST') {
       const f = Object.fromEntries(new URLSearchParams(body.toString('utf8')));
       refreshTokens.delete(f.token); accessTokens.delete(f.token);

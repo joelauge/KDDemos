@@ -320,6 +320,34 @@
     </div>
     <div class="kb-statskit kb-stats-home" id="kb-stats-box"><p class="kb-p">Loading Stats &amp; Leads…</p></div>
   </section>
+  <!-- The merchant's KnowDrive account, made here (KnowDrive's agent onboarding): no separate sign-up (Built for Shopify 3.1.3) -->
+  <section class="kb-card" id="kb-kd" hidden aria-labelledby="kb-kd-t">
+    <div class="kb-card-head">
+      <span class="kb-eyebrow">Your files</span>
+      <h2 id="kb-kd-t">Your KnowDrive account</h2>
+      <p class="kb-p" id="kb-kd-sub">Your bot's files live in a free KnowDrive account that you own.</p>
+    </div>
+    <form class="kb-kd-form" id="kb-kd-form" novalidate hidden>
+      <label class="kb-label" for="kb-kd-email">Email for your account</label>
+      <div class="kb-ask">
+        <input id="kb-kd-email" class="kb-input" type="email" autocomplete="email" maxlength="254" aria-describedby="kb-kd-email-h kb-kd-err">
+        <button type="submit" class="kb-btn" id="kb-kd-go">Create my free account</button>
+      </div>
+      <p class="kb-small" id="kb-kd-email-h">KnowDrive emails you a link to claim it. No password needed now.</p>
+      <p class="kb-field-err" id="kb-kd-err" hidden></p>
+    </form>
+    <div class="kb-kd-keep" id="kb-kd-keep" hidden>
+      <p class="kb-p"><b>Save your keep code.</b> You'll need it to claim your account.</p>
+      <div class="kb-kd-code"><code class="kb-mono" id="kb-kd-code"></code><button type="button" class="kb-btn kb-btn-2" id="kb-kd-copy">Copy code</button></div>
+      <ol class="kb-kd-steps">
+        <li>Open the email from KnowDrive sent to <b id="kb-kd-to"></b>.</li>
+        <li>Claim your account<span id="kb-kd-by"></span>, and enter the keep code when asked.</li>
+      </ol>
+      <p class="kb-small">Without the keep code, your bot loses access to its files and stops answering.</p>
+      <button type="button" class="kb-btn kb-btn-2" id="kb-kd-done">I've claimed my account</button>
+    </div>
+    <p class="kb-p" id="kb-kd-state" hidden></p>
+  </section>
   <section class="kb-card" id="kb-status" hidden aria-labelledby="kb-status-t">
     <div class="kb-card-head">
       <span class="kb-eyebrow">Go live</span>
