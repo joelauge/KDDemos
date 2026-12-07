@@ -300,6 +300,31 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     assert.equal(T.flags.billing.status, 'active', 'a new plan brings it back');
   });
 
+  test('a lead becomes a customer tagged "KnowBot lead" in the store\'s Customers, never with marketing consent', async () => {
+    const st = F.shop(SHOP);
+    const doc = shopDoc();
+    const rec = JSON.parse(doc.text);
+    const sc = rec.scope;
+    // without the customer scopes nothing is written
+    assert.equal(await studio().shopify.leadToCustomer(SHOP, { type: 'email', value: 'sam@example.com', channel: 'web', question: 'Specs?' }), 'skipped');
+    const keepScope = st.scope;
+    st.scope = `${st.scope},read_customers,write_customers`;
+    doc.text = JSON.stringify({ ...rec, scope: `${sc},read_customers,write_customers` });
+    try {
+      assert.equal(await studio().shopify.leadToCustomer(SHOP, { type: 'email', value: 'sam@example.com', channel: 'web', question: 'Can you email me the Trail Pro specs?', name: 'Sam' }), 'created');
+      const c = st.customers.find((x) => x.email === 'sam@example.com');
+      assert.deepEqual(c.tags, ['KnowBot lead']);
+      assert.equal(c.firstName, 'Sam');
+      assert.match(c.note, /^From KnowBot \(web\)\. Asked: Can you email me the Trail Pro specs\?$/);
+      assert.equal(c.emailMarketingConsent, undefined, 'asking for one answer is not consent to marketing');
+      // the same shopper again: only tagged, never a duplicate
+      assert.equal(await studio().shopify.leadToCustomer(SHOP, { type: 'email', value: 'sam@example.com' }), 'tagged');
+      assert.equal(st.customers.filter((x) => x.email === 'sam@example.com').length, 1);
+      assert.equal(await studio().shopify.leadToCustomer(SHOP, { type: 'phone', value: '+14155550142', channel: 'sms' }), 'created');
+      assert.equal(await studio().shopify.leadToCustomer(SHOP, { type: 'email', value: 'x"y@example.com' }), 'skipped', 'nothing that could break out of the search query');
+    } finally { st.scope = keepScope; doc.text = JSON.stringify({ ...JSON.parse(doc.text), scope: sc }); }
+  });
+
   test('app/uninstalled: unlinked, token revoked, paused at once; reinstalling links the same bot again', async () => {
     const r = await hook('app/uninstalled', { id: 1, myshopify_domain: SHOP });
     assert.equal(r.status, 200);

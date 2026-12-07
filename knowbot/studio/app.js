@@ -3216,7 +3216,7 @@ function paletteCommands() {
     { id: 'channels', label: 'Set up: Website, KnowBot number, Email', ico: 'phone', run: () => openGoLive('channels') },
     { id: 'api', label: 'Developer API · OpenAI-compatible', ico: 'code', run: () => openGoLive('developers') },
     { id: 'leads', label: 'Stats & Leads · questions by day, question history, leads, clicks, CSV', ico: 'users', run: () => openLeads() },
-    { id: 'crm', label: 'Connect your CRM · HubSpot, Salesforce, Pipedrive, Zoho, Mailchimp, Constant Contact, Zapier, webhook', ico: 'link', run: () => openLeads({ section: 'crm' }) },
+    ...(getState().trial?.shopifyApp ? [] : [{ id: 'crm', label: 'Connect your CRM · HubSpot, Salesforce, Pipedrive, Zoho, Mailchimp, Constant Contact, Zapier, webhook', ico: 'link', run: () => openLeads({ section: 'crm' }) }]),
     { id: 'sources', label: `${sourcesShown() ? 'Hide' : 'Show'} files: the knowledge map and Sources (${SOURCES_KEYS})`, ico: 'folder', run: () => toggleSources() },
     { id: 'manage-files', label: 'Manage files', ico: 'layers', run: () => emit('files:open', { invoker: filesInvoker() }) },
     { id: 'details', label: detailsOn() ? 'Hide details (atoms, stages, gauges)' : 'Show details (atoms, stages, gauges)', ico: 'table', run: () => toggleDetails() },
@@ -4177,8 +4177,9 @@ store.registerCard('insights', (data, el) => {
     h('div', { class: 'st-card-head' }, h('span', { class: 'st-card-ico', html: icon('trending', 14) }), h('span', null, 'What people ask'), metaEl),
     h('div', { class: 'st-ins-grid' }, topCol, gapCol),
     h('p', { class: 'st-card-foot' }, h('span', { html: icon('lock', 12) }), ' Every question is logged to your question insights. Logged questions are never used as sources. ',
-      h('button', { type: 'button', class: 'st-link-btn', onclick: () => openLeads() }, 'See leads and clicks'), ' · ',
-      h('button', { type: 'button', class: 'st-link-btn', onclick: () => openLeads({ section: 'crm' }) }, 'Connect your CRM')));
+      h('button', { type: 'button', class: 'st-link-btn', onclick: () => openLeads() }, 'See leads and clicks'),
+      // a Shopify app bot sends leads to Shopify's Customers, so no CRM connection is offered (Built for Shopify 3.1.5)
+      getState().trial?.shopifyApp ? null : [' · ', h('button', { type: 'button', class: 'st-link-btn', onclick: () => openLeads({ section: 'crm' }) }, 'Connect your CRM')]));
   el.append(card);
   const rowsByKey = new Map();
   const row = (kind, t, max) => {

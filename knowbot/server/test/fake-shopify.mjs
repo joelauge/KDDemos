@@ -188,6 +188,24 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
       return { webPixelCreate: { webPixel: { id: st.pixel.id }, userErrors: [] } };
     }
     if (/webPixelUpdate/.test(query)) { st.pixel.settings = JSON.parse(variables.s); return { webPixelUpdate: { webPixel: { id: st.pixel.id }, userErrors: [] } }; }
+    // the store's customers (leads → Customers): found by email or phone, created, tagged
+    if (/customers\(first: 1, query:/.test(query)) {
+      if (!has('read_customers')) return { __denied: true };
+      const m = /^(email|phone):"(.+)"$/.exec(String(variables.q || ''));
+      const hit = (st.customers ||= []).find((x) => m && x[m[1]] === m[2]);
+      return { customers: { nodes: hit ? [{ id: hit.id }] : [] } };
+    }
+    if (/customerCreate/.test(query)) {
+      if (!has('write_customers')) return { __denied: true };
+      const x = { id: `gid://shopify/Customer/${7000 + (st.customers ||= []).length}`, ...variables.input, tags: [...(variables.input.tags || [])] };
+      st.customers.push(x);
+      return { customerCreate: { customer: { id: x.id }, userErrors: [] } };
+    }
+    if (/tagsAdd/.test(query)) {
+      const x = (st.customers ||= []).find((c) => c.id === variables.id);
+      if (x) x.tags = [...new Set([...(x.tags || []), ...variables.tags])];
+      return { tagsAdd: { userErrors: x ? [] : [{ message: 'not found' }] } };
+    }
     if (/^\s*{\s*webPixel\s*{/.test(query)) return { webPixel: st.pixel ? { id: st.pixel.id } : null };
     return null;
   }

@@ -94,7 +94,8 @@ export async function openLeads({ filters = null, push = true, invoker = null, s
     onBack: () => close(),
     onFilters: (nf) => { if (view) history.replaceState(history.state, '', `${location.pathname}${location.search}${routeOf(nf)}`); },
     addMissing: () => hooks.addMissing || null,
-    crm: (o) => crmSection(o),
+    // a bot made by the KnowBot app for Shopify sends its leads to Shopify's own Customers instead (Built for Shopify 3.1.5)
+    crm: getState().trial?.shopifyApp ? null : (o) => crmSection(o),
     onSaleSetup: () => { close(); document.dispatchEvent(new CustomEvent('knowbot:open-sale-setup')); } });
   const el = core.el;
   const titleId = 'kb-stats-title';

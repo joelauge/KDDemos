@@ -673,6 +673,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const seen = info?.seenHost && hosts.includes(String(info.seenHost).toLowerCase()) ? info.seenHost : null;
     return {
       shop: rec.shop, name: rec.name || null, storefront: rec.storefront || rec.shop,
+      // leads go to the store's Customers once the merchant has approved the customer scopes (leadToCustomer)
+      leadsToCustomers: String(rec.scope || '').split(',').map((x) => x.trim()).includes('write_customers'),
       plan: rec.plan ? { active: !!rec.plan.active, status: rec.plan.status, name: rec.plan.name, trialEndsAt: rec.plan.trialEndsAt, periodEnd: rec.plan.periodEnd, cancelAtEnd: !!rec.plan.cancelAtEnd, price: rec.plan.price || null, interval: rec.plan.interval || null,
         pending: rec.plan.pending ? { name: rec.plan.pending.name || null, price: rec.plan.pending.price || null, interval: rec.plan.pending.interval || null, at: rec.plan.pending.at || null } : null } : { active: false, status: 'none' },
       offer: cfg.offer,
@@ -1203,7 +1205,39 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     }
   }
 
-  return { config: cfg, configured: () => cfg.on, route, webhook, questions, session, build, sweep, checkPlan, statusOf, accessToken, adminReader, refreshPrivate, privateSweep, PRIVATE_TTL,
+  // ---- leads → the store's own customers (Built for Shopify 3.1.5: the merchant's CRM is Shopify's Customers)
+  /**
+   * A lead the bot collected (an email or phone a shopper gave to be sent something) becomes a customer in the shop's
+   * admin, tagged "KnowBot lead", so the merchant sees it where they already work. An existing customer with that
+   * email or phone only gains the tag. Marketing consent is never set: the shopper asked to be sent one answer, which
+   * is not consent to marketing. Needs the read_customers and write_customers scopes (and Shopify's protected customer
+   * data approval); a shop without them is skipped, quietly. → 'created' | 'tagged' | 'skipped'.
+   */
+  const LEAD_TAG = 'KnowBot lead';
+  async function leadToCustomer(shop, lead = {}) {
+    const rec = await state.get(shop);
+    if (!rec || rec.uninstalledAt || !rec.botId) return 'skipped';
+    const scopes = new Set(String(rec.scope || '').split(',').map((x) => x.trim()));
+    if (!scopes.has('write_customers') || !scopes.has('read_customers')) return 'skipped';
+    const type = lead.type === 'phone' ? 'phone' : lead.type === 'email' ? 'email' : null;
+    const value = String(lead.value || '').trim();
+    if (!type || !value || value.length > 254 || /["\\]/.test(value)) return 'skipped';
+    const found = await admin(rec, 'query ($q: String!) { customers(first: 1, query: $q) { nodes { id } } }', { q: `${type}:"${value}"` });
+    const id = found?.customers?.nodes?.[0]?.id || null;
+    if (id) {
+      const r = await admin(rec, 'mutation ($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { message } } }', { id, tags: [LEAD_TAG] });
+      if (r?.tagsAdd?.userErrors?.length) throw new Error(`tagsAdd: ${String(r.tagsAdd.userErrors[0].message).slice(0, 120)}`);
+      return 'tagged';
+    }
+    const asked = String(lead.question || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    const input = { [type]: value, tags: [LEAD_TAG], note: `From KnowBot (${String(lead.channel || 'web')})${asked ? `. Asked: ${asked}` : ''}`.slice(0, 500),
+      ...(lead.name ? { firstName: String(lead.name).slice(0, 80) } : {}) };
+    const c = await admin(rec, 'mutation ($input: CustomerInput!) { customerCreate(input: $input) { customer { id } userErrors { field message } } }', { input });
+    if (c?.customerCreate?.userErrors?.length) throw new Error(`customerCreate: ${String(c.customerCreate.userErrors[0].message).slice(0, 120)}`);
+    return 'created';
+  }
+
+  return { config: cfg, configured: () => cfg.on, route, webhook, questions, session, build, sweep, checkPlan, statusOf, accessToken, adminReader, refreshPrivate, privateSweep, PRIVATE_TTL, leadToCustomer,
     /** What the Studio's Set up card needs about the app (public values only). */
     publicConfig: () => ({ app: cfg.on && !!cfg.installUrl, installUrl: cfg.on ? cfg.installUrl || null : null, clientId: cfg.on ? cfg.clientId : null, embedHandle: cfg.embedHandle, appHandle: cfg.appHandle }) };
 }

@@ -63,7 +63,9 @@ const el = (tag, attrs = {}, ...kids) => {
 };
 const show = (ids) => { for (const id of ['kb-plan', 'kb-scan', 'kb-locked', 'kb-run', 'kb-fail', 'kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-phone-home', 'kb-stats-home', 'kb-status']) $(id).hidden = !ids.includes(id); };
 // Folding: each section of the home shows its heading and one line; "Show more" opens the rest. Each section's
-// open or closed state is remembered in this browser, and every section starts closed so the page stays short.
+// open or closed state is remembered in this browser once the merchant toggles it. Until then a setup step that is
+// not done yet (Go live, the questions check) starts OPEN, so onboarding is never hidden (Built for Shopify 4.2.2),
+// and a finished one folds away by itself; the rest start closed so the page stays short.
 const FOLDS = ['kb-done', 'kb-try', 'kb-qs', 'kb-look', 'kb-phone-home', 'kb-stats-home', 'kb-status'];
 const CHEVRON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const foldSaved = (id) => { try { return localStorage.getItem(`kb-fold:${id}`); } catch { return null; } };
@@ -76,6 +78,8 @@ function setFold(id, open, save = true) {
   btn.querySelector('.kb-fold-l').textContent = open ? 'Show less' : 'Show more';
   if (save) try { localStorage.setItem(`kb-fold:${id}`, open ? '1' : '0'); } catch { /* storage off: this visit only */ }
 }
+/** A section's default while the merchant has never toggled it: open while its step still needs doing. */
+function foldAuto(id, open) { if (foldSaved(id) == null && $(`${id}-fold`)) setFold(id, !!open, false); }
 /** Opens a section and brings it into view (a link elsewhere on the page that points into it). */
 function openFold(id) {
   setFold(id, true);
@@ -332,15 +336,38 @@ function phoneItem(p) {
   const action = ['plan', 'trial', 'yearly', 'ended'].includes(p.reason) && p.planUrl ? { href: p.planUrl, text: skip ? 'Skip the free trial and add a number' : 'Switch to KnowBot + Phone' } : null;
   return item('Phone number', false, p.message || 'Phone numbers come with the KnowBot + Phone plan.', action, 'Optional', { todoClass: 'is-private' });
 }
+// whether the KnowBot app embed is switched on in the published theme, as Shopify reports it (App Bridge
+// app.extensions(), Built for Shopify 4.2.3): true / false, or null where App Bridge cannot say (the status then
+// falls back to where the bot was seen answering). Read again when the merchant comes back from the theme editor.
+let embedActive = null, embedReading = null;
+function readEmbed() {
+  const api = window.shopify && window.shopify.app && typeof window.shopify.app.extensions === 'function' ? window.shopify.app : null;
+  if (!api || embedReading) return;
+  embedReading = api.extensions().then((list) => {
+    const theme = (list || []).filter((x) => x && x.type === 'theme_app_extension');
+    const blocks = theme.flatMap((x) => x.activations || []);
+    const embed = blocks.find((b) => b && b.handle === 'knowbot-embed') || null;
+    const was = embedActive;
+    embedActive = theme.length ? !!(embed && embed.status === 'active') : null;
+    if (was !== embedActive && status) renderStatus(status);
+  }).catch(() => {}).finally(() => { embedReading = null; });
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) readEmbed(); });
 function renderStatus(s) {
+  readEmbed();
+  $('kb-stats-customers').hidden = !s.leadsToCustomers;
+  const embedOn = embedActive ?? !!s.embed?.on;
+  foldAuto('kb-status', !(s.plan?.active && embedOn && !s.live?.private));
   const list = $('kb-list');
   // the storefront password: the bot is built and tested here, and answers shoppers once the store opens (by itself)
   const priv = !!s.live?.private;
   list.replaceChildren(...[
     priv ? item('Waiting for your store to open', false, 'Your bot goes live when you remove the password.', null, 'Private', { todoClass: 'is-private', id: 'kb-store-state' })
       : item('Your store is open', true, 'Your bot answers your shoppers.', null, '', { doneText: 'Live', id: 'kb-store-state' }),
-    item('Turn on in your theme', !!s.embed?.on, s.embed?.linkError ? s.embed.linkError : s.embed?.on ? (priv ? `The app embed is on. Your bot answers on ${s.embed.seenOn} once your store opens.` : `Your bot is answering on ${s.embed.seenOn}.`) : 'In the theme editor, turn on the KnowBot "Chat and search" app embed, then press Save.',
-      s.embed?.on ? null : { href: s.embed?.editorUrl, text: 'Open the theme editor' }, 'Off', { extra: howToVideo() }),
+    item('Turn on in your theme', embedOn, s.embed?.linkError ? s.embed.linkError
+      : embedOn ? (priv ? 'The KnowBot app embed is on in your theme. Your bot answers shoppers once your store opens.' : s.embed?.seenOn ? `The KnowBot app embed is on. Your bot is answering on ${s.embed.seenOn}.` : 'The KnowBot app embed is on in your theme.')
+      : 'In the theme editor, turn on the KnowBot "Chat and search" app embed, then press Save.',
+      embedOn ? null : { href: s.embed?.editorUrl, text: 'Open the theme editor' }, 'Off', { extra: embedOn ? null : howToVideo() }),
     item('Plan and billing', !!s.plan?.active, s.plan?.active ? `${planText(s.plan)}. Billed through Shopify.` : 'Choose a plan to keep your bot answering.', { href: s.planUrl, text: 'Manage plan' }),
     // a phone number for texts and calls: the "KnowBot + Phone" plan (no free trial, so choosing it skips the trial)
     s.phone ? phoneItem(s.phone) : null,
@@ -688,6 +715,7 @@ function qsRender() {
   if (!qs) return;
   const running = qs.state === 'running';
   const ran = qs.state !== 'none' && !!qs.items?.length;
+  foldAuto('kb-qs', !ran || running);
   $('kb-qs-intro').hidden = running || ran;
   $('kb-qs-running').hidden = !running;
   $('kb-qs-review').hidden = running || !ran;
@@ -1113,8 +1141,24 @@ function lookSample(s) {
   if (p && !sampleProduct) { sampleProduct = String(p.title).slice(0, 60); lookPreview(); }
 }
 /** The preview and the contrast notes, from the form as it is now (nothing is saved). */
+// the admin's contextual save bar for Chat appearance: shown while the form differs from what is saved (Built for
+// Shopify 4.1.5). Its Save saves; Discard puts the saved look back. Without App Bridge the form's own Save button stays.
+const saveBar = () => (window.shopify && window.shopify.saveBar ? window.shopify.saveBar : null);
+let lookSaved = null;
+const lookSnap = () => JSON.stringify({ ...lookForm(), logo: pendingLogo === undefined ? 'same' : pendingLogo === null ? 'none' : 'new' });
+function lookDirty() {
+  const bar = saveBar();
+  if (!bar || lookSaved == null) return;
+  try { if (lookSnap() !== lookSaved) bar.show('kb-look-bar'); else bar.hide('kb-look-bar'); } catch { /* App Bridge not ready */ }
+}
+if (saveBar()) {
+  $('kb-look-save').hidden = true;
+  $('kb-look-bar-save').addEventListener('click', () => lookSave());
+  $('kb-look-bar-discard').addEventListener('click', () => { if (look) lookFill(look); });
+}
 function lookPreview() {
   if (!look) return;
+  queueMicrotask(lookDirty);
   const f = lookForm(), d = look.defaults || {};
   const accentOk = !f.accent || !!normHex(f.accent), headerOk = !f.header || !!normHex(f.header);
   $('kb-look-accent').setAttribute('aria-invalid', String(!accentOk));
@@ -1167,6 +1211,7 @@ function lookFill(v) {
   $('kb-look-launcher').checked = !!v.launcherLogo;
   $('kb-look-brand').hidden = !v.brand?.available;
   pendingLogo = undefined;
+  lookSaved = lookSnap();
   lookPreview();
 }
 async function lookLoad() {

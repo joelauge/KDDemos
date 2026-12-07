@@ -3,19 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <meta name="shopify-api-key" content="%CLIENT_ID%">
 <!-- App Bridge first, before any other script (App Store requirement 2.2.3) -->
 <script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>
 <title>KnowBot</title>
-<!-- the Studio's fonts, never blocking the first paint (the system stack paints first, then swaps) -->
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="app.css">
 </head>
 <body data-configured="%CONFIGURED%">
-<!-- the admin's own title bar (App Bridge); ignored where App Bridge is not loaded -->
-<ui-title-bar title="KnowBot"></ui-title-bar>
+<!-- the admin's own title bar (App Bridge's page element); ignored where App Bridge is not loaded -->
+<s-page heading="KnowBot"></s-page>
+<!-- Chat appearance's unsaved changes: the admin's contextual save bar (App Bridge), shown by app.js (Built for Shopify 4.1.5) -->
+<ui-save-bar id="kb-look-bar">
+  <button variant="primary" id="kb-look-bar-save"></button>
+  <button id="kb-look-bar-discard"></button>
+</ui-save-bar>
 <main class="kb" aria-busy="true">
   <header class="kb-head">
     <span class="kb-brand">
@@ -38,7 +40,7 @@
 
   <section class="kb-card kb-alert" id="kb-locked" hidden aria-labelledby="kb-locked-t">
     <h2 id="kb-locked-t">Your storefront has a password</h2>
-    <p class="kb-p">KnowBot could not read your store through Shopify, so it reads your storefront the way a shopper does, and the storefront password stops it. Development stores have one on by default.</p>
+    <p class="kb-p">KnowBot reads your storefront like a shopper, and its password blocks that. Development stores have one by default.</p>
     <ol class="kb-steps">
       <li>In Shopify, open <b>Online Store &gt; Preferences</b>.</li>
       <li>Under <b>Password protection</b>, turn off <b>Restrict access to visitors with the password</b>, then press <b>Save</b>.</li>
@@ -156,7 +158,7 @@
       <span class="kb-chip" id="kb-qs-chip" hidden></span>
     </div>
     <div id="kb-qs-intro">
-      <p class="kb-p">Your bot is asked 100 questions shoppers often ask. When it can't answer one, you get a suggested answer from your store's own information to check and complete. Nothing is added to your bot until you approve it.</p>
+      <p class="kb-p">Your bot is asked 100 common shopper questions. For any it can't answer, you get a suggested answer to check. Nothing is added until you approve it.</p>
       <details class="kb-pick" id="kb-qs-pick">
         <summary>Choose the questions · <span id="kb-qs-pick-n">100</span> chosen</summary>
         <div class="kb-pick-body">
@@ -213,7 +215,7 @@
     <div class="kb-card-head">
       <span class="kb-eyebrow">Your chat</span>
       <h2 id="kb-look-t">Chat appearance</h2>
-      <p class="kb-p">Choose the name, words, colours and logo shoppers see in the chat on your store. The preview changes as you type; press Save to put it on your store.</p>
+      <p class="kb-p">The name, words, colours and logo shoppers see in your store's chat. The preview updates as you type.</p>
     </div>
     <div class="kb-look">
       <form class="kb-look-form" id="kb-look-form" novalidate>
@@ -267,7 +269,7 @@
           </div>
           <input type="file" id="kb-look-file" class="kb-sr" accept="image/png,image/jpeg,image/webp,image/svg+xml" tabindex="-1" aria-hidden="true">
           <label class="kb-check-row" for="kb-look-launcher"><input type="checkbox" id="kb-look-launcher"> Show the logo on the chat button too</label>
-          <p class="kb-small" id="kb-look-logo-h">PNG, JPG, WebP or SVG. A square logo works best. It is fitted to 256 × 256 px and saved as an image of 150 KB or less. Without a logo, the title's first letter shows.</p>
+          <p class="kb-small" id="kb-look-logo-h">PNG, JPG, WebP or SVG, ideally square. Without a logo, the title's first letter shows.</p>
         </div>
         <div class="kb-row">
           <button type="submit" class="kb-btn" id="kb-look-save">Save</button>
@@ -314,7 +316,7 @@
     <div class="kb-card-head">
       <span class="kb-eyebrow">Results</span>
       <h2 id="kb-stats-home-t">Stats &amp; Leads</h2>
-      <p class="kb-p">What shoppers asked, who your bot talked to, what they clicked, and the sales that followed.</p>
+      <p class="kb-p">What shoppers asked, who your bot talked to, what they clicked, and the sales that followed.<span id="kb-stats-customers" hidden> New leads also appear in your Shopify Customers, tagged “KnowBot lead”.</span></p>
     </div>
     <div class="kb-statskit kb-stats-home" id="kb-stats-box"><p class="kb-p">Loading Stats &amp; Leads…</p></div>
   </section>

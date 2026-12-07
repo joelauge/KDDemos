@@ -6976,6 +6976,17 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
   const shopify = createShopify({ env, log, now, secret, state: shopState, questionsState: qsState, questionsOpts: o.shopifyQuestions || {}, bots: shopifyBots, fetch: o.shopifyFetch || globalThis.fetch,
     ...(typeof o.shopifyStorefrontUrl === 'function' ? { storefrontUrl: o.shopifyStorefrontUrl } : {}) }); // tests: a local fake storefront
   // a store that still has its password is read again every 5 minutes: when it opens, its bot goes live by itself
+  // a lead on a bot the KnowBot app links to a Shopify store goes to that store's Customers (shopify.leadToCustomer)
+  if (shopify.configured() && o.leads?.on) o.leads.on((ev) => {
+    if (ev?.kind !== 'lead') return;
+    (async () => {
+      const T = await liveTrial(ev.bot).catch(() => null);
+      const shop = T?.flags?.shopify?.shop && !T.flags.shopify.unlinkedAt ? T.flags.shopify.shop : null;
+      if (!shop) return;
+      const r = await shopify.leadToCustomer(shop, ev);
+      if (r !== 'skipped') log(`[shopify] ${shop}: lead ${r === 'created' ? 'added to' : 'tagged in'} Customers`);
+    })().catch((e) => log(`[shopify] lead to Customers failed: ${e.message}`));
+  });
   const privateTimer = enabled && o.sweep !== false && shopify.configured() ? setInterval(() => { shopify.privateSweep().catch((e) => log(`[shopify] password sweep: ${e.message}`)); }, Number(o.shopifyPrivateMs ?? shopify.PRIVATE_TTL)) : null;
   privateTimer?.unref?.();
   /**

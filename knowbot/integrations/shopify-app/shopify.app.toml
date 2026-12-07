@@ -25,8 +25,12 @@ include_config_on_deploy = true
 # what the bot will learn before it starts; the pages themselves are read from the public storefront (the Studio's
 # website import). A shop installed before these scopes were added keeps working: the counts then come from the
 # storefront until the merchant approves the new scopes.
+#   read_customers, write_customers  a lead the bot collects (an email or phone a shopper gives to be sent an answer)
+#                         becomes a customer tagged "KnowBot lead" in the store's Customers (server/shopify.mjs
+#                         leadToCustomer), so the merchant's CRM is Shopify itself (Built for Shopify 3.1.5). These are
+#                         protected customer data: request access (name, email, phone) in the Partner Dashboard.
 # Not needed: the app-data metafields and the plan need no scope, and the chat runs from the theme app embed.
-scopes = "write_pixels,read_customer_events,read_products,read_content,read_legal_policies"
+scopes = "write_pixels,read_customer_events,read_products,read_content,read_legal_policies,read_customers,write_customers"
 
 [auth]
 # Shopify-managed installation + token exchange: no OAuth redirect is used, but the field takes the app's own URL.

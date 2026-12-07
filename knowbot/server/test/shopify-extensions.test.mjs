@@ -154,7 +154,7 @@ describe('app configuration', () => {
   test('the smallest scopes, the compliance webhooks, app/uninstalled, and the app on agent.knowbot.app', () => {
     // write_pixels + read_customer_events for sale tracking; three read scopes that only COUNT the store's content for
     // the app home's Step 1 (server/shopify.mjs adminCounts). No write scope beyond the pixel.
-    assert.match(app, /^scopes = "write_pixels,read_customer_events,read_products,read_content,read_legal_policies"$/m);
+    assert.match(app, /^scopes = "write_pixels,read_customer_events,read_products,read_content,read_legal_policies,read_customers,write_customers"$/m);
     assert.match(app, /compliance_topics = \[ "customers\/data_request", "customers\/redact", "shop\/redact" \]/);
     assert.match(app, /topics = \[ "app\/uninstalled" \]/);
     assert.match(app, /^application_url = "https:\/\/agent\.knowbot\.app\/api\/shopify\/app"$/m);
