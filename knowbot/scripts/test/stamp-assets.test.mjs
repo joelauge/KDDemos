@@ -60,7 +60,8 @@ describe('the site build', () => {
       assert.match(log, /site check ok: .* all stamped \?v=t3st/);
       // what customers' pages load by name is there, unversioned in its address, with stamped imports inside
       const embed = readFileSync(path.join(out, 'lib/embed.js'), 'utf8');
-      assert.match(embed, /from '\.\/widget\.js\?v=t3st'/);
+      assert.match(embed, /from '\.\/look\.js\?v=t3st'/);
+      assert.match(embed, /import\('\.\/widget\.js\?v=t3st'\)/, 'the chat, loaded when the shopper opens it, is stamped too');
       assert.match(embed, /new URL\('\.\.\/site\/overlay\.js\?v=t3st', me\)/);
       assert.match(readFileSync(path.join(out, 'site/overlay.js'), 'utf8'), /lib\/voice-mode\.js\?v=t3st/);
       // the lazily mounted Studio modules and the Set up previews are stamped like everything else

@@ -1,7 +1,7 @@
 // KnowBot UI: floating widget, inline panel, full-page chat. Plain ESM, imports the core library.
 import { KnowBot, safeHttpUrl, isSoldOut } from './knowbot.js';
 import { trackLinks } from './track.js';
-import { lookPalette, lookCssVars, lookText, normHex, LOOK_LIMITS } from './look.js';
+import { lookCssVars, resolveLook } from './look.js';
 
 const CSS_URL = new URL('./knowbot.css', import.meta.url).href;
 let uid = 0;
@@ -107,28 +107,8 @@ export function productCardsHtml(products) {
 
 /* ---------- the owner's look (title, subtitle, greeting, colours, logo) ---------- */
 
-/** Only our own server's logo path for the bot (server/look.mjs), never a URL from anywhere else. */
-const LOOK_LOGO_PATH = /^\/api\/site\/[A-Za-z0-9_-]{1,64}\/look-logo\?v=[0-9a-f]{12}$/;
-/**
- * The look the chat shows: the bot's saved look (GET /v1/channels/:bot → look, server/look.mjs) with the page's own
- * data-* attributes on top (data-title, data-subtitle, data-greeting, data-accent, data-header). Text is one line within
- * the limits; colours are hex or dropped, and the whole palette is computed here again from the two hex colours (the
- * served text colours are never trusted as they are); the logo only from our API's own logo path.
- * → { title, subtitle, greeting, palette | null, logo | null, launcherLogo } (every field may be null).
- */
-export function resolveLook(saved, attrs = {}, apiRoot = '') {
-  const s = saved && typeof saved === 'object' ? saved : {};
-  const txt = (k) => lookText(attrs[k] || s[k] || '', LOOK_LIMITS[k]) || null;
-  const accent = normHex(attrs.accent) || normHex(s.colors?.accent);
-  const header = normHex(attrs.header) || normHex(s.colors?.header);
-  let logo = null;
-  const path = typeof s.logo?.path === 'string' ? s.logo.path : '';
-  if (LOOK_LOGO_PATH.test(path)) {
-    try { const u = new URL(path, String(apiRoot || '').replace(/\/+$/, '') + '/'); if (/^https?:$/.test(u.protocol)) logo = u.href; } catch { logo = null; }
-  }
-  return { title: txt('title'), subtitle: txt('subtitle'), greeting: txt('greeting'), palette: accent || header ? lookPalette({ accent, header }) : null,
-    logo, launcherLogo: !!(logo && s.launcherLogo === true) };
-}
+// resolveLook lives in ./look.js (pure) so lib/embed.js can style the chat's launcher without loading this module.
+export { resolveLook };
 /** Puts a look's colours on the chat's root as CSS custom properties (lib/knowbot.css .kb-look); never any other style. */
 export function applyLook(el, look) {
   const vars = lookCssVars(look?.palette);

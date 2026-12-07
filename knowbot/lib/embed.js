@@ -15,12 +15,16 @@
 //                  never see these otherwise
 // The chat's look (title, subtitle, greeting, accent and header colours, logo) comes with the same config (→ look,
 // chosen in the Shopify app home's "Chat appearance"); data-title, data-subtitle, data-greeting, data-accent and
-// data-header on the line win over it. Colours are applied as validated CSS custom properties (lib/widget.js applyLook).
+// data-header on the line win over it. Colours are applied as validated CSS custom properties (lib/widget.js applyLook,
+// lib/look.js lookCssVars for the light launcher).
 // A feature attribute left out follows the bot's saved switches (GET <api>/api/v1/channels/:bot → website), so the
 // owner can switch features on and off in the Studio without touching the page. Without data-mode and without any of
 // these attributes, a bot whose switches can't be read keeps the old behaviour (the chat bubble). Old snippets
 // (data-mode="voice", data-mode="inline", data-voice="on" in the chat) work as before.
-import { mount, ensureCss, resolveLook } from './widget.js';
+// Only what the page needs before the shopper opens the chat is imported here: the chat itself (./widget.js and
+// ./knowbot.js, most of the bytes) loads when the shopper reaches for the bubble (lazyWidget below), so the one line
+// costs a store's page speed (Lighthouse) almost nothing.
+import { resolveLook, lookCssVars } from './look.js';
 import { apiForScriptHost } from './site-config.js';
 import { rememberClickId, privacySignal } from './track.js';
 
@@ -118,10 +122,74 @@ const startVoice = async () => {
   const { mountVoiceLauncher } = await import('./voice-launcher.js');
   window.knowbotVoice = mountVoiceLauncher(d.target || null, { ...common, orb: d.orb || undefined });
 };
+/** The chat's stylesheet, once (lib/widget.js ensureCss looks for the same marker, so it is never added twice). */
+const ensureCss = (href) => {
+  if (document.querySelector('link[data-knowbot-css]')) return;
+  const l = document.createElement('link');
+  l.rel = 'stylesheet'; l.href = href; l.dataset.knowbotCss = '';
+  document.head.append(l);
+};
+const CHAT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.6 3.8c-.5.4-1.4.1-1.4-.6z" fill="currentColor"/></svg>';
+/**
+ * The chat bubble, light: the same launcher button as lib/widget.js mountWidget (same classes, so lib/knowbot.css draws
+ * it in the same place with the owner's colours and logo; it is position: fixed, so it never moves the page), but none of
+ * the chat's code. The chat (./widget.js, which brings ./knowbot.js) is fetched when the shopper shows intent (pointer
+ * over the bubble, a touch on it, keyboard focus) and mounted, open, on the click: the light button is swapped for the
+ * real one in the same task, so nothing flickers. Until then window.knowbot.open() / .ask(q) load the chat first.
+ */
+const lazyWidget = (opts, look) => {
+  const root = document.createElement('div');
+  root.className = `kb-root kb-mode-widget${opts.position === 'left' ? ' kb-left' : ''}`;
+  const vars = lookCssVars(look?.palette);
+  for (const [k, v] of vars) root.style.setProperty(k, v);
+  if (vars.length) { root.classList.add('kb-look'); if (look.palette.header) root.classList.add('kb-look-head'); }
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'kb-launcher';
+  b.setAttribute('aria-expanded', 'false');
+  b.setAttribute('aria-haspopup', 'dialog');
+  b.setAttribute('aria-label', `Open ${opts.title || opts.persona.name} chat`);
+  if (look?.launcherLogo && look.logo) {
+    // the owner's logo (our own server's path only: resolveLook), falling back to the chat icon if it fails to load
+    const span = document.createElement('span');
+    span.className = 'kb-launcher-logo';
+    const img = document.createElement('img');
+    Object.assign(img, { src: look.logo, alt: '', width: 36, height: 36, decoding: 'async', referrerPolicy: 'no-referrer' });
+    img.addEventListener('error', () => { b.classList.remove('kb-launcher--logo'); b.innerHTML = CHAT_ICON; }, { once: true });
+    span.append(img);
+    b.classList.add('kb-launcher--logo');
+    b.append(span);
+  } else b.innerHTML = CHAT_ICON;
+  root.append(b);
+  let loading = null, real = null;
+  const load = () => (loading ||= import('./widget.js').catch((e) => { loading = null; throw e; }));
+  const warm = () => { load().catch(() => { /* tried again on the click */ }); };
+  for (const ev of ['pointerenter', 'touchstart', 'focus']) b.addEventListener(ev, warm, { once: true, passive: true });
+  const open = async () => {
+    if (real) return real;
+    b.setAttribute('aria-busy', 'true');
+    b.style.cursor = 'progress';
+    try {
+      const { mount } = await load();
+      if (!real) {
+        root.remove();
+        real = window.knowbot = mount('widget', null, { ...opts, open: true });
+      }
+      return real;
+    } catch (e) {
+      b.removeAttribute('aria-busy'); b.style.cursor = '';
+      throw e;
+    }
+  };
+  b.addEventListener('click', () => { open().catch(() => { /* the bubble stays; the next click tries again */ }); });
+  document.body.append(root);
+  window.knowbot = { el: root, lazy: true, open: () => open(), toggle: () => open(), close: () => {}, ask: async (q) => (await open()).ask(q) };
+};
 const startChat = async ({ voice = null } = {}) => {
   ensureCss(d.css || new URL('./knowbot.css', me).href);
   const [inst, look] = await Promise.all([instanceConfig(), savedLook()]);
-  window.knowbot = mount(d.mode || 'widget', d.target || null, {
+  const mode = d.mode || 'widget';
+  const opts = {
     apiBase,
     voice: voice && voice.bot ? voice : undefined,
     engine,
@@ -144,10 +212,16 @@ const startChat = async ({ voice = null } = {}) => {
     telemetry: d.telemetry === 'false' ? false : true,
     k: d.k ? +d.k : undefined,
     minScore: d.minScore ? +d.minScore : undefined,
-  });
+  };
+  // the bubble (the default, and what the Shopify app embed prints) waits for the shopper; an inline or full-page chat,
+  // a chat placed in data-target, or one that opens by itself (data-open="true") is on screen at once, as before
+  if (mode === 'widget' && !d.target && !opts.open) return lazyWidget(opts, look);
+  const { mount } = await import('./widget.js');
+  window.knowbot = mount(mode, d.target || null, opts);
 };
 /** The homepage search (../site/overlay.js, a classic script that reads its own data-* attributes) over this page. */
-const startHomepage = () => {
+// beside: the corner a chat bubble or voice button already holds ('left' | 'right'), so the search's "Ask" pill takes the other one
+const startHomepage = (beside) => {
   if (!botId || document.querySelector('knowbot-overlay, script[data-knowbot-overlay]')) return;
   const s = document.createElement('script');
   s.src = new URL('../site/overlay.js', me).href;
@@ -156,6 +230,7 @@ const startHomepage = () => {
   s.dataset.knowbotOverlay = '1';
   try { s.dataset.api = new URL(apiRoot).origin; } catch { /* the overlay finds its API from its own address */ }
   if (d.theme) s.dataset.theme = d.theme;
+  if (beside) s.dataset.beside = beside;
   document.body.append(s);
 };
 
@@ -181,6 +256,6 @@ const start = async () => {
     window.knowbotVoice = mountVoiceLauncher(d.target || null, { apiBase: v1Base, bot: botId || '', key: d.key || undefined, orb: d.orb || undefined,
       name: d.name || (await savedLook()).title || 'KnowBot', position: d.position, open: d.open === 'true', endpoint: d.endpoint || undefined });
   }
-  if (want.homepage) startHomepage();
+  if (want.homepage) startHomepage(want.chat || want.voice ? (d.position === 'left' ? 'left' : 'right') : null);
 };
 document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start, { once: true }) : start();

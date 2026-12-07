@@ -245,6 +245,8 @@ button { font: inherit; color: inherit; }
   max-width: calc(100vw - 32px); padding: 0 18px 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink);
   font-weight: 600; font-size: 15px; box-shadow: 0 6px 20px rgb(20 20 40 / .16); cursor: pointer;
 }
+.pill.beside-right { right: auto; left: 16px; }
+.pill.beside-left, .pill.beside-right { max-width: calc(100vw - 112px); }
 .pill:hover { box-shadow: 0 8px 26px rgb(20 20 40 / .22); }
 .pill-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill-h { font-size: 20px; line-height: 1; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
@@ -321,7 +323,8 @@ button { font: inherit; color: inherit; }
     // a click on the scrim around the panel closes it too
     dialog.addEventListener('mousedown', (e) => { if (e.target === dialog) closeIt(); });
     const scrim = h('div', { class: 'scrim', hidden: true, 'aria-hidden': 'true' });
-    const pill = h('button', { class: 'pill', type: 'button', hidden: true, 'aria-haspopup': 'dialog', onclick: () => openIt(pill) },
+    // a chat bubble in that corner already (data-beside, from ../lib/embed.js): the pill takes the other corner
+    const pill = h('button', { class: /^(left|right)$/.test(d.beside || '') ? `pill beside-${d.beside}` : 'pill', type: 'button', hidden: true, 'aria-haspopup': 'dialog', onclick: () => openIt(pill) },
       h('span', { class: 'pill-h', 'aria-hidden': 'true' }, '👋'), h('span', { class: 'pill-t' }, `Ask ${name}`));
     root.replaceChildren(scrim, dialog, pill);
     return { input, go, mic, answer, dialog, scrim, pill, hand, panel, col, voiceBox };
