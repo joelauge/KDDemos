@@ -5,6 +5,7 @@ name = "KnowBot sale tracking"
 type = "web_pixel_extension"
 handle = "knowbot-pixel"
 runtime_context = "strict"
+uid = "d21024f3-b6d3-a23c-1e0d-af41c59fb91a14a8ba2d"
 
 # Attribution of the store's own sales to its own bot: analytics. Not marketing, not a sale of data.
 [customer_privacy]
