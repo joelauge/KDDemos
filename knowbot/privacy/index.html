@@ -91,7 +91,7 @@
 
 <main id="main">
   <h1>Privacy policy</h1>
-  <p class="meta">Last updated <time datetime="2026-12-02">December 2, 2026</time></p>
+  <p class="meta">Last updated <time datetime="2026-12-07">December 7, 2026</time></p>
 
   <p class="lede">This policy explains what KnowBot collects, why, where it is kept, how long it is kept, who helps us process it, and how to ask us to see or delete it.</p>
   <p>It covers KnowBot Studio (knowbot.knowdrive.ai), the KnowBot API (agent.knowbot.app), the bots businesses build with KnowBot (website chat, website voice and homepage search, KnowBot numbers for texts, calls and WhatsApp, email, AI agents and the API), and the KnowBot app for Shopify.</p>
@@ -211,7 +211,12 @@
     <li>the questions check: the questions chosen, the answers the bot gave, the drafts it suggested, your decisions and a short history of who changed what and when (the Shopify staff account id);</li>
     <li>a note of each customer data request Shopify sends us (its id, date and how many records were found).</li>
   </ul>
-  <p>The app asks Shopify only for read access to the store's published products, collections, pages, blog posts and policies, and for permission to add its web pixel. It does not ask for access to your customers or orders. The app's page inside Shopify stores nothing in your browser.</p>
+  <p>The app asks Shopify for read access to the store's published products, collections, pages, blog posts and policies; for permission to add its web pixel and receive its checkout events; and for read and write access to the store's customers, used only as follows:</p>
+  <ul>
+    <li><strong>Leads become customers.</strong> When a shopper asks the store's chat to send them an answer and gives an email address or phone number, KnowBot looks that address up in the store's Customers. If the shopper is already a customer, it adds the tag "KnowBot lead"; if not, it creates a customer with only that email address or phone number, the tag, and a note of the question they asked. It never adds a name or a postal address, never sets marketing consent, and reads nothing else from the store's customers.</li>
+    <li><strong>Sales.</strong> The web pixel receives Shopify's checkout-completed event and sends KnowBot only the order id, total, currency and item names, and only for an order that followed a click in a KnowBot answer. Shopify runs it only for shoppers who allow analytics.</li>
+  </ul>
+  <p>The app does not read orders, addresses or customer names through Shopify's API. The app's page inside Shopify stores nothing in your browser.</p>
 
   <h2 id="technical">Technical data</h2>
   <p>Like most online services, our servers process your IP address and browser details to deliver pages and answers. We keep short technical logs (the time, IP address, the address requested and the result) to run the service, fix problems and prevent abuse, and we use IP addresses to limit how often one source can call the API. The chat also reports activity events to us (a random session id, the page it ran on, the browser's language and device type, the messages and any thumbs up or down) so we can watch that bots work. We don't use third-party analytics or advertising tags.</p>
@@ -220,7 +225,7 @@
   <p>KnowBot sets no cookies. It uses your browser's own storage:</p>
   <ul>
     <li><strong>KnowBot Studio</strong> keeps the bots you opened in this browser with their private links (so you can come back to them), your theme, motion and layout choices, and your conversation with the Builder. Anyone with a bot's link can open that bot, so keep it private.</li>
-    <li><strong>The chat on a business's website</strong> keeps a random session id for the visit, and the homepage search keeps a random visitor id and whether you closed it. A click id from a chat link is kept for up to 30 days, as described above.</li>
+    <li><strong>The chat on a business's website</strong> keeps a random session id for the visit, and the homepage search keeps a random visitor id and whether you closed it. A click id from a chat link is kept for up to 30 days, as described above. These ids, the chat's activity events and sale tracking are used only when the browser does not send Global Privacy Control or Do Not Track and, on a Shopify store, only once the store's cookie banner (Shopify's customer privacy setting) says the visitor allows analytics. Otherwise the chat still answers, with an id for that page only and nothing kept or reported.</li>
   </ul>
   <p>You can clear these at any time by clearing the site's data in your browser. The Studio loads its typefaces from a font delivery service, which receives your IP address and browser details like any web request. This page and the support page load nothing from other services.</p>
 
@@ -272,7 +277,7 @@
     <li>turn off Track links for a bot;</li>
     <li>cancel a plan with Manage billing in the Studio, or in Shopify for the Shopify app.</li>
   </ul>
-  <p><strong>Visitors</strong> can ask the business that runs the bot, or write to us. We will act on the request or pass it to that business. You can also turn on Global Privacy Control in your browser to stop click tracking, and clear the site's data in your browser.</p>
+  <p><strong>Visitors</strong> can ask the business that runs the bot, or write to us. We will act on the request or pass it to that business. You can also turn on Global Privacy Control in your browser, or decline analytics in a Shopify store's cookie banner, to stop click and sale tracking, and clear the site's data in your browser.</p>
 
   <h2 id="shopify-requests">Requests for Shopify stores</h2>
   <p>Merchants make requests for their store by writing to us, or by uninstalling the app. Their customers make requests through the merchant, and Shopify passes them to us:</p>

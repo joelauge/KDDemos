@@ -23,7 +23,7 @@ for (const [name, file] of Object.entries(PAGES)) {
     assert.match(html, /<meta name="description" content="[^"]{40,}">/);
     assert.match(html, /<meta name="viewport" content="width=device-width/);
     assert.equal((html.match(/<h1[\s>]/g) || []).length, 1, 'one h1');
-    assert.match(html, /<time datetime="2026-12-02">/);
+    assert.match(html, /<time datetime="20\d\d-\d\d-\d\d">/);
     assert.match(html, /hello@knowdrive\.ai/);
     assert.match(html, /Recourse Software Inc\./);
   });

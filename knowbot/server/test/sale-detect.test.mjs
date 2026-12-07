@@ -15,6 +15,8 @@ import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { shopifyPixel, wooHook, anySiteLine, SALE_VIA_LABEL } from '../../studio/salesnippets.js';
+// a Shopify store whose visitor allowed analytics (Customer Privacy API): sale tracking runs only then
+const CONSENTED = { customerPrivacy: { analyticsProcessingAllowed: () => true } };
 import { SALE_VIA_TEXT } from '../leads.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -199,7 +201,7 @@ describe('sale detection: a GA4 / Tag Manager purchase in dataLayer', () => {
   });
   test('Global Privacy Control / Do Not Track: nothing is sent, not even a check-in, and the cart is left alone', async () => {
     for (const nav of [{ globalPrivacyControl: true }, { doNotTrack: '1' }]) {
-      const p = page({ nav, win: { dataLayer: [GA4], Shopify: { shop: 'lumen.myshopify.com', routes: { root: '/' } } } });
+      const p = page({ nav, win: { dataLayer: [GA4], Shopify: { ...CONSENTED, shop: 'lumen.myshopify.com', routes: { root: '/' } } } });
       await p.run();
       p.window.dataLayer.push(GA4);
       assert.equal(p.beacons.length, 0);
@@ -348,25 +350,29 @@ describe('sale detection: Shopify', () => {
   const checkout = { order_id: 5551001, total_price: '129.90', currency: 'USD', presentment_currency: 'USD', email: 'ada@example.com', shipping_address: { name: 'Ada Lovelace', address1: '1 Main St' },
     line_items: [{ title: 'Trail Pro', quantity: 1, price: '120.00', variant_id: 1 }, { title: 'Bottle cage', quantity: 2 }] };
   test('the legacy order status page: the checkout object\'s order id, total and currency; nothing personal', async () => {
-    const p = page({ win: { Shopify: { shop: 'lumen.myshopify.com', Checkout: { page: 'thank_you' }, checkout } } });
+    const p = page({ win: { Shopify: { ...CONSENTED, shop: 'lumen.myshopify.com', Checkout: { page: 'thank_you' }, checkout } } });
     await p.run();
     assert.deepEqual(p.bodies, [{ cid: CID, order: '5551001', total: '129.90', currency: 'USD', items: [{ title: 'Trail Pro', quantity: 1 }, { title: 'Bottle cage', quantity: 2 }], via: 'page' }]);
     assert.doesNotMatch(p.beacons[0].raw, /ada|Main St/i);
     assert.equal(p.fetches.length, 0, 'the cart is not touched on an order page');
   });
   test('not sure, not sent: a total shown in another currency, or no plain total', async () => {
-    const other = page({ win: { Shopify: { shop: 'lumen.myshopify.com', checkout: { ...checkout, presentment_currency: 'EUR' } } } });
+    const other = page({ win: { Shopify: { ...CONSENTED, shop: 'lumen.myshopify.com', checkout: { ...checkout, presentment_currency: 'EUR' } } } });
     await other.run();
     assert.deepEqual(other.bodies, [{ ping: true, via: 'page', unread: 'currency' }]);
-    const odd = page({ win: { Shopify: { shop: 'lumen.myshopify.com', checkout: { ...checkout, total_price: '$129.90' } } } });
+    const odd = page({ win: { Shopify: { ...CONSENTED, shop: 'lumen.myshopify.com', checkout: { ...checkout, total_price: '$129.90' } } } });
     await odd.run();
     assert.deepEqual(odd.bodies, [{ ping: true, via: 'page', unread: 'total' }]);
-    const none = page({ win: { Shopify: { shop: 'lumen.myshopify.com', checkout: { token: 'abc' } } } });
+    const none = page({ win: { Shopify: { ...CONSENTED, shop: 'lumen.myshopify.com', checkout: { token: 'abc' } } } });
     await none.run();
     assert.deepEqual(none.bodies, [{ ping: true, page: 'site' }], 'a checkout step without an order is not an order page');
   });
   test('a storefront: the click id goes into the cart as the attribute kb_cid, once per click id, and only that', async () => {
-    const Shopify = { shop: 'lumen.myshopify.com', routes: { root: '/' }, theme: { name: 'Dawn' } };
+    const Shopify = { ...CONSENTED, shop: 'lumen.myshopify.com', routes: { root: '/' }, theme: { name: 'Dawn' } };
+    // without analytics consent on the store: nothing written to the cart, nothing sent
+    const declined = page({ win: { Shopify: { ...Shopify, customerPrivacy: { analyticsProcessingAllowed: () => false } } } });
+    await declined.run();
+    assert.deepEqual([declined.fetches.length, declined.bodies.length], [0, 0], 'no consent: no cart attribute, no report');
     const p = page({ win: { Shopify } });
     await p.run();
     assert.equal(p.fetches.length, 1);
@@ -385,21 +391,21 @@ describe('sale detection: Shopify', () => {
     assert.deepEqual(JSON.parse(newer.fetches[0].init.body), { attributes: { kb_cid: 'zzzzzzzzzzzz' } });
     assert.equal(newer.fetches.length, 1);
     // a shop with a language folder
-    const fr = page({ win: { Shopify: { shop: 'lumen.myshopify.com', routes: { root: '/fr/' } } } });
+    const fr = page({ win: { Shopify: { ...CONSENTED, shop: 'lumen.myshopify.com', routes: { root: '/fr/' } } } });
     await fr.run();
     assert.equal(fr.fetches[0].url, '/fr/cart/update.js');
-    const odd = page({ win: { Shopify: { shop: 'lumen.myshopify.com', routes: { root: 'https://evil.example/' } } } });
+    const odd = page({ win: { Shopify: { ...CONSENTED, shop: 'lumen.myshopify.com', routes: { root: 'https://evil.example/' } } } });
     await odd.run();
     assert.equal(odd.fetches[0].url, '/cart/update.js', 'never another origin');
   });
   test('only on a Shopify storefront, only with a click id; a failure is silent and tried again on the next page', async () => {
-    for (const o of [{ win: {} }, { win: { Shopify: {} } }, { win: { Shopify: { shop: 'lumen.myshopify.com' } }, stored: {} },
-      { win: { Shopify: { shop: 'lumen.myshopify.com' } }, stored: { kb_cid: CID, kb_cid_at: String(Date.now() - 31 * DAY) } }]) {
+    for (const o of [{ win: {} }, { win: { Shopify: {} } }, { win: { Shopify: { ...CONSENTED, shop: 'lumen.myshopify.com' } }, stored: {} },
+      { win: { Shopify: { ...CONSENTED, shop: 'lumen.myshopify.com' } }, stored: { kb_cid: CID, kb_cid_at: String(Date.now() - 31 * DAY) } }]) {
       const p = page(o);
       await p.run();
       assert.equal(p.fetches.length, 0, JSON.stringify(o));
     }
-    const Shopify = { shop: 'lumen.myshopify.com' };
+    const Shopify = { ...CONSENTED, shop: 'lumen.myshopify.com' };
     const refused = page({ win: { Shopify }, fetchOk: false });
     await assert.doesNotReject(refused.run());
     assert.equal(refused.fetches.length, 1);
@@ -516,7 +522,10 @@ describe('sale detection: lib/embed.js and site/overlay.js load site/sale.js the
     assert.equal(norm(block(overlay)), norm(block(embed)));
   });
   test('both call it for their bot, from their own address, never under a privacy signal; the hosted link does not', () => {
-    assert.match(embed, /if \(botId && d\.sales !== 'off' && !privacySignal\(\)\) loadSales\(new URL\('\.\.\/site\/sale\.js(?:\?v=\w+)?', me\)\.href, botId, new URL\(apiRoot\)\.origin\)/);
+    assert.match(embed, /if \(salesLoaded \|\| !botId \|\| d\.sales === 'off' \|\| privacySignal\(\)\) return;\s+salesLoaded = true;\s+loadSales\(new URL\('\.\.\/site\/sale\.js(?:\?v=\w+)?', me\)\.href, botId, new URL\(apiRoot\)\.origin\)/);
+    // on a Shopify store: after its consent API has loaded, and again when the visitor decides
+    assert.match(embed, /consentReady\.then\(salesIfAllowed\)/);
+    assert.match(embed, /addEventListener\('visitorConsentCollected', salesIfAllowed\)/);
     assert.match(overlay, /if \(!HOSTED && SRC && !PRIVACY\) loadSales\(new URL\('\.\/sale\.js(?:\?v=\w+)?', SRC\)\.href, BOT, API\)/);
   });
   /** Runs the loader in a fake page. → the script tags it added. */

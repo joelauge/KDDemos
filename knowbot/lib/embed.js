@@ -26,11 +26,14 @@
 // costs a store's page speed (Lighthouse) almost nothing.
 import { resolveLook, lookCssVars } from './look.js';
 import { apiForScriptHost } from './site-config.js';
-import { rememberClickId, privacySignal } from './track.js';
+import { rememberClickId, privacySignal, loadShopifyConsent } from './track.js';
 
 // A visitor who arrived from a link in the chat (…?kb_cid=<click id>): the id is kept in this site's own localStorage
-// (not a cookie) so the order page can report the sale. Nothing is sent from here.
-rememberClickId();
+// (not a cookie) so the order page can report the sale. Nothing is sent from here. On a Shopify store only once the
+// store's consent (Customer Privacy API, loaded here if the theme hasn't) allows analytics, now or when the visitor decides.
+const consentReady = loadShopifyConsent();
+consentReady.then(() => rememberClickId());
+try { document.addEventListener('visitorConsentCollected', () => rememberClickId()); } catch { /* no consent events */ }
 
 // Sale tracking rides on this same line, with nothing else to install: once the page has loaded and the browser is
 // idle, ../site/sale.js is fetched (small, cached, async). On whatever page this line runs it spots a completed order
@@ -105,7 +108,17 @@ const botId = /^[a-z0-9_-]{1,64}$/i.test(d.bot || '') ? d.bot : instance;
 // the widget's API is the origin (it adds /api/…); voice and the channel config live under <origin>/api/v1
 const apiRoot = String(apiBase).replace(/\/+$/, '').replace(/\/api$/, '');
 const v1Base = `${apiRoot}/api`;
-try { if (botId && d.sales !== 'off' && !privacySignal()) loadSales(new URL('../site/sale.js', me).href, botId, new URL(apiRoot).origin); } catch { /* sale tracking never breaks the page */ }
+// sale tracking only for a visitor who may be tracked (on a Shopify store: once its consent allows it, now or later)
+let salesLoaded = false;
+const salesIfAllowed = () => {
+  try {
+    if (salesLoaded || !botId || d.sales === 'off' || privacySignal()) return;
+    salesLoaded = true;
+    loadSales(new URL('../site/sale.js', me).href, botId, new URL(apiRoot).origin);
+  } catch { /* sale tracking never breaks the page */ }
+};
+consentReady.then(salesIfAllowed);
+try { document.addEventListener('visitorConsentCollected', salesIfAllowed); } catch { /* no consent events */ }
 // An instance's name, greeting and starter questions come from the server unless the page sets them.
 const instanceConfig = async () => {
   if (!instance) return null;
@@ -233,7 +246,8 @@ const startChat = async ({ voice = null } = {}) => {
     starters: d.starters ? d.starters.split('|').map((s) => s.trim()).filter(Boolean) : inst?.starters || [],
     open: d.open === 'true',
     position: d.position,
-    telemetry: d.telemetry === 'false' ? false : true,
+    // usage events (sessions, questions asked) are analytics: off when the visitor may not be tracked
+    telemetry: d.telemetry === 'false' || privacySignal() ? false : true,
     k: d.k ? +d.k : undefined,
     minScore: d.minScore ? +d.minScore : undefined,
   };

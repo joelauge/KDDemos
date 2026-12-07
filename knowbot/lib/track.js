@@ -53,13 +53,22 @@ export function linkSuffix(url) {
 /** The click id of one link of one answer: the answer's id + the link's two characters ('' without an answer id). */
 export const linkClickId = (base, url) => (base && CLICK_ID_RE.test(String(base)) ? `${base}${linkSuffix(url)}` : '');
 
-/** True when the browser asks not to be tracked: Global Privacy Control, or Do Not Track. */
+/**
+ * True when the visitor is not to be tracked: Global Privacy Control, Do Not Track, or, on a Shopify store, the store's
+ * own consent (the Customer Privacy API: no analytics until it says the visitor allows them; while it hasn't loaded, no).
+ */
 export function privacySignal(nav = globalThis.navigator, win = globalThis.window) {
   try {
     if (nav?.globalPrivacyControl === true || nav?.globalPrivacyControl === '1') return true;
     const dnt = nav?.doNotTrack ?? win?.doNotTrack ?? nav?.msDoNotTrack;
-    return dnt === '1' || dnt === 'yes' || dnt === 1;
-  } catch { return false; }
+    if (dnt === '1' || dnt === 'yes' || dnt === 1) return true;
+    const S = win?.Shopify;
+    if (S && typeof S === 'object') {
+      const cp = S.customerPrivacy;
+      return !(cp && typeof cp.analyticsProcessingAllowed === 'function' && cp.analyticsProcessingAllowed() === true);
+    }
+    return false;
+  } catch { return true; }
 }
 
 /**
@@ -112,6 +121,20 @@ export function trackLinks(root, track, { endpoint = '', kinds = [['a[href]', 'l
 // ------------------------------------------------------------------ the landing page: remember the click id
 export const CID_KEY = 'kb_cid';
 export const CID_AT_KEY = 'kb_cid_at';
+/**
+ * On a Shopify store: loads Shopify's Customer Privacy API (consent-tracking-api) when the theme hasn't, so
+ * privacySignal() can read the visitor's consent. Resolves when it is there, or after timeoutMs; never rejects.
+ */
+export function loadShopifyConsent(win = globalThis.window, timeoutMs = 3000) {
+  return new Promise((resolve) => {
+    try {
+      const S = win?.Shopify;
+      if (!S || S.customerPrivacy || typeof S.loadFeatures !== 'function') return resolve();
+      const t = setTimeout(resolve, timeoutMs);
+      S.loadFeatures([{ name: 'consent-tracking-api', version: '0.1' }], () => { clearTimeout(t); resolve(); });
+    } catch { resolve(); }
+  });
+}
 /**
  * On a page that was opened from a chat link (…?kb_cid=<id>): keeps the click id in this site's own localStorage (not a
  * cookie, never sent anywhere by itself) so the order-confirmation page can report the sale (site/sale.js). The newest

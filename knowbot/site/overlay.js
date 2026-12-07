@@ -50,7 +50,16 @@
   const store = (kind) => { try { return window[kind]; } catch { return null; } };
   const sGet = (kind, k) => { try { return store(kind)?.getItem(k) ?? null; } catch { return null; } };
   const sSet = (kind, k, v) => { try { store(kind)?.setItem(k, v); } catch { /* private mode */ } };
-  const visitor = (() => { let v = sGet('localStorage', 'knowbot-visitor'); if (!v) { v = Math.random().toString(36).slice(2, 12); sSet('localStorage', 'knowbot-visitor', v); } return v; })();
+  // a visitor id kept between visits only when the visitor may be tracked (no GPC / Do Not Track, and on a Shopify store
+  // its consent allows analytics); otherwise one for this page only
+  let visitorCache = null;
+  const visitorId = () => {
+    if (visitorCache) return visitorCache;
+    const fresh = () => Math.random().toString(36).slice(2, 12);
+    if (KBT.privacySignal(navigator, window)) return (visitorCache = fresh());
+    let v = sGet('localStorage', 'knowbot-visitor'); if (!v) { v = fresh(); sSet('localStorage', 'knowbot-visitor', v); }
+    return (visitorCache = v);
+  };
   const reduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
 
   // ------------------------------------------------------------------------------------------------ helpers
@@ -457,8 +466,14 @@ button { font: inherit; color: inherit; }
       try {
         if (nav?.globalPrivacyControl === true || nav?.globalPrivacyControl === '1') return true;
         const dnt = nav?.doNotTrack ?? win?.doNotTrack ?? nav?.msDoNotTrack;
-        return dnt === '1' || dnt === 'yes' || dnt === 1;
-      } catch { return false; }
+        if (dnt === '1' || dnt === 'yes' || dnt === 1) return true;
+        const S = win?.Shopify;
+        if (S && typeof S === 'object') {
+          const cp = S.customerPrivacy;
+          return !(cp && typeof cp.analyticsProcessingAllowed === 'function' && cp.analyticsProcessingAllowed() === true);
+        }
+        return false;
+      } catch { return true; }
     }
     function chatLink(url, kind, track, privacy) {
       if (!track || !track.medium) return { href: url, cid: '' };
@@ -545,7 +560,7 @@ button { font: inherit; color: inherit; }
     const res = await fetch(`${API}/api/v1/bots/${encodeURIComponent(BOT)}/chat`, {
       method: 'POST', credentials: 'omit',
       headers: { authorization: `Bearer ${ownerKey || site.key}`, 'content-type': 'application/json', accept: 'text/event-stream' },
-      body: JSON.stringify({ question: q, history: hist.slice(-6), stream: true, format: 'bullets', user: visitor }),
+      body: JSON.stringify({ question: q, history: hist.slice(-6), stream: true, format: 'bullets', user: visitorId() }),
     });
     if (res.status === 401 && !retried && !ownerKey) { site = { ...site, ...(await loadSite()) }; return stream(q, onText, true); }
     if (res.status === 429) throw new Error('Lots of questions right now. Wait a few seconds and try again.');

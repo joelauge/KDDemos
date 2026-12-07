@@ -42,13 +42,21 @@
   const get = (k) => { try { return W.localStorage.getItem(k); } catch { return null; } };
   const set = (k, v) => { try { W.localStorage.setItem(k, v); } catch { /* private mode */ } };
   const del = (k) => { try { W.localStorage.removeItem(k); } catch { /* private mode */ } };
+  // GPC / Do Not Track, and on a Shopify store its consent (Customer Privacy API): nothing kept or sent without analytics
+  // consent (kept in step with lib/track.js privacySignal)
   const privacy = (() => {
     try {
       const n = navigator;
       if (n.globalPrivacyControl === true || n.globalPrivacyControl === '1') return true;
       const dnt = n.doNotTrack ?? W.doNotTrack ?? n.msDoNotTrack;
-      return dnt === '1' || dnt === 'yes' || dnt === 1;
-    } catch { return false; }
+      if (dnt === '1' || dnt === 'yes' || dnt === 1) return true;
+      const S = W.Shopify;
+      if (S && typeof S === 'object') {
+        const cp = S.customerPrivacy;
+        return !(cp && typeof cp.analyticsProcessingAllowed === 'function' && cp.analyticsProcessingAllowed() === true);
+      }
+      return false;
+    } catch { return true; }
   })();
 
   // 1. a landing page: remember the click id the chat link carried

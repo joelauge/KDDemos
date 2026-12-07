@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import path from 'node:path';
 import os from 'node:os';
 import { promises as fsp, readFileSync } from 'node:fs';
-import { appendTracking, linkSuffix, linkClickId, chatLink, privacySignal, rememberClickId, sendClick, CHAT_CONTENT, CLICK_ID_RE } from '../../lib/track.js';
+import { appendTracking, linkSuffix, linkClickId, chatLink, privacySignal, rememberClickId, sendClick, loadShopifyConsent, CHAT_CONTENT, CLICK_ID_RE } from '../../lib/track.js';
 import * as leadsMod from '../leads.mjs';
 import { createLeads, CLICK_COLUMNS, SALE_COLUMNS } from '../leads.mjs';
 import { ROOT, sleep, nextIp, boot, client, fakeShop, useFakeSpeed, FAST_SPEED } from './trials-helpers.mjs';
@@ -105,6 +105,33 @@ describe('attribution: link tags and click ids (lib/track.js)', () => {
 });
 
 // ------------------------------------------------------------------ site/overlay.js keeps its own copy: parity
+describe('attribution: a Shopify store\'s own consent (Customer Privacy API)', () => {
+  const cp = (v) => ({ Shopify: { customerPrivacy: { analyticsProcessingAllowed: () => v } } });
+  test('no tracking on a Shopify store until its consent allows analytics; other sites as before', () => {
+    assert.equal(privacySignal({}, {}), false, 'not a Shopify store, no signal');
+    assert.equal(privacySignal({}, { Shopify: {} }), true, 'a Shopify store whose consent API has not loaded: no tracking yet');
+    assert.equal(privacySignal({}, cp(false)), true, 'the visitor declined (or has not decided where consent is required)');
+    assert.equal(privacySignal({}, cp(true)), false, 'analytics allowed');
+    assert.equal(privacySignal({ globalPrivacyControl: true }, cp(true)), true, 'GPC still wins');
+    assert.equal(privacySignal({}, { Shopify: { customerPrivacy: { analyticsProcessingAllowed: () => { throw new Error('x'); } } } }), true, 'an error means no');
+  });
+  test('rememberClickId keeps nothing while consent says no', () => {
+    const st = new Map(); const storage = { setItem: (k, v) => st.set(k, v) };
+    assert.equal(rememberClickId({ search: '?kb_cid=abcdefghijkm' }, storage, { privacy: privacySignal({}, cp(false)) }), null);
+    assert.equal(st.size, 0);
+    assert.equal(rememberClickId({ search: '?kb_cid=abcdefghijkm' }, storage, { privacy: privacySignal({}, cp(true)) }), 'abcdefghijkm');
+  });
+  test('loadShopifyConsent loads the consent API on a Shopify store, and never waits forever', async () => {
+    let asked = null;
+    const win = { Shopify: { loadFeatures: (f, cb) => { asked = f; win.Shopify.customerPrivacy = { analyticsProcessingAllowed: () => true }; cb(); } } };
+    await loadShopifyConsent(win);
+    assert.deepEqual(asked, [{ name: 'consent-tracking-api', version: '0.1' }]);
+    assert.equal(privacySignal({}, win), false);
+    await loadShopifyConsent({ Shopify: { loadFeatures: () => {} } }, 20);   // never calls back: resolves on the timeout
+    await loadShopifyConsent({});                                              // not a Shopify store: at once
+  });
+});
+
 describe('attribution: the Homepage search\'s copy (site/overlay.js) stays in step with lib/track.js', () => {
   const src = readFileSync(path.join(ROOT, 'site', 'overlay.js'), 'utf8');
   const block = /\/\* track:begin[^*]*\*\/([\s\S]*?)\/\* track:end \*\//.exec(src)?.[1];
@@ -126,7 +153,9 @@ describe('attribution: the Homepage search\'s copy (site/overlay.js) stays in st
       }
       assert.deepEqual(KBT.chatLink(url, 'product', null, false), chatLink(url, 'product', null, { privacy: false }));
     }
-    for (const [nav, win] of [[{ globalPrivacyControl: true }, {}], [{ doNotTrack: '1' }, {}], [{}, { doNotTrack: '1' }], [{ doNotTrack: '0' }, {}], [{}, {}], [{ msDoNotTrack: '1' }, {}]]) {
+    const cp = (v) => ({ Shopify: { customerPrivacy: { analyticsProcessingAllowed: () => v } } });
+    for (const [nav, win] of [[{ globalPrivacyControl: true }, {}], [{ doNotTrack: '1' }, {}], [{}, { doNotTrack: '1' }], [{ doNotTrack: '0' }, {}], [{}, {}], [{ msDoNotTrack: '1' }, {}],
+      [{}, { Shopify: {} }], [{}, cp(true)], [{}, cp(false)], [{ globalPrivacyControl: true }, cp(true)]]) {
       assert.equal(KBT.privacySignal(nav, win), privacySignal(nav, win), JSON.stringify([nav, win]));
     }
     assert.equal(String(KBT.ID), String(CLICK_ID_RE));
