@@ -6572,10 +6572,28 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     const had = trials.has(id);
     const T = trialFor(id);
     await loadSpecDoc(T);
+    // a Shopify app bot has no Studio "Publish" step: the merchant turning on Homepage search in the theme editor is
+    // the publish, so its page is made here on first use (and remade when its files change, checked every few minutes)
+    // (not while the store's password is on: then the bot stays private, as its chat does)
+    const app = shopifyAppOf(T);
+    const appOpen = !!app?.linked && T.flags.shopify?.private !== true;
+    if (appOpen) await appSite(T);
     if (!T.flags.site) { if (!had) trials.delete(id); return null; }
     if (T.expiresAt) T.expiresAt = liveExpiry(T, T.expiresAt);
     if (!T.expiresAt || T.expiresAt <= now()) return null;
-    return { site: publicSite(T.flags.site, siteEditsOf(T), { botId: id, trial: !T.converted, expiresAt: new Date(T.expiresAt).toISOString(), accent: T.spec.look?.accent }), published: !!T.spec.site?.published, expiresAt: T.expiresAt };
+    return { site: publicSite(T.flags.site, siteEditsOf(T), { botId: id, trial: !T.converted, expiresAt: new Date(T.expiresAt).toISOString(), accent: T.spec.look?.accent }), published: !!T.spec.site?.published || appOpen, expiresAt: T.expiresAt };
+  }
+  const appSiteRuns = new Map();      // bot id -> the generation in flight (many storefront hits, one build)
+  const appSiteChecked = new Map();   // bot id -> when its files were last compared with its page
+  async function appSite(T) {
+    if (appSiteRuns.has(T.id)) return appSiteRuns.get(T.id);
+    if (T.flags.site && now() - (appSiteChecked.get(T.id) || 0) < 5 * 60000) return null;
+    const run = (async () => {
+      appSiteChecked.set(T.id, now());
+      if (await siteStale(T)) await generateSite(T);
+    })().catch(() => { /* no page yet: the storefront shows nothing, as before */ }).finally(() => appSiteRuns.delete(T.id));
+    appSiteRuns.set(T.id, run);
+    return run;
   }
   /** GET /api/site/:id/logo (server/devapi.mjs): the owner's uploaded logo as bytes, or null. */
   async function siteLogoPublic(id) {

@@ -194,6 +194,22 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     const again = await (await post('build', tok())).json();
     assert.equal(again.bot.id, botId);
     assert.equal(again.created, false);
+    // Homepage search: the app has no Studio "Publish" step, so the storefront's overlay gets the page on first use,
+    // once the store is open (while its password is on the bot stays private, its homepage search too)
+    const T2 = await trialOf(botId);
+    assert.ok(!T2.spec.site?.published, 'never published in the Studio');
+    const siteNow = () => S.api(`/api/site/${botId}`, { headers: { 'x-forwarded-for': nextIp() } });
+    assert.equal((await siteNow()).status, 404, 'closed while the store has its password');
+    F.shop(SHOP).password = false;
+    assert.equal((await post('session', tok())).status, 200);
+    const site = await siteNow();
+    assert.equal(site.status, 200, 'the homepage search page is served for a linked app bot once the store is open');
+    const sj = await site.json();
+    assert.equal(sj.preview, false);
+    assert.equal(typeof sj.name, 'string');
+    assert.match(sj.key, /^kb_/);
+    F.shop(SHOP).password = true;
+    await post('session', tok());
   });
 
   test('a linked bot launches without Stripe, and Manage billing opens Shopify\'s plan page', async () => {
