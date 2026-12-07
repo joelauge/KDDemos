@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { ROOT, SITEMAP_PATHS } from '../agent-docs/build.mjs';
 import { shopifyConfigOf, SUPPORT_URL, PRIVACY_URL } from '../../server/shopify.mjs';
 
-const PAGES = { support: 'support/index.html', privacy: 'privacy/index.html' };
+const PAGES = { support: 'support/index.html', privacy: 'privacy/index.html', terms: 'terms/index.html' };
 const VENDORS = ['Stripe', 'Cloudflare', 'Anthropic', 'Claude', 'OpenAI', 'Google', 'Gemini', 'Twilio', 'Resend', 'GitHub'];
 const read = (f) => readFileSync(join(ROOT, f), 'utf8');
 const text = (html) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ' ').replace(/<[^>]+>/g, ' ');
@@ -30,7 +30,8 @@ for (const [name, file] of Object.entries(PAGES)) {
   test(`${name}: no em dashes and no third-party vendor names`, () => {
     const html = read(file);
     assert.ok(!/[—]|&mdash;/.test(html), 'em dash');
-    const words = text(html);
+    // the data processing terms name their subprocessors, in their own section only
+    const words = text(name === 'terms' ? html.replace(/<h2 id="subprocessors">[\s\S]*?(?=<h2 )/, ' ') : html);
     for (const v of VENDORS) assert.ok(!new RegExp(`\\b${v}\\b`, 'i').test(words), `names ${v}`);
   });
   test(`${name}: loads nothing from other sites, and every local link resolves`, () => {
@@ -64,7 +65,7 @@ test('support: the FAQ anchor the listing links, with real questions', () => {
 test('privacy: covers the topics the Shopify listing and the code require', () => {
   const t = text(read(PAGES.privacy));
   for (const must of ['customer data request', 'Customer erasure', 'Store erasure', '90 days', 'Global Privacy Control', 'never sends the buyer', 'children under 13',
-    'subprocessors is available on request', 'access, correct, delete or export', 'KnowDrive', 'payment processor', "don't record calls"]) {
+    'current list of subprocessors', 'data processing terms', 'access, correct, delete or export', 'KnowDrive', 'payment processor', "don't record calls"]) {
     assert.ok(t.toLowerCase().includes(must.toLowerCase()), `mentions "${must}"`);
   }
 });
@@ -81,4 +82,12 @@ test('the Shopify app home links the two pages unless the environment names othe
   const bad = shopifyConfigOf({ KNOWBOT_SHOPIFY_SUPPORT_URL: 'javascript:alert(1)', KNOWBOT_SHOPIFY_PRIVACY_URL: 'http://plain.example' });
   assert.equal(bad.supportUrl, SUPPORT_URL);
   assert.equal(bad.privacyUrl, PRIVACY_URL);
+});
+
+test('terms: the subprocessor list names every service production is configured with', () => {
+  const html = read('terms/index.html');
+  const sec = /<h2 id="subprocessors">([\s\S]*?)<h2 /.exec(html)?.[1] || '';
+  for (const v of ['Cloudflare', 'GitHub', 'KnowDrive', 'Anthropic', 'Gemini', 'Twilio', 'Resend', 'Stripe']) assert.match(sec, new RegExp(`\\b${v}\\b`), v);
+  assert.match(sec, /30 days/);
+  assert.match(html, /within 72 hours/);
 });

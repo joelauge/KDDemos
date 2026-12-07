@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Data processing terms · KnowBot</title>
+<meta name="description" content="The terms under which KnowBot processes personal data for the merchants and businesses that use it: roles, purposes, retention, consent, security, subprocessors, incidents and transfers.">
+<link rel="canonical" href="https://knowbot.knowdrive.ai/terms/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fbfaff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b12" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../dashboard/favicon.svg" type="image/svg+xml">
+<script>/* the Studio's theme choice (knowbot-theme), else the system setting, before paint */(function(){var d=document.documentElement,t=null;try{t=localStorage.getItem('knowbot-theme');}catch(e){}if(t==='dark'||t==='light')d.setAttribute('data-theme',t);})();</script>
+<style>
+  /* KnowBot legal and help pages: the Studio's KnowDrive tokens (vendor/kd-theme/tokens.css), system fonts, no third-party requests */
+  :root {
+    color-scheme: light;
+    --bg: #fbfaff; --card: #ffffff; --line: #ece9f7; --soft: #f5f3fc;
+    --head: #15151f; --text: #3f3f52; --dim: #5a5a6e; --accent: #4b3fc4; --accent-bg: #efeefc; --ring: rgba(108, 92, 231, 0.35);
+    --font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b0b12; --card: #111119; --line: rgba(255, 255, 255, 0.09); --soft: #161622;
+    --head: #f7f7fb; --text: #cfcfda; --dim: #a6a6b8; --accent: #b9affa; --accent-bg: rgba(108, 92, 231, 0.16); --ring: rgba(185, 175, 250, 0.45);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #0b0b12; --card: #111119; --line: rgba(255, 255, 255, 0.09); --soft: #161622;
+      --head: #f7f7fb; --text: #cfcfda; --dim: #a6a6b8; --accent: #b9affa; --accent-bg: rgba(108, 92, 231, 0.16); --ring: rgba(185, 175, 250, 0.45);
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--font); overflow-wrap: anywhere; }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .skip { position: absolute; left: 16px; top: -48px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; z-index: 2; }
+  .skip:focus { top: 12px; }
+  .top { border-bottom: 1px solid var(--line); background: var(--card); }
+  .top-in { max-width: 920px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--head); font-weight: 700; text-decoration: none; font-size: 17px; }
+  .brand img { width: 30px; height: 21px; }
+  :root:not([data-theme="dark"]) .brand img { filter: brightness(.12); }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .brand img { filter: none; } }
+  .brand span span { color: var(--dim); font-weight: 600; }
+  .nav { display: flex; gap: 4px 16px; flex-wrap: wrap; font-size: 15px; }
+  .nav a { text-decoration: none; font-weight: 600; padding: 4px 0; }
+  .nav a[aria-current="page"] { color: var(--head); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 48px; }
+  h1 { color: var(--head); font-size: clamp(28px, 6vw, 38px); line-height: 1.15; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { color: var(--head); font-size: 22px; line-height: 1.3; margin: 40px 0 10px; scroll-margin-top: 16px; }
+  h3 { color: var(--head); font-size: 17px; line-height: 1.35; margin: 24px 0 6px; scroll-margin-top: 16px; }
+  p, ul, ol, dl { margin: 0 0 14px; }
+  ul, ol { padding-left: 22px; }
+  li { margin: 4px 0; }
+  .meta { color: var(--dim); font-size: 14px; margin: 0 0 20px; }
+  .lede { font-size: 17px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin: 18px 0; }
+  .card > :last-child { margin-bottom: 0; }
+  .card h2 { margin-top: 0; font-size: 18px; }
+  .toc ol { columns: 2 240px; column-gap: 24px; margin: 0; }
+  .toc li { break-inside: avoid; }
+  .rows { display: grid; gap: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--card); }
+  .rows > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 16px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .rows > div:first-child { border-top: 0; }
+  .rows dt { color: var(--head); font-weight: 600; }
+  .rows dd { margin: 0; }
+  @media (max-width: 560px) { .rows > div { grid-template-columns: minmax(0, 1fr); } }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }
+  .foot { border-top: 1px solid var(--line); background: var(--card); color: var(--dim); font-size: 14px; }
+  .foot-in { max-width: 920px; margin: 0 auto; padding: 20px 16px 28px; display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; }
+  .foot nav { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .foot p { margin: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 14px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-top: 1px solid var(--line); }
+  thead th { border-top: 0; color: var(--head); }
+  .scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../"><img src="../dashboard/logo.svg" alt="" width="30" height="21"><span>KnowBot <span>Studio</span></span></a>
+    <nav class="nav" aria-label="KnowBot">
+      <a href="../">Studio</a>
+      <a href="../support/">Support</a>
+      <a href="../support/#faq">FAQ</a>
+      <a href="../privacy/">Privacy</a>
+      <a href="./" aria-current="page">Terms</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <h1>Data processing terms</h1>
+  <p class="meta">Last updated <time datetime="2026-12-07">December 7, 2026</time></p>
+
+  <p class="lede">These terms form part of the agreement between Recourse Software Inc. ("KnowBot", "we") and the merchant or business that installs the KnowBot app for Shopify or builds a bot in KnowBot Studio ("you"). They apply when KnowBot processes personal data on your behalf. By installing or using KnowBot you agree to them.</p>
+  <p>The <a href="../privacy/">privacy policy</a> describes in more detail what KnowBot collects. Questions: <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a>.</p>
+
+  <h2 id="roles">1. Roles</h2>
+  <ul>
+    <li>You are the controller (or business) for the personal data of your visitors and customers that KnowBot processes to run your bot.</li>
+    <li>KnowBot is your processor (or service provider). We process that data only to provide KnowBot to you, as these terms and your instructions describe, and never sell it or share it for advertising.</li>
+    <li>For your own account details (your email address, your store's record, your plan) KnowBot is an independent controller, as the privacy policy describes.</li>
+  </ul>
+
+  <h2 id="data">2. What we process, and why</h2>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Data</th><th scope="col">Whose</th><th scope="col">Purpose</th></tr></thead>
+    <tbody>
+      <tr><td>Questions visitors ask your bot and its answers (email addresses and long runs of digits are masked before they are stored)</td><td>Visitors</td><td>Answer questions; show you Stats &amp; Leads</td></tr>
+      <tr><td>An email address or phone number a visitor gives so the bot can send them an answer</td><td>Visitors</td><td>Send the answer; show it to you as a lead; with the Shopify app, add it to your store's Customers tagged "KnowBot lead" (that address only: no name, no postal address, no marketing consent)</td></tr>
+      <tr><td>The number or address of calls, texts, WhatsApp messages and emails to your bot's number or inbox</td><td>Visitors</td><td>Answer them; record a lead</td></tr>
+      <tr><td>Order id, total, currency and item names of orders that followed a click in a bot answer</td><td>Customers (no buyer details)</td><td>Show you which answers led to sales</td></tr>
+      <tr><td>A random click id, session id or visitor id in the visitor's browser storage (only with consent: see section 5)</td><td>Visitors</td><td>Attribute sales; check that the bot works</td></tr>
+      <tr><td>IP address and browser details in short technical logs</td><td>Visitors</td><td>Run, secure and rate-limit the service</td></tr>
+    </tbody>
+  </table></div>
+  <p>KnowBot reads no customer names, postal addresses or orders through Shopify's API.</p>
+
+  <h2 id="instructions">3. Your instructions</h2>
+  <p>You instruct us through how you set up KnowBot: the files you give it, the channels you turn on, the Track links switch, the CRMs or webhooks you connect, and the Shopify app's settings. If we think an instruction breaks the law, we will tell you.</p>
+
+  <h2 id="retention">4. Retention and deletion</h2>
+  <ul>
+    <li>Leads, link clicks, attributed sales and AI agent usage are deleted after 90 days.</li>
+    <li>A bot that never launched is deleted with its files when its trial ends.</li>
+    <li>A launched bot's question history and settings are kept while the bot exists, and deleted on your request.</li>
+    <li>When you uninstall the Shopify app, Shopify sends us a store erasure request and we delete the store's record, its questions check and all of the bot's leads, clicks and sales.</li>
+    <li>On a customer erasure request from Shopify, we delete the leads and texted checkout links we hold for that customer for your store.</li>
+  </ul>
+
+  <h2 id="consent">5. Customer consent</h2>
+  <ul>
+    <li>Sale tracking, click ids, lasting visitor ids and the chat's activity events run only when the visitor's browser sends no Global Privacy Control or Do Not Track signal and, on a Shopify store, only when your store's customer privacy setting (its cookie banner) says the visitor allows analytics.</li>
+    <li>The KnowBot web pixel is declared to Shopify as analytics, not marketing and not a sale of data, so Shopify runs it only for customers who allow analytics.</li>
+    <li>Customers KnowBot adds to your store are never given marketing consent. Whether and how you may contact them is your responsibility under the laws that apply to you.</li>
+    <li>KnowBot makes no automated decisions with legal or similarly significant effects about anyone.</li>
+  </ul>
+
+  <h2 id="security">6. Security</h2>
+  <ul>
+    <li>All traffic to KnowBot is encrypted with TLS.</li>
+    <li>Stored data, and its backups, are encrypted at rest.</li>
+    <li>Access tokens for Shopify, KnowDrive and connected CRMs are stored encrypted and never sent to a browser. Shopify access tokens expire and are refreshed, and KnowBot's access to Shopify's API is limited to its own servers' network.</li>
+    <li>KnowBot Studio sessions opened from the Shopify app last at most 12 hours and end when the app is uninstalled.</li>
+    <li>Access to production data is limited to staff who need it to run KnowBot, with passkey or multi-factor sign-in on every account that controls KnowBot.</li>
+    <li>Testing and development use test data, never production data.</li>
+  </ul>
+
+  <h2 id="subprocessors">7. Subprocessors</h2>
+  <p>We use these subprocessors to provide KnowBot:</p>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Subprocessor</th><th scope="col">What it does for KnowBot</th><th scope="col">Data it handles</th></tr></thead>
+    <tbody>
+      <tr><td>Cloudflare, Inc.</td><td>Hosting of the KnowBot API (agent.knowbot.app) and its servers; content delivery</td><td>Everything the API processes: questions, answers, leads, sale reports, technical logs</td></tr>
+      <tr><td>GitHub, Inc. (GitHub Pages)</td><td>Hosting of KnowBot Studio and the storefront scripts (knowbot.knowdrive.ai)</td><td>Visitors' IP addresses and browser details when a page or script loads</td></tr>
+      <tr><td>KnowDrive (Recourse Software Inc.)</td><td>File storage and search; storage of bot settings, question history, leads and store records</td><td>All stored data</td></tr>
+      <tr><td>Anthropic, PBC</td><td>AI model: writing answers, the Studio Builder, suggested answers</td><td>Questions, recent conversation turns, passages from your files</td></tr>
+      <tr><td>Google LLC (Gemini API)</td><td>AI model for voice conversations (website voice and phone calls)</td><td>Voice audio while a call or voice session is live, and its transcript</td></tr>
+      <tr><td>Twilio Inc.</td><td>KnowBot phone numbers: calls, texts and WhatsApp</td><td>Callers' and senders' phone numbers, messages, and call audio while live</td></tr>
+      <tr><td>Resend, Inc.</td><td>Email delivery</td><td>Recipients' email addresses and the emails sent</td></tr>
+      <tr><td>Stripe, Inc.</td><td>Payments for plans bought in KnowBot Studio (not the Shopify app, which Shopify bills)</td><td>Owners' billing details</td></tr>
+    </tbody>
+  </table></div>
+  <p>Not subprocessors: Shopify (your platform, and the Shopify app's billing), and any CRM or webhook you connect (such as HubSpot, Salesforce, Pipedrive, Zoho, Mailchimp or Constant Contact): KnowBot sends leads there only on your instruction, under your own agreement with that service.</p>
+  <p>We will email you at least 30 days before a new subprocessor starts handling your data. If you object on reasonable data protection grounds, tell us within those 30 days; we will work with you on an alternative, and if there is none you may stop using KnowBot.</p>
+
+  <h2 id="incidents">8. Security incidents</h2>
+  <p>If we become aware of a breach of security leading to unauthorized access to personal data we process for you, we will notify you without undue delay, and within 72 hours of confirming it, tell you what we know, and help you meet your own notification duties. We will also notify Shopify where its terms require.</p>
+
+  <h2 id="requests">9. Helping you with requests</h2>
+  <p>We help you answer access, deletion and other requests from your customers: through Shopify's customer data and erasure requests, the downloads in Stats &amp; Leads, and on request at <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a>.</p>
+
+  <h2 id="transfers">10. International transfers</h2>
+  <p>We and our subprocessors may process personal data outside the country where it was collected. Where the law requires a transfer mechanism (for example, Standard Contractual Clauses for data from the European Economic Area, the United Kingdom or Switzerland), these terms incorporate it.</p>
+
+  <h2 id="audits">11. Audits</h2>
+  <p>On reasonable written request, and no more than once a year, we will provide the information needed to show that we meet these terms.</p>
+
+  <h2 id="ending">12. Ending</h2>
+  <p>When you stop using KnowBot, we delete the personal data we process for you as section 4 describes, unless the law requires us to keep it.</p>
+
+  <h2 id="contact">Contact</h2>
+  <p>KnowBot is operated by Recourse Software Inc. Write to <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a> with any question about these terms.</p>
+</main>
+
+<footer class="foot">
+  <div class="foot-in">
+    <p>KnowBot is operated by Recourse Software Inc. · <a href="mailto:hello@knowdrive.ai">hello@knowdrive.ai</a></p>
+    <nav aria-label="Footer">
+      <a href="../">KnowBot Studio</a>
+      <a href="../support/">Support</a>
+      <a href="../privacy/">Privacy</a>
+      <a href="./">Terms</a>
+      <a href="../llms.txt">For AI agents</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

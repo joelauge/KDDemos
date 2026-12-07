@@ -111,6 +111,9 @@ const fail = (status, code, message, extra, headers) => { throw new ShopifyError
 /** KnowBot's public support and privacy pages (knowbot/support/, knowbot/privacy/ on the site). */
 export const SUPPORT_URL = 'https://knowbot.knowdrive.ai/support/';
 export const PRIVACY_URL = 'https://knowbot.knowdrive.ai/privacy/';
+/** KnowBot's data processing terms for merchants, and the version a store accepts by building its bot. */
+export const TERMS_URL = 'https://knowbot.knowdrive.ai/terms/';
+export const TERMS_VERSION = '2026-12-07';
 /** An https URL from the environment, else the fallback (unset, or not a plain https URL). */
 const httpsUrlOr = (v, fallback) => (/^https:\/\/[^\s"'<>]+$/.test(String(v || '').trim()) ? String(v).trim() : fallback);
 
@@ -143,6 +146,7 @@ export function shopifyConfigOf(env = {}) {
     // the app home's Support and Privacy links: the site's pages unless the environment names others
     supportUrl: httpsUrlOr(env.KNOWBOT_SHOPIFY_SUPPORT_URL, SUPPORT_URL),
     privacyUrl: httpsUrlOr(env.KNOWBOT_SHOPIFY_PRIVACY_URL, PRIVACY_URL),
+    termsUrl: httpsUrlOr(env.KNOWBOT_SHOPIFY_TERMS_URL, TERMS_URL),
     apiVersion: String(env.KNOWBOT_SHOPIFY_API_VERSION || API_VERSION),
     // the store's brand settings (Shop.brand) are only in the Admin API's unstable version so far, behind read_brand
     brandApiVersion: String(env.KNOWBOT_SHOPIFY_BRAND_API_VERSION || 'unstable'),
@@ -748,6 +752,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       if (!rec.shopId || !rec.storefront) await shopDetails(rec, a.token);
       await checkPlan(rec);
       if (!rec.plan?.active) fail(402, 'plan_required', 'Choose a plan first.', { planUrl: planPageUrl(rec.shop, cfg.appHandle) });
+      // "By building your bot you agree to the data processing terms" (the Build card): when, which version, by whom
+      if (rec.terms?.version !== TERMS_VERSION) rec.terms = { version: TERMS_VERSION, at: new Date(now()).toISOString(), by: String(a.sub || '') || null };
       let created = false;
       if (!rec.botId || !(await bots.exists(rec.botId))) {
         // a bot this shop had before (the app was reinstalled) is linked again, never duplicated
@@ -1147,7 +1153,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const shop = normalizeShop(url.searchParams.get('shop'));
     const csp = `frame-ancestors ${shop ? `https://${shop} ` : ''}https://admin.shopify.com;`;
     const html = (await web('app.html')).replace(/%CLIENT_ID%/g, escAttr(cfg.clientId)).replace(/%CONFIGURED%/g, cfg.on ? '1' : '0')
-      .replace(/%SUPPORT_URL%/g, escAttr(cfg.supportUrl || '#')).replace(/%PRIVACY_URL%/g, escAttr(cfg.privacyUrl || '#')).replace(/%FOOT_HIDDEN%/g, cfg.supportUrl && cfg.privacyUrl ? '' : 'hidden');
+      .replace(/%SUPPORT_URL%/g, escAttr(cfg.supportUrl || '#')).replace(/%PRIVACY_URL%/g, escAttr(cfg.privacyUrl || '#')).replace(/%TERMS_URL%/g, escAttr(cfg.termsUrl || '#')).replace(/%FOOT_HIDDEN%/g, cfg.supportUrl && cfg.privacyUrl ? '' : 'hidden');
     return { html, headers: { 'content-security-policy': csp } };
   }
 

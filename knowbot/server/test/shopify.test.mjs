@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { billingPublic, billingPaused } from '../billing.mjs';
 import { startFakeShopify, signSessionToken, signWebhook } from './fake-shopify.mjs';
+import { TERMS_VERSION } from '../shopify.mjs';
 import { boot, client, fakeShop, sleep, nextIp, useFakeSpeed, FAST_SPEED, DAY, voiceStart } from './trials-helpers.mjs';
 
 delete process.env.KNOWDRIVE_API_KEY;
@@ -117,6 +118,8 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     const html = await r.text();
     assert.match(html, /<meta name="shopify-api-key" content="test-client-id">/);
     assert.ok(html.indexOf('app-bridge.js') < html.indexOf('app.js'), 'App Bridge loads before any other script');
+    assert.match(html, /By building your bot, you agree to KnowBot's <a href="https:\/\/knowbot\.knowdrive\.ai\/terms\/"/, 'the terms line under Build');
+    assert.match(html, /<a href="https:\/\/knowbot\.knowdrive\.ai\/terms\/"[^>]*>Data processing terms<\/a>/, 'and in the footer');
     const bad = await S.api('/api/shopify/app?shop=evil.example.com');
     assert.equal(bad.headers.get('content-security-policy'), 'frame-ancestors https://admin.shopify.com;', 'no shop of ours: only the admin may frame it');
     assert.equal((await S.api('/api/shopify/app.js')).status, 200);
@@ -180,6 +183,11 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     assert.equal(T.flags.billing.via, 'shopify');
     assert.equal(T.flags.billing.status, 'trialing');
     assert.equal(T.spec.name, 'Lumen Test Shop', 'named after the shop');
+    // building the bot is accepting the data processing terms (the line under the Build button): recorded with version and staff id
+    const recTerms = JSON.parse(shopDoc().text).terms;
+    assert.equal(recTerms.version, TERMS_VERSION);
+    assert.ok(Date.parse(recTerms.at) > Date.now() - 60000);
+    assert.equal(recTerms.by, '42', 'the Shopify staff account that built it');
     assert.ok(T.flags.extendedTo > Date.now() + 20 * DAY, 'a paid bot keeps its files while the owner finishes going live');
     // the import ran on the storefront: products arrive
     const t = await tokenFor(studioUrl);
