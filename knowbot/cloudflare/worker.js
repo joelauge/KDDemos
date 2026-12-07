@@ -2,6 +2,7 @@
 // (Qwen2.5-1.5B-Instruct Q4_K_M) and the unchanged KnowBot Node server (server/server.mjs).
 // The static site (dashboard + demos) is served separately at knowbot.knowdrive.ai.
 import { Container, getContainer } from '@cloudflare/containers';
+import { withContainerRetry, replayable } from './retry.js';
 import { shopifyWebhook } from './shopify-webhook.js';
 
 export class KnowBotContainer extends Container {
@@ -190,6 +191,12 @@ export default {
     // Twilio signs the https URL it called and media streams must be wss: tell the server the public scheme.
     headers.set('x-forwarded-proto', url.protocol.replace(':', ''));
     try {
+      // a deploy or a cold start: Cloudflare's "no container yet" answers are retried for up to 25 s (cloudflare/retry.js)
+      if (replayable(request)) {
+        const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
+        return await withContainerRetry((r) => box.fetch(r), () => new Request(request.url, { method: request.method, headers, body, redirect: 'manual' }),
+          { retryThrows: request.method === 'GET' || request.method === 'HEAD' });
+      }
       return await box.fetch(new Request(request, { headers }));
     } catch (e) {
       if (upgrade) return new Response('KnowBot is waking up, try again in a few seconds', { status: 503, headers: { 'retry-after': '5' } });
