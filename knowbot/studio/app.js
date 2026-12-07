@@ -5117,7 +5117,7 @@ on('answer:final', (d) => {
 on('proof:done', (d) => { sendEvent('proof_done', { score: d?.score || null, ...(d?.score?.mini ? { mini: true } : {}) }); updateSpine(); });
 on('proof:progress', (d) => { const inst = cardInstances.get('scorecard'); if (inst?.inst?.update) inst.inst.update({ ...(inst.data || {}), rows: d?.rows || [] }); });
 on('checkout:dismissed', () => sendEvent('checkout_dismissed', {}));
-on('trial:expired', () => { if (booted) onExpired(); });   // during boot, boot() shows the expired state itself
+on('trial:expired', (e) => { if (!booted) return; if (e?.code === 'session_ended') shopifySessionEnded(); else onExpired(); });   // during boot, boot() shows the expired state itself
 // r5 (D10): a dropped stream always says so: 'Reconnecting…' shows for at least 1.5 s, also when the client goes
 // straight to polling (polling works, so the pill then clears: the data keeps flowing)
 let netShownAt = 0, netT = 0;
@@ -5531,6 +5531,16 @@ function fallBackToSavedBot(note) {
   toast({ kind: 'info', text: note });
   announce(note);
 }
+/** A Studio session opened from the Shopify app ended (12 hours, the app uninstalled, or its link used too late): the
+ *  bot is fine, the way back in is the app. Nothing is cleared and no "Start a new bot" is offered. */
+let sessionEndedShown = false;
+function shopifySessionEnded() {
+  if (!sessionEndedShown) {
+    sessionEndedShown = true;
+    localSay('This Studio session has ended. To keep working on your bot, open the KnowBot app in your Shopify admin and choose Open KnowBot Studio.', { reply: true });
+  }
+  return new Promise(() => {});   // the app opens a new session
+}
 /** r7 (D10): an unknown or mistyped link (404 not_found) with no saved bot here: say so, offer a fresh start. */
 function linkNotFound() {
   if (messages.length) { logEl.innerHTML = ''; messages.length = 0; }
@@ -5565,6 +5575,7 @@ async function ensureTrial() {
       params.delete('k');
       history.replaceState(null, '', `${location.pathname}?t=${encodeURIComponent(tParam)}${location.hash}`);
     } catch (err) {
+      if (err.code === 'session_ended') return shopifySessionEnded();
       // r7 (D10): only a genuine 410 is "expired". An unknown id or a key that doesn't verify (404 not_found, or a 401)
       // is a link we couldn't find: never the false "its files were deleted" claim.
       if (err.status === 410 || err.code === 'expired') {
@@ -5610,6 +5621,7 @@ async function ensureTrial() {
         return { restored: true, files: r.files || [], usage: r.usage || null, converted: !!r.converted };
       } catch (err) {
         restoring = false;
+        if (err.code === 'session_ended') { setState({ trial: { ...getState().trial, status: 'expired' } }, 'session-ended'); return shopifySessionEnded(); }
         if (err.status === 401 || err.status === 404 || err.code === 'expired') {
           // the stored token stopped working: the stored restore key may still open the bot (once)
           const cur = getState().trial;

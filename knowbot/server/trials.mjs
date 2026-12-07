@@ -1408,8 +1408,22 @@ export function createStudio(o = {}) {
   let inflightBytes = 0;
 
   // ------------------------------------------------------------------------- tokens
-  function signToken(trialId, expiresAt) {
-    const payload = b64u(JSON.stringify({ t: trialId, e: expiresAt }));
+  // A session opened from the Shopify app (scope {s:'shopify', x, g}): it ends at x (12 hours), when the bot is unlinked
+  // from its store (uninstall), or when the store's sessions are revoked (flags.shopify.gen moves on), whatever the trial's
+  // own expiry e. Every token and key minted inside such a session carries the same scope, so it can't be traded for a
+  // long-lived one. The app's "Open the Studio" link itself is a handoff key (h:1) that must be used within 15 minutes.
+  const SHOPIFY_SESSION_MS = 12 * 3600000;
+  const SHOPIFY_HANDOFF_MS = 15 * 60000;
+  const reqScope = new WeakMap();   // req -> the scope of the session that authenticated it
+  const scopeOf = (req) => (req && reqScope.get(req)) || null;
+  const scopeClaims = (sc) => (sc ? { s: sc.s, x: Number(sc.x), g: Number(sc.g) || 0, ...(sc.h ? { h: 1 } : {}) } : {});
+  function scopeLive(T, d) {
+    const sh = T.flags?.shopify;
+    return d.s === 'shopify' && Number(d.x) > now() && !!sh?.shop && !sh.unlinkedAt && (Number(d.g) || 0) === (Number(sh.gen) || 0);
+  }
+  const SESSION_ENDED = 'This Studio session has ended. Open the Studio again from the KnowBot app in your Shopify admin.';
+  function signToken(trialId, expiresAt, scope = null) {
+    const payload = b64u(JSON.stringify({ t: trialId, e: expiresAt, ...scopeClaims(scope) }));
     return `${payload}.${b64u(createHmac('sha256', secret).update(payload).digest())}`;
   }
   function verifyToken(token, trialId, { allowExpired = false } = {}) {
@@ -1440,8 +1454,8 @@ export function createStudio(o = {}) {
   // kdAccount (the linked KnowDrive account id) is signed too, appended only when present (unlinked bots keep the old form)
   const checkoutSig = (trialId, surfaces, interval, price, total, kdAccount = null) =>
     createHmac('sha256', `knowbot-checkout\n${secret}`).update([trialId, surfaces.join(','), interval, price, total, ...(kdAccount ? [kdAccount] : [])].join('|')).digest('base64url');
-  function signRestore(trialId, expiresAt) {
-    const payload = b64u(JSON.stringify({ t: trialId, e: Number(expiresAt) }));
+  function signRestore(trialId, expiresAt, scope = null) {
+    const payload = b64u(JSON.stringify({ t: trialId, e: Number(expiresAt), ...scopeClaims(scope) }));
     return `${payload}.${restoreSig(payload)}`;
   }
   // fixer r5: an unknown id or a key that doesn't verify is 404 not_found ("we couldn't find that bot link"), never the
@@ -1502,6 +1516,7 @@ export function createStudio(o = {}) {
     T.expiresAt = Number(data.e);
     await loadSpecDoc(T);
     if (!(liveExpiry(T, data.e) > now())) fail(401, 'expired', 'This trial expired and its files were deleted.');
+    if (data.s) { if (data.h || !scopeLive(T, data)) fail(401, 'session_ended', SESSION_ENDED); reqScope.set(req, data); }
     T.expiresAt = liveExpiry(T, data.e);
     T.lastActivityAt = now();
     return T;
@@ -6075,9 +6090,15 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       T.expiresAt = Number(data.e);
       await loadSpecDoc(T);
       if (!(liveExpiry(T, data.e) > now())) fail(410, 'expired', 'This trial expired and its files were deleted.');
+      // a key from the Shopify app: still in time, the bot still linked to its store; the handoff opens a 12-hour session
+      let scope = null;
+      if (data.s) {
+        if (!scopeLive(T, data)) fail(401, 'session_ended', SESSION_ENDED);
+        scope = { s: data.s, g: data.g, x: data.h ? now() + SHOPIFY_SESSION_MS : Number(data.x) };
+      }
       T.expiresAt = liveExpiry(T, data.e);
       T.lastActivityAt = now();
-      return sendJson(res, 200, { trialId: id, token: signToken(id, T.expiresAt), restoreKey: signRestore(id, T.expiresAt), expiresAt: new Date(T.expiresAt).toISOString(), spec: publicSpec(T) });
+      return sendJson(res, 200, { trialId: id, token: signToken(id, T.expiresAt, scope), restoreKey: signRestore(id, T.expiresAt, scope), expiresAt: new Date(T.expiresAt).toISOString(), spec: publicSpec(T) });
     }
 
     const T = await auth(req, id);
@@ -6098,7 +6119,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
           // where the bot was last seen answering on a website (launched or not; within a week), and the last Proof Run
           // the Studio (or an AI agent) reported: what an agent reads to confirm the bot is installed and tested
           seen: seenOf(T), proof: T.proofDone ? { at: new Date(T.proofDone.at).toISOString(), passed: T.proofDone.passed, total: T.proofDone.total, mini: !!T.proofDone.mini, partial: !!T.proofDone.partial } : null,
-          restoreKey: signRestore(T.id, T.expiresAt), shareLink: shareLinkOf(req, T, selfOriginOf(req)), ...(T.converted ? { token: signToken(T.id, T.expiresAt) } : {}) });
+          restoreKey: signRestore(T.id, T.expiresAt, scopeOf(req)), shareLink: shareLinkOf(req, T, selfOriginOf(req)), ...(T.converted ? { token: signToken(T.id, T.expiresAt, scopeOf(req)) } : {}) });
       }
       if (m === 'PATCH') {
         const r = applyPatch(T, await readBody(req), 'user');
@@ -6446,7 +6467,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       if (sb?.via === 'shopify' && (T.flags.shopify?.shop && !T.flags.shopify.unlinkedAt || !['canceled', 'unpaid', 'incomplete_expired', 'paused'].includes(sb.status))) {
         if (['canceled', 'unpaid', 'incomplete_expired', 'paused'].includes(sb.status)) return sendJson(res, 200, { url: sb.planUrl, mode: 'shopify' });
         billing.confirmShopify(T).catch((e) => log(`[billing] Shopify launch for ${T.id}: ${e.message}`));
-        return sendJson(res, 200, { url: `${originOf(req)}/?t=${T.id}&k=${encodeURIComponent(signRestore(T.id, T.expiresAt))}&launched=1#launched`, mode: 'shopify' });
+        return sendJson(res, 200, { url: `${originOf(req)}/?t=${T.id}&k=${encodeURIComponent(signRestore(T.id, T.expiresAt, scopeOf(req)))}&launched=1#launched`, mode: 'shopify' });
       }
       // a Shopify app bot whose app is gone (uninstalled, its plan ended): never charged here. It is paid for again
       // through Shopify, by installing the app and choosing a plan (App Store requirement 1.2.1)
@@ -6469,7 +6490,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
         // our own checkout: back to the Studio's "Activating…" (launched=1, the restore key so it also lands on another
         // device) when paid, back to the Launch sheet when cancelled
         limitTrialAndIp(T, req, 'planpay', 10, 30, 'checkouts');
-        const back = `${originOf(req)}/?t=${T.id}&k=${encodeURIComponent(signRestore(T.id, T.expiresAt))}`;
+        const back = `${originOf(req)}/?t=${T.id}&k=${encodeURIComponent(signRestore(T.id, T.expiresAt, scopeOf(req)))}`;
         const r = await billing.startCheckout(T, { interval, email, kdAccount, successUrl: `${back}&launched=1#launched`, cancelUrl: `${back}&launch=1#launch` });
         T.checkoutStartedAt = new Date(now()).toISOString();
         await flushSpec(T);
@@ -6567,12 +6588,19 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       published: !!edits.published, hostedUrl: hosted, previewPath: `/site/?bot=${encodeURIComponent(T.id)}` };
   }
   /** GET /api/site/:id (server/devapi.mjs): a site's public view, or null (no such trial, no site yet, expired). */
-  /** The Shopify theme editor's preview key for a bot (server/shopify.mjs writes it to the app metafield). */
-  const previewKeyFor = (id) => createHmac('sha256', `knowbot-shopify-preview\n${secret}`).update(String(id)).digest().subarray(0, 18).toString('base64url');
+  /**
+   * The Shopify theme editor's preview key for a bot (server/shopify.mjs writes it to the app metafield). 144 bits,
+   * and it rotates: a new key every 2 days, the previous one still accepted, so any key works for at most 4 days
+   * (Shopify: a token that can appear in a page or URL expires within 7). The hourly Shopify sweep writes the new key.
+   */
+  const PREVIEW_PERIOD_MS = 2 * 86400000;
+  const previewKeyFor = (id, period = Math.floor(now() / PREVIEW_PERIOD_MS)) =>
+    createHmac('sha256', `knowbot-shopify-preview\n${secret}`).update(`${id}\n${period}`).digest().subarray(0, 18).toString('base64url');
   function previewOk(id, key) {
     if (!key || !TRIAL_ID_RE.test(String(id))) return false;
-    const want = Buffer.from(previewKeyFor(id)); const got = Buffer.from(String(key));
-    return got.length === want.length && timingSafeEqual(got, want);
+    const got = Buffer.from(String(key));
+    const period = Math.floor(now() / PREVIEW_PERIOD_MS);
+    return [period, period - 1].some((p) => { const want = Buffer.from(previewKeyFor(id, p)); return got.length === want.length && timingSafeEqual(got, want); });
   }
   async function sitePublic(id, { preview = null } = {}) {
     if (!TRIAL_ID_RE.test(String(id)) || deletedTrials.has(id)) return null;
@@ -6621,7 +6649,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     return lookLogo(T.spec.look);
   }
   function shareLinkOf(req, T, origin = originOf(req)) {
-    return `${origin}/?t=${encodeURIComponent(T.id)}&k=${encodeURIComponent(signRestore(T.id, T.expiresAt))}`;
+    return `${origin}/?t=${encodeURIComponent(T.id)}&k=${encodeURIComponent(signRestore(T.id, T.expiresAt, scopeOf(req)))}`;
   }
   /** Origin for a link handed back to the caller itself: Origin, else the Host it reached us on, else the public default. */
   function selfOriginOf(req) {
@@ -6848,7 +6876,8 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     async unlink(id, { reason = 'uninstalled' } = {}) {
       const T = await liveBot(id);
       if (!T) return;
-      T.flags.shopify = { ...(T.flags.shopify || {}), unlinkedAt: new Date(now()).toISOString(), reason, pixel: false };
+      // every Studio session opened from the app ends with the install (and stays ended if the app is installed again)
+      T.flags.shopify = { ...(T.flags.shopify || {}), unlinkedAt: new Date(now()).toISOString(), reason, pixel: false, gen: (Number(T.flags.shopify?.gen) || 0) + 1 };
       billing.endShopify(T);
       await flushSpec(T);
       // uninstalled: its last usage goes to Shopify now (24 hours at most), then the number is released
@@ -6868,7 +6897,9 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     },
     async studioLink(id) {
       const T = await liveBot(id);
-      return T ? `${siteUrl}/?t=${encodeURIComponent(id)}&k=${encodeURIComponent(signRestore(id, liveExpiry(T, T.expiresAt)))}` : null;
+      // a handoff key (15 minutes, this store's link only), never a long-lived restore key: anyone on the store's staff can
+      // open the app, and the link must not outlive their access or the install (server/trials.mjs scopeLive)
+      return T ? `${siteUrl}/?t=${encodeURIComponent(id)}&k=${encodeURIComponent(signRestore(id, liveExpiry(T, T.expiresAt), { s: 'shopify', h: 1, x: now() + SHOPIFY_HANDOFF_MS, g: Number(T.flags.shopify?.gen) || 0 }))}` : null;
     },
     /**
      * The app home's "what KnowBot will read": the website import's own finder (planOnly: robots, sitemaps and feed
@@ -7166,7 +7197,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
     if (!T.expiresAt && opts.expiresAt) T.expiresAt = opts.expiresAt;
     return answerFor(T, question, opts);
   }
-  return { handle, close, sweep, warnExpiring, noteInstall, trials, numbers, billing, shopify, shopifyPrivate,
+  return { handle, close, sweep, warnExpiring, noteInstall, trials, numbers, billing, shopify, shopifyPrivate, previewOk,
     /** /api/shopify/* (server/shopify.mjs): the app home, its API and the webhooks. */
     shopifyRoute: (req, res, url, p, m) => (enabled ? shopify.route(req, res, url, p, m, { readRaw: o.readRaw }) : sendJson(res, 503, { error: { status: 503, code: 'no_store', message: 'The Shopify app needs a knowDrive store on this server.' } })), billingPaused: (flags) => billing.paused(flags), signToken, verifyToken, signRestore, noteAsk, sitePublic, previewOk, siteLogoPublic, lookLogoPublic,
     /** The real expiry of a bot whose token, key or link was signed with `e` (an admin may have extended it since). */

@@ -1,0 +1,25 @@
+# Weekly dependency updates and security alerts for the published KnowBot repo
+# (Shopify app security check MISSING_DEPENDENCY_SECURITY_AUTOMATION).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - "/"
+      - "/cloudflare"
+      - "/integrations/shopify-app"
+      - "/integrations/shopify-app/extensions/knowbot-pixel"
+      - "/integrations/zapier"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: "/cloudflare"
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

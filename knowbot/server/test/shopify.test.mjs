@@ -283,6 +283,13 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     assert.equal((await S.api('/api/shopify/webhooks', { method: 'POST', headers: { 'x-shopify-topic': 'shop/redact', 'content-type': 'application/json' }, body: '{}' })).status, 401, 'no HMAC header');
   });
 
+  test('webhooks: the shop comes from the signed body; a header naming another shop is refused', async () => {
+    const raw = JSON.stringify({ shop_id: 1, shop_domain: SHOP });
+    const r = await S.api('/api/shopify/webhooks', { method: 'POST', headers: { 'content-type': 'application/json', 'x-shopify-topic': 'shop/redact', 'x-shopify-shop-domain': 'someone-else.myshopify.com', 'x-shopify-hmac-sha256': signWebhook(raw, F.clientSecret) }, body: raw });
+    assert.equal(r.status, 401);
+    assert.ok(await trialOf(botId), 'nothing was deleted');
+  });
+
   test('customers/data_request returns what KnowBot holds; customers/redact deletes it', async () => {
     const leads = S.kb.leads;
     leads.lead({ botId, channel: 'web', value: 'ana@example.com', question: 'Do you ship to Canada?' });
@@ -342,7 +349,43 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     } finally { st.scope = keepScope; doc.text = JSON.stringify({ ...JSON.parse(doc.text), scope: sc }); }
   });
 
+  test('the Studio link from the app: a 15-minute handoff to a 12-hour session; nothing minted in it lasts longer', async () => {
+    const link = (await (await post('studio', tok())).json()).studioUrl;
+    const k = new URL(link).searchParams.get('k');
+    const claims = (x) => JSON.parse(Buffer.from(String(x).split('.')[0], 'base64url').toString('utf8'));
+    assert.equal(claims(k).s, 'shopify');
+    assert.ok(claims(k).x - Date.now() <= 15 * 60000 + 5000, 'the link must be used within 15 minutes');
+    const restore = () => S.api(`/api/studio/trials/${botId}/restore`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': nextIp() }, body: JSON.stringify({ k }) });
+    // too late: the handoff is refused, and says how to get back in
+    S.clock.skew = 16 * 60000;
+    try {
+      const late = await restore();
+      assert.equal(late.status, 401);
+      assert.equal((await late.json()).error.code, 'session_ended');
+    } finally { S.clock.skew = 0; }
+    const t = await tokenFor(link);
+    assert.ok(claims(t.token).x - Date.now() <= 12 * 3600000 + 5000 && claims(t.token).x - Date.now() > 11 * 3600000, 'a 12-hour session');
+    assert.equal((await c.json(t, '')).status, 200);
+    // the handoff key is not a bearer, and every key or token the session is given is just as short
+    assert.equal((await c.json({ ...t, token: k }, '')).status, 401);
+    const g = await (await c.json(t, '')).json();
+    for (const x of [g.restoreKey, g.token, new URL(g.shareLink).searchParams.get('k')].filter(Boolean)) {
+      assert.equal(claims(x).s, 'shopify');
+      assert.ok(claims(x).x <= claims(t.token).x, 'never longer than the session');
+    }
+    // after 12 hours the session is over
+    S.clock.skew = 12 * 3600000 + 60000;
+    try {
+      const r = await c.json(t, '');
+      assert.equal(r.status, 401);
+      assert.equal((await r.json()).error.code, 'session_ended');
+    } finally { S.clock.skew = 0; }
+  });
+
   test('app/uninstalled: unlinked, token revoked, paused at once; reinstalling links the same bot again', async () => {
+    studioUrl = (await (await post('studio', tok())).json()).studioUrl;
+    const appSession = await tokenFor(studioUrl);
+    assert.equal((await c.json(appSession, '')).status, 200);
     const r = await hook('app/uninstalled', { id: 1, myshopify_domain: SHOP });
     assert.equal(r.status, 200);
     const rec = JSON.parse(shopDoc().text);
@@ -352,8 +395,14 @@ describe('Shopify app on the KnowBot server (fake Shopify)', () => {
     const T = await trialOf(botId);
     assert.ok(T.flags.shopify.unlinkedAt);
     assert.equal(studio().billingPaused(T.flags), true, 'stops answering now');
-    // the app is gone: the Studio still treats it as the app's bot, and never charges for it itself
-    const t = await tokenFor(studioUrl);
+    // every Studio session opened from the app ended with the install: its link and the sessions it opened
+    const u = new URL(studioUrl);
+    const again = await S.api(`/api/studio/trials/${botId}/restore`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': nextIp() }, body: JSON.stringify({ k: u.searchParams.get('k') }) });
+    assert.equal(again.status, 401);
+    assert.equal((await again.json()).error.code, 'session_ended');
+    assert.equal((await c.json(appSession, '')).status, 401, 'a session opened from the app before the uninstall is over');
+    // the app is gone: the Studio (its owner's own session) still treats it as the app's bot, and never charges for it itself
+    const t = { trialId: botId, token: studio().signToken(botId, Date.now() + DAY), ip: nextIp() };
     const g = await (await c.json(t, '')).json();
     assert.deepEqual(g.shopifyApp, { linked: false, shop: SHOP });
     const card = await (await c.json(t, '/shopify')).json();
@@ -795,6 +844,16 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
     const site = (h) => S.api(`/api/site/${botId}`, { headers: { 'x-forwarded-for': nextIp(), ...h } });
     assert.equal((await site({ 'x-knowbot-preview': key })).status, 200);
     assert.ok((await site({})).status >= 400);
+    // the key rotates every 2 days and the previous one is still taken, so a key works for at most 4 days (the hourly
+    // sweep writes the new key to the metafield); checked on the server's own clock, without touching the store
+    const DAY_MS = 86400000;
+    try {
+      S.clock.skew = 2 * DAY_MS;
+      assert.equal(S.kb.studio.previewOk(botId, key), true, 'the previous period\'s key still works');
+      S.clock.skew = 4 * DAY_MS + 60000;
+      assert.equal(S.kb.studio.previewOk(botId, key), false, 'a key older than two periods is refused');
+    } finally { S.clock.skew = 0; }
+    assert.equal(S.kb.studio.previewOk(botId, key), true);
   });
 
   test('Try your bot works while the store is private, and needs the Shopify session', async () => {

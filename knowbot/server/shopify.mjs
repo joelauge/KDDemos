@@ -624,6 +624,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     if (errs.length) fail(502, 'upstream', `Shopify refused the app settings: ${String(errs[0].message).slice(0, 120)}`);
     rec.metafieldAt = new Date(now()).toISOString();
     rec.metafieldBot = rec.botId;
+    rec.metafieldPreview = bots.previewKey ? bots.previewKey(rec.botId) : null;
     rec.metafieldError = null;
   }
   /**
@@ -643,7 +644,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
       const d = await admin(rec, '{ currentAppInstallation { id metafield(namespace: "' + METAFIELD_NS + '", key: "bot_id") { value } preview: metafield(namespace: "' + METAFIELD_NS + '", key: "preview_key") { value } } }');
       const inst = d?.currentAppInstallation;
       const previewRight = !bots.previewKey || inst?.preview?.value === bots.previewKey(rec.botId);
-      if (inst?.metafield?.value === rec.botId && previewRight && !rec.metafieldError) { rec.metafieldBot = rec.botId; return; }
+      if (inst?.metafield?.value === rec.botId && previewRight && !rec.metafieldError) { rec.metafieldBot = rec.botId; rec.metafieldPreview = inst?.preview?.value || null; return; }
       await writeMetafields(rec);
       log(`[shopify] ${rec.shop}: app settings for the theme embed written again`);
     } catch (e) {
@@ -1065,7 +1066,12 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const topic = String(headers['x-shopify-topic'] || '').toLowerCase();
     let body = {};
     try { body = JSON.parse(Buffer.from(raw).toString('utf8') || '{}'); } catch { fail(400, 'bad_request', 'invalid JSON'); }
-    const shop = normalizeShop(headers['x-shopify-shop-domain'] || body.shop_domain || body.myshopify_domain || body.domain);
+    // the HMAC covers the body, not the headers: the shop named in the signed body wins, and a header that names
+    // another shop is refused (a signed body replayed under another shop's header must not act on that shop)
+    const signedShop = normalizeShop(body.shop_domain || body.myshopify_domain || body.domain);
+    const headerShop = normalizeShop(headers['x-shopify-shop-domain']);
+    if (signedShop && headerShop && signedShop !== headerShop) fail(401, 'bad_hmac', 'The shop does not match the signed body.');
+    const shop = signedShop || headerShop;
     if (!shop) return { received: true, ignored: true };
     const hookId = String(headers['x-shopify-webhook-id'] || headers['x-shopify-event-id'] || '');
     if (hookId && seenHooks.has(hookId)) return { received: true, duplicate: true };
@@ -1108,7 +1114,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     });
   }
 
-  /** The hourly pass: every linked shop's plan is read again (cancellations and freezes have no webhook). */
+  /** The hourly pass: every linked shop's plan is read again (cancellations and freezes have no webhook), and the
+   *  theme editor's preview key written again when it has rotated. */
   async function sweep() {
     if (!cfg.on || typeof state.list !== 'function') return { checked: 0 };
     let n = 0;
@@ -1118,6 +1125,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
           const rec = await state.get(shop);
           if (!rec?.botId || rec.uninstalledAt) return;
           await checkPlan(rec);
+          // the theme editor's preview key rotates (server/trials.mjs previewKeyFor): write the new one once it changes
+          if (bots.previewKey && rec.metafieldPreview !== bots.previewKey(rec.botId)) await ensureMetafields(rec, { force: true });
           await state.put(rec);
           n++;
         });
