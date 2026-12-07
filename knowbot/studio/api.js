@@ -5,7 +5,7 @@
 // - Streaming helpers call onEvent(type, data, id) with `data` already JSON-parsed (comment pings are skipped).
 // - Every trial call sends Authorization: Bearer <token>. 401 (or a 404/expired on the trial itself) marks the trial
 //   expired in the store and emits 'trial:expired' {status, code}; B posts the ExpiredCard.
-// - No custom request headers other than content-type, authorization and x-filename (Worker CORS).
+// - No custom request headers other than content-type, authorization, x-filename and x-knowbot-preview (Worker CORS).
 
 import { hostedApi } from '../lib/site-config.js';
 import { getState, setState, emit, batch } from './store.js';
