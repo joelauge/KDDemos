@@ -272,11 +272,21 @@ export function planStateOf(sub, { nowMs = Date.now(), source = 'partner', meter
       trialEndsAt: trialEnd ? new Date(trialEnd).toISOString() : null, periodEnd, cancelAtEnd: false, source, phone };
   }
   const trialEndsAt = iso(sub.trialEndsAt);
-  const item = Array.isArray(sub.items) ? sub.items[0] : null;
-  const period = String(sub.billingPeriod || '').toUpperCase();
+  const intervalOf = (v) => { const x = String(v || '').toUpperCase(); return x === 'ANNUAL' || x === 'EVERY_365_DAYS' || x === 'YEARLY' ? 'year' : x ? 'month' : null; };
+  // the plan's own item: the subscription also lists its usage meters (the phone plan), which are not the plan
+  const meterSet = new Set([meters.number, meters.minute, meters.text]);
+  const planItemOf = (items) => { const list = Array.isArray(items) ? items.filter(Boolean) : []; return list.find((i) => !meterSet.has(i.handle)) || list[0] || null; };
+  const nameOf = (i) => (i?.description || i?.handle ? String(i.description || i.handle).slice(0, 80) : null);
+  const priceOfItem = (i, interval) => { const a = Number(i?.price?.amount); return i?.price?.__typename === 'FlatRatePrice' && Number.isFinite(a) ? { amount: a, currency: /^[A-Z]{3}$/.test(String(i.price.currency || '')) ? i.price.currency : 'USD', interval: interval || 'month' } : null; };
+  const item = planItemOf(sub.items);
+  const interval = intervalOf(sub.billingPeriod);
+  // a change Shopify starts at the next billing cycle (a downgrade, yearly to monthly): the merchant keeps paying for the
+  // current plan until then, and the app home says which plan comes next and when
+  const nextItem = sub.pendingUpdate ? planItemOf(sub.pendingUpdate.items) : null;
+  const nextInterval = intervalOf(sub.pendingUpdate?.billingPeriod) || interval;
+  const pending = nextItem ? { name: nameOf(nextItem), handle: nextItem.handle || null, price: priceOfItem(nextItem, nextInterval), interval: nextInterval, at: iso(sub.currentBillingCycle?.endTime) || trialEndsAt } : null;
   return { active: true, status: trialEndsAt && Date.parse(trialEndsAt) > nowMs ? 'trialing' : 'active',
-    name: (item?.description || item?.handle) ? String(item.description || item.handle).slice(0, 80) : null,
-    interval: period === 'ANNUAL' || period === 'EVERY_365_DAYS' || period === 'YEARLY' ? 'year' : period ? 'month' : null,
+    name: nameOf(item), handle: item?.handle || null, listPrice: priceOfItem(item, interval), interval, pending,
     trialEndsAt, periodEnd: iso(sub.currentBillingCycle?.endTime), cancelAtEnd: sub.cancelAtEndOfCycle === true, source, phone: phonePlanOf(sub, meters, { nowMs }),
     // a switch to the phone plan that Shopify starts at the next billing cycle (sub.pendingUpdate)
     phonePending: !!(sub.pendingUpdate?.items || []).some((i) => [meters.number, meters.minute, meters.text].includes(i?.handle)) };
@@ -517,7 +527,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     else if (!rec.shopId) diag.push('Partner API skipped (no shop id)');
     if (partnerOn() && rec.shopId) {
       try {
-        const q = 'query ($appId: ID!, $shopId: ID!) { activeSubscription(appId: $appId, shopId: $shopId) { billingPeriod cancelAtEndOfCycle trialEndsAt currentBillingCycle { startTime endTime } items { handle description price { __typename ... on FlatRatePrice { amount } ... on TieredPrice { tiers { upTo amountPerUnit amount } } } } pendingUpdate { items { handle } } } }';
+        const PRICE = 'price { __typename ... on FlatRatePrice { amount currency } ... on TieredPrice { tiers { upTo amountPerUnit amount } } }';
+        const q = `query ($appId: ID!, $shopId: ID!) { activeSubscription(appId: $appId, shopId: $shopId) { billingPeriod cancelAtEndOfCycle trialEndsAt currentBillingCycle { startTime endTime } items { handle description ${PRICE} } pendingUpdate { billingPeriod items { handle description ${PRICE} } } } }`;
         const res = await fetchImpl(`${cfg.partner.base}/${encodeURIComponent(cfg.partner.orgId)}/api/${PARTNER_API_VERSION}/graphql.json`, { method: 'POST',
           headers: { 'content-type': 'application/json', 'x-shopify-access-token': cfg.partner.token }, body: JSON.stringify({ query: q, variables: { appId: cfg.partner.appGid, shopId: rec.shopId } }),
           signal: AbortSignal.timeout(15000) });
@@ -529,7 +540,18 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
         const seen = `${(sub?.items || []).map((i) => i?.handle || '?').join(',') || '-'} | pending ${(sub?.pendingUpdate?.items || []).map((i) => i?.handle || '?').join(',') || '-'} | trial ${sub?.trialEndsAt || '-'} | cycle ${sub?.currentBillingCycle?.startTime || '-'}..${sub?.currentBillingCycle?.endTime || '-'}`;
         if (rec.planSeen !== seen) { log(`[shopify] ${rec.shop}: subscription items ${seen}`); rec.planSeen = seen; }
         diag.push(sub ? `Partner API: ${seen}` : 'Partner API: no subscription');
-        if (p.active) { p.price = await readPrice(rec); return done(p); }
+        if (p.active) {
+          // the Admin API names the plan as the merchant chose it on Shopify's plan page; while a change waits for the next
+          // billing cycle it already shows the NEW plan (the Partner API keeps the one billed now)
+          const a = await readAdminActive(rec);
+          if (p.pending) { if (a?.name) p.pending.name = a.name; }
+          else if (a?.name) p.name = a.name;
+          // the price Shopify bills: the plan's contract price, else what the Admin API shows
+          p.price = p.listPrice || a?.price || null;
+          delete p.listPrice;
+          diag.push(`Admin API: ${a ? `${a.name || '?'}${a.test ? ' (test)' : ''}` : 'no subscription'}`);
+          return done(p);
+        }
         // no managed pricing contract seen for the shop: a plan the Admin API shows still counts (a subscription from
         // before App Pricing, or one the Partner API does not report yet), so a merchant who chose a plan is never sent back
       } catch (e) { diag.push(`Partner API failed: ${e.message}`); log(`[shopify] ${rec.shop}: Partner API plan read failed (${e.message}); reading the Admin API`); }
@@ -557,11 +579,13 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     }
     return null;
   }
-  async function readPrice(rec) {
+  /** The Admin API's active subscription: { name, price, test } or null (none, or the read failed). */
+  async function readAdminActive(rec) {
     try {
-      const d = await admin(rec, `{ currentAppInstallation { activeSubscriptions { status ${PRICE_FIELDS} } } }`);
-      return priceOf((d?.currentAppInstallation?.activeSubscriptions || []).find((s) => String(s.status).toUpperCase() === 'ACTIVE'));
-    } catch (e) { log(`[shopify] ${rec.shop}: plan price not read: ${e.message}`); return null; }
+      const d = await admin(rec, `{ currentAppInstallation { activeSubscriptions { name status test ${PRICE_FIELDS} } } }`);
+      const sub = (d?.currentAppInstallation?.activeSubscriptions || []).find((s) => String(s.status).toUpperCase() === 'ACTIVE');
+      return sub ? { name: sub.name ? String(sub.name).slice(0, 80) : null, price: priceOf(sub), test: !!sub.test } : null;
+    } catch (e) { log(`[shopify] ${rec.shop}: Admin API plan not read: ${e.message}`); return null; }
   }
   /** Reads the plan and records it (on the shop and its bot). A failed read keeps the last known plan. */
   async function checkPlan(rec) {
@@ -570,7 +594,7 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     if (!plan) return rec.plan || null;
     const was = rec.plan;
     rec.plan = { ...plan, checkedAt: new Date(now()).toISOString(), ...(plan.active ? { lastActiveAt: new Date(now()).toISOString() } : { lastActiveAt: was?.lastActiveAt || null }) };
-    if (!was || was.status !== plan.status) log(`[shopify] ${rec.shop}: plan ${plan.status}${plan.name ? ` (${plan.name})` : ''}`);
+    if (!was || was.status !== plan.status || was.name !== plan.name || was.pending?.name !== plan.pending?.name) log(`[shopify] ${rec.shop}: plan ${plan.status}${plan.name ? ` (${plan.name})` : ''}${plan.pending ? `, changing to ${plan.pending.name || '?'} on ${plan.pending.at || '?'}` : ''}`);
     if (rec.botId) await bots.applyPlan(rec.botId, rec.plan, { shop: rec.shop, shopId: rec.shopId || null, planUrl: planPageUrl(rec.shop, cfg.appHandle) }).catch((e) => log(`[shopify] ${rec.shop}: plan not applied to its bot: ${e.message}`));
     return rec.plan;
   }
@@ -649,7 +673,8 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const seen = info?.seenHost && hosts.includes(String(info.seenHost).toLowerCase()) ? info.seenHost : null;
     return {
       shop: rec.shop, name: rec.name || null, storefront: rec.storefront || rec.shop,
-      plan: rec.plan ? { active: !!rec.plan.active, status: rec.plan.status, name: rec.plan.name, trialEndsAt: rec.plan.trialEndsAt, periodEnd: rec.plan.periodEnd, cancelAtEnd: !!rec.plan.cancelAtEnd, price: rec.plan.price || null } : { active: false, status: 'none' },
+      plan: rec.plan ? { active: !!rec.plan.active, status: rec.plan.status, name: rec.plan.name, trialEndsAt: rec.plan.trialEndsAt, periodEnd: rec.plan.periodEnd, cancelAtEnd: !!rec.plan.cancelAtEnd, price: rec.plan.price || null, interval: rec.plan.interval || null,
+        pending: rec.plan.pending ? { name: rec.plan.pending.name || null, price: rec.plan.pending.price || null, interval: rec.plan.pending.interval || null, at: rec.plan.pending.at || null } : null } : { active: false, status: 'none' },
       offer: cfg.offer,
       planUrl: planPageUrl(rec.shop, cfg.appHandle),
       // what Shopify reported at the last plan check, shown only while no plan is seen (for support)

@@ -828,6 +828,35 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
     assert.equal(s.embed.linked, true);
   });
 
+  test('a plan change is shown as the merchant chose it: right away, or a downgrade waiting for the next billing cycle', async () => {
+    const st = F.shop(SHOP);
+    const keep = { sub: st.subscription, admin: st.adminSubs };
+    const cycleEnd = new Date(Date.now() + 20 * 86400000).toISOString();
+    const item = (handle, description, amount) => ({ handle, description, price: { __typename: 'FlatRatePrice', amount: String(amount), currency: 'USD' } });
+    const adminSub = (name, amount) => ({ id: 'gid://shopify/AppSubscription/9', name, status: 'ACTIVE', trialDays: 0, createdAt: new Date(Date.now() - 40 * 86400000).toISOString(), currentPeriodEnd: cycleEnd, test: true,
+      lineItems: [{ plan: { pricingDetails: { __typename: 'AppRecurringPricing', interval: 'EVERY_30_DAYS', price: { amount: String(amount), currencyCode: 'USD' } } } }] });
+    try {
+      // a change that takes effect at once (a reinstall, an upgrade): the Admin API's plan name, the contract's price,
+      // even where the store is charged nothing (a development store shows $0 in the Admin API)
+      st.subscription = { billingPeriod: 'MONTHLY', cancelAtEndOfCycle: false, trialEndsAt: null, currentBillingCycle: { startTime: new Date().toISOString(), endTime: cycleEnd }, items: [item('business-monthly', 'KnowBot', 299)], pendingUpdate: null };
+      st.adminSubs = [adminSub('Business', 0)];
+      let s = await (await post('session', tok())).json();
+      assert.equal(s.plan.name, 'Business');
+      assert.deepEqual(s.plan.price, { amount: 299, currency: 'USD', interval: 'month' });
+      assert.equal(s.plan.pending, null);
+      // Enterprise → Business monthly: a downgrade waits for the end of the cycle. The Partner API keeps billing
+      // Enterprise (pendingUpdate: Business); the Admin API already shows Business
+      st.subscription = { ...st.subscription, items: [item('enterprise', 'Enterprise', 999)], pendingUpdate: { billingPeriod: 'MONTHLY', items: [item('business-monthly', 'Business monthly', 299)] } };
+      st.adminSubs = [adminSub('Business', 299)];
+      s = await (await post('session', tok())).json();
+      assert.equal(s.plan.name, 'Enterprise', 'the plan billed now');
+      assert.deepEqual(s.plan.price, { amount: 999, currency: 'USD', interval: 'month' });
+      assert.deepEqual(s.plan.pending, { name: 'Business', price: { amount: 299, currency: 'USD', interval: 'month' }, interval: 'month', at: cycleEnd });
+      const g = await (await get('status', tok())).json();
+      assert.equal(g.plan.pending.name, 'Business', 'kept for every status read');
+    } finally { st.subscription = keep.sub; st.adminSubs = keep.admin; await post('session', tok()); }
+  });
+
   test('ticked types are honoured by the Admin API import', async () => {
     const r = await post('import', tok(), { types: ['products', 'policies'] });
     assert.equal(r.status, 200);

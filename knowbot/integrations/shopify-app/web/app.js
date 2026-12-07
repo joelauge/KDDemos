@@ -132,10 +132,22 @@ function offerText(o) {
   if (!opts.length) return '';
   return `${o.name ? `${o.name}: ` : ''}${opts.join(' or ')}${o.trialDays ? `, with a ${o.trialDays}-day free trial` : ''}.`;
 }
+/** "$649 per month, " / "no charge, " (a plan this store gets free, such as on a development store) / "". */
+function planPrice(pr) {
+  if (!pr || !Number.isFinite(Number(pr.amount))) return '';
+  return Number(pr.amount) === 0 ? 'no charge, ' : `${priceText(pr.amount, pr.currency)} per ${pr.interval === 'year' ? 'year' : 'month'}, `;
+}
+const shortDate = (v) => new Date(v).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
 function planText(p) {
   if (!p?.active) return 'No plan';
+  const now = planNow(p);
+  // a change Shopify starts at the next billing cycle (a downgrade): the plan billed now, and the one that follows
+  if (p.pending?.name) return `${now}. Changes to ${p.pending.name}${p.pending.price ? ` (${planPrice(p.pending.price).replace(/, $/, '')})` : ''}${p.pending.at ? ` on ${shortDate(p.pending.at)}` : ' at the end of this billing cycle'}`;
+  return now;
+}
+function planNow(p) {
   const name = p.name ? `${p.name}, ` : '';
-  const price = p.price ? `${priceText(p.price.amount, p.price.currency)} per ${p.price.interval === 'year' ? 'year' : 'month'}, ` : '';
+  const price = planPrice(p.price);
   if (p.status === 'trialing' && p.trialEndsAt) return `${name}${price}free trial until ${new Date(p.trialEndsAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}`;
   return `${name}${price}active${p.cancelAtEnd && p.periodEnd ? `, ends ${new Date(p.periodEnd).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}` : ''}`;
 }
