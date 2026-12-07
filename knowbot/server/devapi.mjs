@@ -36,6 +36,7 @@
 //   POST /v1/bots/:botId/sale          the owner's order page reports an order for a click id (site/sale.js)
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { promises as fsp } from 'node:fs';
 import { sealKey, openKey, HAIKU_MODEL, queryVariantsOf } from './providers.mjs';
 import { logQuestion, questionInsights, NEVER_CITE_TAGS, parseQuestionPath, scrubQuestion, questionFromChat, hashCaller, CHANNELS } from './questions.mjs';
@@ -360,6 +361,17 @@ export function createDevApi(o = {}) {
       return JSON.parse(await res.text());
     } catch { return null; }
   }
+  // The Shopify theme editor's preview (server/shopify.mjs writes the store's preview key into an app metafield; the
+  // theme embed prints it only when Shopify renders the editor, request.design_mode): a request carrying the key
+  // (x-knowbot-preview header, or ?kbp= on a WebSocket, which has no headers) may use a private bot. Request-scoped.
+  const previewCtx = new AsyncLocalStorage();
+  const previewOf = (req) => {
+    const h = req.headers?.['x-knowbot-preview'];
+    let q = null;
+    try { q = new URL(req.url || '', 'http://x').searchParams.get('kbp'); } catch { /* no query */ }
+    const v = String((Array.isArray(h) ? h[0] : h) || q || '');
+    return /^[A-Za-z0-9_-]{16,64}$/.test(v) ? v : null;
+  };
   async function resolveTarget(botId, who = null, { allowPrivate = false } = {}) {
     const id = String(botId || '').toLowerCase();
     if (TRIAL_ID_RE.test(id)) {
@@ -385,7 +397,9 @@ export function createDevApi(o = {}) {
       // its store; it goes live by itself when the store opens. Its owner tests it in the app (POST /api/shopify/try).
       // allowPrivate: only the public settings route (GET /v1/channels/:id), which then returns the chat's look and switches
       // and nothing about the store's content, so a password-protected store's own chat bubble still wears its look
-      const isPrivate = !(who?.kind === 'trial' && !who.scope) && await studio.shopifyPrivate?.(flags || T?.flags || null);
+      const preview = previewCtx.getStore()?.preview;
+      const isPrivate = !(who?.kind === 'trial' && !who.scope) && !(preview && studio.previewOk?.(id, preview))
+        && await studio.shopifyPrivate?.(flags || T?.flags || null);
       if (isPrivate && !allowPrivate) throw new ApiError(403, 'bot_private', PRIVATE_MESSAGE);
       if (isPrivate) return { kind: 'trial', id, T, spec, flags: flags || T?.flags || null, private: true };
       // flags (e.g. the Shopify store import that turns on texted product links) also when only the saved doc is loaded
@@ -1535,6 +1549,9 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
   }
   /** server.mjs 'upgrade' listener. → true when the path is ours (handled or refused), false to let others decide. */
   function upgrade(req, socket, head) {
+    return previewCtx.run({ preview: previewOf(req) }, () => upgradeIn(req, socket, head));
+  }
+  function upgradeIn(req, socket, head) {
     const p = String(req.url || '').split('?')[0];
     const wv = WEBVOICE_RE.exec(p);
     if (wv) return webVoiceUpgrade(req, socket, head, decodeURIComponent(wv[1]));
@@ -1856,7 +1873,7 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
       const ip = typeof o.clientIp === 'function' ? o.clientIp(req) : (req.socket?.remoteAddress || 'unknown');
       const rl = limit(`sitecfg:${ip}`, 30);
       if (rl.limited) throw new ApiError(429, 'rate_limit_exceeded', `Too many requests. Try again in ${rl.retryAfter}s.`, {}, { 'retry-after': String(rl.retryAfter) });
-      const s = TRIAL_ID_RE.test(id) && studio?.sitePublic ? await studio.sitePublic(id) : null;
+      const s = TRIAL_ID_RE.test(id) && studio?.sitePublic ? await studio.sitePublic(id, { preview: previewCtx.getStore()?.preview }) : null;
       if (!s) throw new ApiError(404, 'site_not_found', 'This page is not available.');
       let owner = false;
       if (bearerOf(req)) { try { const who = await authKey(req, id); owner = who.kind === 'trial' && !who.scope; } catch { owner = false; } }
@@ -1945,7 +1962,7 @@ ${p.receipt?.digest ? `<p class="meta mono">Receipt <span class="file">${e(Strin
     p = p || url.pathname;
     m = m || req.method;
     if (/^\/api\/(?:v1(?:\/|$)|[pr]\/|mcp\/)/.test(p)) { req.kbApiPrefix = '/api'; p = p.slice(4); }
-    try { await route(req, res, url, p, m); } catch (e) {
+    try { await previewCtx.run({ preview: previewOf(req) }, () => route(req, res, url, p, m)); } catch (e) {
       if (!['GET', 'HEAD'].includes(m) && !req.readableEnded) req.resume();
       if (res.headersSent) { try { res.end(); } catch {} return; }
       sendErr(res, e);

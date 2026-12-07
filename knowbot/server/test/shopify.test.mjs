@@ -779,6 +779,24 @@ describe('Shopify app: the import reads the Admin API; the bot stays private unt
     assert.equal((await ask(botId, 'How much is the Aurora Desk Lamp?')).status, 403);
   });
 
+  test('while the store is private: the theme editor preview (the app metafield\'s preview key) answers; nobody else does', async () => {
+    const key = F.shop(SHOP).metafields['knowbot.preview_key'];
+    assert.match(String(key), /^[A-Za-z0-9_-]{24}$/, 'the preview key is written to the app metafield with the bot id');
+    const askWith = (h, q = '') => S.api(`/v1/bots/${botId}/web${q}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': nextIp(), ...h }, body: JSON.stringify({ question: 'How much is the Aurora Desk Lamp?' }) });
+    const ok = await askWith({ 'x-knowbot-preview': key });
+    assert.equal(ok.status, 200, 'the preview answers');
+    assert.equal(typeof (await ok.json()).answer, 'string');
+    assert.equal((await askWith({}, `?kbp=${key}`)).status, 200, 'the key in the query (a WebSocket has no headers)');
+    // a wrong key, another bot's key or none: the public refusal, unchanged
+    assert.equal((await askWith({ 'x-knowbot-preview': key.slice(0, -2) + (key.endsWith('AA') ? 'BB' : 'AA') })).status, 403);
+    assert.equal((await askWith({ 'x-knowbot-preview': 'x'.repeat(24) })).status, 403);
+    assert.equal((await askWith({})).status, 403);
+    // the homepage search page, in the preview only
+    const site = (h) => S.api(`/api/site/${botId}`, { headers: { 'x-forwarded-for': nextIp(), ...h } });
+    assert.equal((await site({ 'x-knowbot-preview': key })).status, 200);
+    assert.ok((await site({})).status >= 400);
+  });
+
   test('Try your bot works while the store is private, and needs the Shopify session', async () => {
     assert.equal((await post('try', null, { question: 'How much is the Aurora Desk Lamp?' })).status, 401);
     assert.equal((await post('try', signSessionToken({ shop: SHOP, clientId: CID, secret: 'wrong' }), { question: 'x' })).status, 401);

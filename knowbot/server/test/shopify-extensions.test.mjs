@@ -93,7 +93,7 @@ function renderEmbed(src, ctx) {
   };
   t = t.replace(/\{%-?\s*liquid([\s\S]*?)-?%\}/, (_, body) => {
     const stack = [true];
-    for (const raw of body.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    for (const raw of body.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))) {
       let m;
       // conditions: `a`, `a == 'x'`, joined by `and`
       const cond = (c) => c.split(/\s+and\s+/).every((p) => { const e = /^(.+?)\s*==\s*'([^']*)'$/.exec(p.trim()); return e ? val(e[1]) === e[2] : !!val(p.trim()); });
@@ -104,7 +104,9 @@ function renderEmbed(src, ctx) {
     }
     return '';
   });
-  t = t.replace(/\{%-?\s*if (\w+) != blank\s*-?%\}([\s\S]*?)\{%-?\s*endif\s*-?%\}/g, (_, v, inner) => (vars[v] != null && String(vars[v]).trim() !== '' ? inner : ''));
+  // innermost first: an {% if %} whose body holds no other {% if %}
+  const IF = /\{%-?\s*if (\w+) != blank\s*-?%\}((?:(?!\{%-?\s*if\b)[\s\S])*?)\{%-?\s*endif\s*-?%\}/;
+  while (IF.test(t)) t = t.replace(IF, (_, v, inner) => (vars[v] != null && String(vars[v]).trim() !== '' ? inner : ''));
   t = t.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, e) => val(e));
   if (/\{%|\{\{/.test(t)) throw new Error(`template constructs left over: ${t}`);
   return t.trim();
@@ -112,7 +114,7 @@ function renderEmbed(src, ctx) {
 
 describe('theme app embed (Liquid)', () => {
   const src = read('extensions/knowbot-theme/blocks/knowbot-embed.liquid');
-  const ctx = (bot, api, s = { chat: true, voice: false, homepage: true }, pageType = 'index') => ({ app: { metafields: { knowbot: { bot_id: { value: bot }, api_base: { value: api } } } }, block: { settings: s }, request: { page_type: pageType } });
+  const ctx = (bot, api, s = { chat: true, voice: false, homepage: true }, pageType = 'index', designMode = false) => ({ app: { metafields: { knowbot: { bot_id: { value: bot }, api_base: { value: api }, preview_key: { value: 'PrEvIeWkEy_0123456789abc' } } } }, block: { settings: s }, request: { page_type: pageType, design_mode: designMode } });
   test('every printed value goes through escape', () => {
     const body = src.replace(/\{%\s*schema\s*%\}[\s\S]*?\{%\s*endschema\s*%\}/, '').replace(/\{%-?\s*comment\s*-?%\}[\s\S]*?\{%-?\s*endcomment\s*-?%\}/, '');
     const outputs = [...body.matchAll(/\{\{([\s\S]*?)\}\}/g)].map((m) => m[1].trim());
@@ -124,6 +126,11 @@ describe('theme app embed (Liquid)', () => {
     assert.equal(renderEmbed(src, ctx('tr_abcdefghijklmnop', 'https://agent.knowbot.app')),
       '<script type="module" src="https://knowbot.knowdrive.ai/lib/embed.js" data-bot="tr_abcdefghijklmnop" data-api="https://agent.knowbot.app" data-chat="on" data-voice="off" data-homepage="on" data-via="shopify-app"></script>');
     assert.match(renderEmbed(src, ctx('tr_abcdefghijklmnop', null, { chat: false, voice: true, homepage: false })), /data-api="https:\/\/agent\.knowbot\.app" data-chat="off" data-voice="on" data-homepage="off"/, 'the default API');
+  });
+  test('the preview key is printed in the theme editor only (request.design_mode), never on the live storefront', () => {
+    const live = renderEmbed(src, ctx('tr_abcdefghijklmnop', null));
+    assert.doesNotMatch(live, /preview|PrEvIeW/);
+    assert.match(renderEmbed(src, ctx('tr_abcdefghijklmnop', null, undefined, 'product', true)), /data-via="shopify-app" data-preview="PrEvIeWkEy_0123456789abc"><\/script>$/);
   });
   test('Homepage search is printed on the homepage only', () => {
     for (const t of ['product', 'collection', 'cart', 'page', 'article', 'blog', 'search']) {

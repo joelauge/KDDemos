@@ -369,7 +369,7 @@ button { font: inherit; color: inherit; }
     if (backdrop) backdrop.inert = false;
     document.removeEventListener('keydown', onKey, true);
     document.removeEventListener('focusin', onFocusIn);
-    if (!HOSTED && site?.showOn !== 'every-visit') sSet('localStorage', CLOSED_KEY, '1');
+    if (!HOSTED && d.preview !== '1' && site?.showOn !== 'every-visit') sSet('localStorage', CLOSED_KEY, '1');
     const back = prevFocus && prevFocus.isConnected && prevFocus !== ui.pill ? prevFocus : ui.pill;
     try { back.focus({ preventScroll: true }); } catch { ui.pill.focus(); }
     status.textContent = '';
@@ -707,7 +707,8 @@ button { font: inherit; color: inherit; }
     const q = HOSTED ? params.get('q') : null;
     const closedBefore = !HOSTED && site.showOn !== 'every-visit' && sGet('localStorage', CLOSED_KEY) === '1';
     // inside someone else's frame (the hosted link showing this homepage) it waits behind its button
-    if (HOSTED || (!closedBefore && !framed)) { openIt(null); if (q) ask(q); }
+    // the Shopify theme editor's preview (data-preview from ../lib/embed.js): open, as a first visit to the store would
+    if (HOSTED || d.preview === '1' || (!closedBefore && !framed)) { openIt(null); if (q) ask(q); }
     else ui.pill.hidden = false;
   }
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start, { once: true });

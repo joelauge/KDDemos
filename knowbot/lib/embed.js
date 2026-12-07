@@ -73,6 +73,30 @@ const apiParam = (() => {
 })();
 // no data-api: the hosted script finds its own API (lib/site-config.js), so the website line never names the server
 const apiBase = apiParam || d.api || apiForScriptHost(me.hostname) || (me.port === '8787' ? me.origin : location.port === '8787' ? location.origin : 'http://localhost:8787');
+// The Shopify theme editor's preview (data-preview, printed by the theme embed only in the editor): requests to the
+// KnowBot API from this page carry the store's preview key, so a bot kept private by the store's password still
+// answers here, for the merchant, and nowhere else (server/devapi.mjs resolveTarget checks the key).
+const preview = /^[A-Za-z0-9_-]{16,64}$/.test(d.preview || '') && window.Shopify?.designMode === true ? d.preview : null;
+if (preview) {
+  const apiOrigin = (() => { try { return new URL(apiBase).origin; } catch { return null; } })();
+  const ours = (u) => { try { return new URL(u, location.href).origin === apiOrigin; } catch { return false; } };
+  const f0 = window.fetch;
+  window.fetch = function (input, init) {
+    const url = typeof input === 'string' || input instanceof URL ? String(input) : input?.url;
+    if (!apiOrigin || !ours(url)) return f0.call(this, input, init);
+    const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
+    headers.set('x-knowbot-preview', preview);
+    return f0.call(this, input, { ...init, headers });
+  };
+  const WS0 = window.WebSocket;
+  const wsOrigin = apiOrigin && apiOrigin.replace(/^http/, 'ws');
+  window.WebSocket = class extends WS0 {
+    constructor(u, ...rest) {
+      try { const x = new URL(String(u)); if (x.origin === wsOrigin) { x.searchParams.set('kbp', preview); u = x.href; } } catch { /* as given */ }
+      super(u, ...rest);
+    }
+  };
+}
 const engine = d.engine === 'webllm' ? { type: 'webllm', ...(d.model ? { model: d.model } : {}) } : d.engine === 'openai'
   ? { type: 'openai', baseUrl: d.llm, model: d.model } : { type: 'server' };
 
@@ -231,6 +255,7 @@ const startHomepage = (beside) => {
   try { s.dataset.api = new URL(apiRoot).origin; } catch { /* the overlay finds its API from its own address */ }
   if (d.theme) s.dataset.theme = d.theme;
   if (beside) s.dataset.beside = beside;
+  if (preview) s.dataset.preview = '1';
   document.body.append(s);
 };
 

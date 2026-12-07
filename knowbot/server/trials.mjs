@@ -6567,16 +6567,23 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
       published: !!edits.published, hostedUrl: hosted, previewPath: `/site/?bot=${encodeURIComponent(T.id)}` };
   }
   /** GET /api/site/:id (server/devapi.mjs): a site's public view, or null (no such trial, no site yet, expired). */
-  async function sitePublic(id) {
+  /** The Shopify theme editor's preview key for a bot (server/shopify.mjs writes it to the app metafield). */
+  const previewKeyFor = (id) => createHmac('sha256', `knowbot-shopify-preview\n${secret}`).update(String(id)).digest().subarray(0, 18).toString('base64url');
+  function previewOk(id, key) {
+    if (!key || !TRIAL_ID_RE.test(String(id))) return false;
+    const want = Buffer.from(previewKeyFor(id)); const got = Buffer.from(String(key));
+    return got.length === want.length && timingSafeEqual(got, want);
+  }
+  async function sitePublic(id, { preview = null } = {}) {
     if (!TRIAL_ID_RE.test(String(id)) || deletedTrials.has(id)) return null;
     const had = trials.has(id);
     const T = trialFor(id);
     await loadSpecDoc(T);
     // a Shopify app bot has no Studio "Publish" step: the merchant turning on Homepage search in the theme editor is
     // the publish, so its page is made here on first use (and remade when its files change, checked every few minutes)
-    // (not while the store's password is on: then the bot stays private, as its chat does)
+    // (not while the store's password is on: then the bot stays private, as its chat does, except in the theme editor's preview)
     const app = shopifyAppOf(T);
-    const appOpen = !!app?.linked && T.flags.shopify?.private !== true;
+    const appOpen = !!app?.linked && (T.flags.shopify?.private !== true || previewOk(id, preview));
     if (appOpen) await appSite(T);
     if (!T.flags.site) { if (!had) trials.delete(id); return null; }
     if (T.expiresAt) T.expiresAt = liveExpiry(T, T.expiresAt);
@@ -6754,6 +6761,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
   const SHOPIFY_EXTEND_DAYS = 30;
   /** The Studio's side of the Shopify app: bots made from a shop, linked to it, billed through its plan. */
   const shopifyBots = {
+    previewKey: (id) => previewKeyFor(id),
     /** "Build your bot": a new bot named after the shop, importing its storefront (the Studio's website import). */
     async create({ shop, url, name, kinds = null, source = null, private: priv = null }) {
       const tid = `tr_${randB32(16)}`;
@@ -7160,7 +7168,7 @@ Allowed patch fields: name (≤40), org (≤60), purpose (≤200), audience (cus
   }
   return { handle, close, sweep, warnExpiring, noteInstall, trials, numbers, billing, shopify, shopifyPrivate,
     /** /api/shopify/* (server/shopify.mjs): the app home, its API and the webhooks. */
-    shopifyRoute: (req, res, url, p, m) => (enabled ? shopify.route(req, res, url, p, m, { readRaw: o.readRaw }) : sendJson(res, 503, { error: { status: 503, code: 'no_store', message: 'The Shopify app needs a knowDrive store on this server.' } })), billingPaused: (flags) => billing.paused(flags), signToken, verifyToken, signRestore, noteAsk, sitePublic, siteLogoPublic, lookLogoPublic,
+    shopifyRoute: (req, res, url, p, m) => (enabled ? shopify.route(req, res, url, p, m, { readRaw: o.readRaw }) : sendJson(res, 503, { error: { status: 503, code: 'no_store', message: 'The Shopify app needs a knowDrive store on this server.' } })), billingPaused: (flags) => billing.paused(flags), signToken, verifyToken, signRestore, noteAsk, sitePublic, previewOk, siteLogoPublic, lookLogoPublic,
     /** The real expiry of a bot whose token, key or link was signed with `e` (an admin may have extended it since). */
     expiryOf: async (id, e) => { if (!TRIAL_ID_RE.test(String(id)) || deletedTrials.has(id)) return Number(e) || 0; const had = trials.has(id); const T = trialFor(id); await loadSpecDoc(T); const x = liveExpiry(T, e); if (!had && !T.expiresAt) trials.delete(id); return x; }, productsFor: productsForTrial,
     // a trial bot's answer on the API, AI agents, channels and the website widget (devapi): the Studio's own pipeline

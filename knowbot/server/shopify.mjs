@@ -616,6 +616,9 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     const m = await admin(rec, 'mutation ($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { metafields { key } userErrors { field message } } }', { m: [
       { ownerId, namespace: METAFIELD_NS, key: 'bot_id', type: 'single_line_text_field', value: rec.botId },
       { ownerId, namespace: METAFIELD_NS, key: 'api_base', type: 'single_line_text_field', value: cfg.apiBase },
+      // printed by the theme embed only inside the theme editor (request.design_mode): lets the merchant's preview use
+      // the bot while the store's password keeps it private to everyone else (server/devapi.mjs resolveTarget)
+      ...(bots.previewKey ? [{ ownerId, namespace: METAFIELD_NS, key: 'preview_key', type: 'single_line_text_field', value: bots.previewKey(rec.botId) }] : []),
     ] });
     const errs = m?.metafieldsSet?.userErrors || [];
     if (errs.length) fail(502, 'upstream', `Shopify refused the app settings: ${String(errs[0].message).slice(0, 120)}`);
@@ -637,8 +640,10 @@ export function createShopify({ env = {}, log = () => {}, now = () => Date.now()
     if (!due) return;
     metaChecked.set(rec.shop, now());
     try {
-      const d = await admin(rec, '{ currentAppInstallation { id metafield(namespace: "' + METAFIELD_NS + '", key: "bot_id") { value } } }');
-      if (d?.currentAppInstallation?.metafield?.value === rec.botId && !rec.metafieldError) { rec.metafieldBot = rec.botId; return; }
+      const d = await admin(rec, '{ currentAppInstallation { id metafield(namespace: "' + METAFIELD_NS + '", key: "bot_id") { value } preview: metafield(namespace: "' + METAFIELD_NS + '", key: "preview_key") { value } } }');
+      const inst = d?.currentAppInstallation;
+      const previewRight = !bots.previewKey || inst?.preview?.value === bots.previewKey(rec.botId);
+      if (inst?.metafield?.value === rec.botId && previewRight && !rec.metafieldError) { rec.metafieldBot = rec.botId; return; }
       await writeMetafields(rec);
       log(`[shopify] ${rec.shop}: app settings for the theme embed written again`);
     } catch (e) {

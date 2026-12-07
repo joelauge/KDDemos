@@ -1,6 +1,7 @@
 {%- comment -%}
   KnowBot app embed. Loads KnowBot's one website line with the bot this store is linked to.
   Homepage search (a search box over the page) is printed on the homepage only (request.page_type 'index').
+  In the theme editor (request.design_mode) it also prints the store's preview key (data-preview): see below.
   The bot id and API address come from the app's own app-data metafields (only the KnowBot app can write them:
   server/shopify.mjs writeMetafields). Every value printed here goes through `escape`.
   Docs: https://shopify.dev/docs/apps/build/online-store/theme-app-extensions/configuration
@@ -21,9 +22,15 @@
   if block.settings.homepage and request.page_type == 'index'
     assign kb_home = 'on'
   endif
+  # Inside the theme editor only (request.design_mode): the store's preview key, so the merchant's preview answers
+  # while the storefront password keeps the bot private to everyone else. Never printed on the live storefront.
+  assign kb_preview = ''
+  if request.design_mode
+    assign kb_preview = app.metafields.knowbot.preview_key.value
+  endif
 -%}
 {%- if kb_bot != blank -%}
-<script type="module" src="https://knowbot.knowdrive.ai/lib/embed.js" data-bot="{{ kb_bot | escape }}" data-api="{{ kb_api | escape }}" data-chat="{{ kb_chat | escape }}" data-voice="{{ kb_voice | escape }}" data-homepage="{{ kb_home | escape }}" data-via="shopify-app"></script>
+<script type="module" src="https://knowbot.knowdrive.ai/lib/embed.js" data-bot="{{ kb_bot | escape }}" data-api="{{ kb_api | escape }}" data-chat="{{ kb_chat | escape }}" data-voice="{{ kb_voice | escape }}" data-homepage="{{ kb_home | escape }}" data-via="shopify-app"{% if kb_preview != blank %} data-preview="{{ kb_preview | escape }}"{% endif %}></script>
 {%- endif -%}
 {% schema %}
 {

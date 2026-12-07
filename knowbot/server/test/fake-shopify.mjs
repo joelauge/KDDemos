@@ -144,7 +144,15 @@ export async function startFakeShopify({ clientId = 'test-client-id', clientSecr
         lineItems: st.subscription.price == null ? [] : [{ plan: { pricingDetails: { __typename: 'AppRecurringPricing', interval: 'EVERY_30_DAYS', price: { amount: String(st.subscription.price), currencyCode: st.subscription.currency || 'USD' } } } }] }] : [];
       return { currentAppInstallation: { activeSubscriptions: st.adminSubs.length ? st.adminSubs : fromPartner } };
     }
-    if (/currentAppInstallation\s*{\s*id\s+metafield/.test(query)) { const k = /namespace:\s*"([^"]+)",\s*key:\s*"([^"]+)"/.exec(query); const v = k ? st.metafields[`${k[1]}.${k[2]}`] : undefined; return { currentAppInstallation: { id: st.installationId, metafield: v == null ? null : { value: v } } }; }
+    if (/currentAppInstallation\s*{\s*id\s+metafield/.test(query)) {
+      // each metafield(namespace, key) field, aliased (preview: metafield(...)) or not
+      const out = { id: st.installationId };
+      for (const [, alias, ns, key] of query.matchAll(/(?:(\w+)\s*:\s*)?metafield\(namespace:\s*"([^"]+)",\s*key:\s*"([^"]+)"\)/g)) {
+        const v = st.metafields[`${ns}.${key}`];
+        out[alias || 'metafield'] = v == null ? null : { value: v };
+      }
+      return { currentAppInstallation: out };
+    }
     if (/currentAppInstallation\s*{\s*id/.test(query)) return { currentAppInstallation: { id: st.installationId } };
     const has = (s) => st.scope.split(',').includes(s) || st.scope.split(',').includes(s.replace(/^read_/, 'write_'));
     const c = st.content;
