@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "suppressions": [
+    {
+      "source": "deterministic",
+      "check": "UNSAFE_INNERHTML",
+      "kind": "false-positive",
+      "path": "../../lib/embed.js",
+      "code": "img.addEventListener('error', () => { b.classList.remove('kb-launcher--logo'); b.innerHTML = CHAT_ICON; }, { once: true });",
+      "reason": "Inserts one of the code's own fixed SVG icon constants (no outside data reaches it). Reviewed 2026-12-07; answers, sources and product cards are built as DOM nodes (lib/markup.js)."
+    },
+    {
+      "source": "deterministic",
+      "check": "UNSAFE_INNERHTML",
+      "kind": "false-positive",
+      "path": "../../lib/embed.js",
+      "code": "} else b.innerHTML = CHAT_ICON;",
+      "reason": "Inserts one of the code's own fixed SVG icon constants (no outside data reaches it). Reviewed 2026-12-07; answers, sources and product cards are built as DOM nodes (lib/markup.js)."
+    },
+    {
+      "source": "deterministic",
+      "check": "UNSAFE_INNERHTML",
+      "kind": "false-positive",
+      "path": "../../lib/voice-launcher.js",
+      "code": "btn.innerHTML = MIC;",
+      "reason": "Inserts one of the code's own fixed SVG icon constants (no outside data reaches it). Reviewed 2026-12-07; answers, sources and product cards are built as DOM nodes (lib/markup.js)."
+    },
+    {
+      "source": "deterministic",
+      "check": "UNSAFE_INNERHTML",
+      "kind": "false-positive",
+      "path": "../../lib/voice-widget.js",
+      "code": "if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'text') e.textContent = v; else if (k === 'html') e.innerHTML = v; else e.setAttribute(k, v === true ? '' : v);",
+      "reason": "Inserts one of the code's own fixed SVG icon constants (no outside data reaches it). Reviewed 2026-12-07; answers, sources and product cards are built as DOM nodes (lib/markup.js)."
+    },
+    {
+      "source": "deterministic",
+      "check": "UNSAFE_INNERHTML",
+      "kind": "false-positive",
+      "path": "../../site/overlay.js",
+      "code": "const svg = (paths, size = 20) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', size); s.setAttribute('height', size); s.setAttribute('aria-hidden', 'true'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.innerHTML = paths; return s; };",
+      "reason": "Inserts one of the code's own fixed SVG icon constants (no outside data reaches it). Reviewed 2026-12-07; answers, sources and product cards are built as DOM nodes (lib/markup.js)."
+    },
+    {
+      "source": "deterministic",
+      "check": "UNSAFE_INNERHTML",
+      "kind": "false-positive",
+      "path": "web/app.js",
+      "code": "btn.insertAdjacentHTML('beforeend', CHEVRON);",
+      "reason": "Inserts one of the code's own fixed SVG icon constants (no outside data reaches it). Reviewed 2026-12-07; answers, sources and product cards are built as DOM nodes (lib/markup.js)."
+    },
+    {
+      "source": "deterministic",
+      "check": "UNSAFE_INNERHTML",
+      "kind": "false-positive",
+      "path": "web/app.js",
+      "code": "return el('li', { class: 'kb-type' }, el('label', { for: `kb-t-${t.type}` }, input, (() => { const c = el('span', { class: 'kb-check', 'aria-hidden': 'true' }); c.innerHTML = CHECK; return c; })(),",
+      "reason": "Inserts one of the code's own fixed SVG icon constants (no outside data reaches it). Reviewed 2026-12-07; answers, sources and product cards are built as DOM nodes (lib/markup.js)."
+    },
+    {
+      "source": "deterministic",
+      "check": "UNSAFE_INNERHTML",
+      "kind": "false-positive",
+      "path": "web/app.js",
+      "code": "img.addEventListener('error', () => { media.innerHTML = BAG; }, { once: true });",
+      "reason": "Inserts one of the code's own fixed SVG icon constants (no outside data reaches it). Reviewed 2026-12-07; answers, sources and product cards are built as DOM nodes (lib/markup.js)."
+    },
+    {
+      "source": "deterministic",
+      "check": "UNSAFE_INNERHTML",
+      "kind": "false-positive",
+      "path": "web/app.js",
+      "code": "} else media.innerHTML = BAG;",
+      "reason": "Inserts one of the code's own fixed SVG icon constants (no outside data reaches it). Reviewed 2026-12-07; answers, sources and product cards are built as DOM nodes (lib/markup.js)."
+    },
+    {
+      "source": "deterministic",
+      "check": "UNSAFE_INNERHTML",
+      "kind": "false-positive",
+      "path": "web/app.js",
+      "code": "if (logo && f.launcherLogo) launch.replaceChildren(el('span', { class: 'lk-lg' }, el('img', { src: logo, alt: '' }))); else launch.innerHTML = chat;",
+      "reason": "Inserts one of the code's own fixed SVG icon constants (no outside data reaches it). Reviewed 2026-12-07; answers, sources and product cards are built as DOM nodes (lib/markup.js)."
+    },
+    {
+      "source": "deterministic",
+      "check": "MISSING_DEPENDENCY_SECURITY_AUTOMATION",
+      "kind": "false-positive",
+      "path": "extensions/knowbot-pixel/package.json",
+      "reason": "Dependabot is configured at the published repository's root (knowbot/.github/dependabot.yml, Recourse-Software-Inc/knowbot); this scan runs inside a larger working folder."
+    }
+  ]
+}

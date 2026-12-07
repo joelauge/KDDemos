@@ -23,6 +23,7 @@
 import { createOrb, createMeter, orbId, ORB_PRESETS } from './voice-orb.js';
 import { micErrorMessage, downsampleToPcm16, createBargeIn, rmsOf, BARGE_RESUME_MS } from './voice-widget.js';
 import { trackLinks } from './track.js';
+import { svg, toDom } from './markup.js';
 
 const CSS = `
 .kbvm{--vm-ink:#15151f;--vm-text:#33333f;--vm-mute:#5f6170;--vm-line:#dadce3;--vm-soft:#f4f4f7;--vm-bg:#fff;--vm-acc:var(--kbvm-accent,#4f46e5);--vm-on-acc:var(--kbvm-on-accent,#fff);--vm-bad:#b91c1c;--vm-badbg:#fef2f2;--vm-end:#b91c1c;
@@ -76,6 +77,8 @@ const ICONS = {
   micOff: '<path d="M3 3l18 18"/><path d="M9 9v2a3 3 0 0 0 5 2.2M15 10V6a3 3 0 0 0-5.7-1.3"/><path d="M5 11a7 7 0 0 0 11.2 5.6M19 11a7 7 0 0 1-.6 2.8M12 18v3"/>',
   end: '<path d="M6 6l12 12M18 6 6 18"/>',
 };
+// an icon as a node (./markup.js svg(): the constants above, never outside text)
+const iconNode = (n, size) => toDom(svg(icon(n, size)));
 const icon = (n, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const SR_CTOR = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition || null) : null;
 // a URL is never read aloud or captioned (the cards and the source chips carry the links)
@@ -91,7 +94,7 @@ function el(tag, attrs, ...kids) {
     if (v == null || v === false) continue;
     if (k === 'class') e.className = v;
     else if (k === 'text') e.textContent = v;
-    else if (k === 'html') e.innerHTML = v;
+    else if (k === 'html') e.append(toDom(svg(v)));   // only the icons above
     else if (k.startsWith('on') && typeof v === 'function') e.addEventListener(k.slice(2), v);
     else e.setAttribute(k, v === true ? '' : String(v));
   }
@@ -181,15 +184,15 @@ export function openVoiceMode(host, o = {}) {
       link.addEventListener('load', ok); link.addEventListener('error', ok);
       root.prepend(link);
     }),
-  ]).then(([w]) => w.productCardsHtml));
+  ]).then(([w]) => w.productCardsTree));
   const productsOf = (list, refused) => (refused || !Array.isArray(list) ? [] : list.filter((p) => p && typeof p.url === 'string' && /^https?:\/\//.test(p.url) && p.title).slice(0, 4));
   function showProducts(list) {
     const seq = ++prodSeq;
     prods.textContent = '';
     if (!list.length) return;
-    loadCards().then((html) => {
+    loadCards().then((cards) => {
       if (seq !== prodSeq || stopped) return;
-      prods.innerHTML = html(list);
+      prods.replaceChildren(toDom(cards(list)));
       if (track) trackLinks(prods, track, { endpoint: clickEndpoint, kinds: [['a.kb-prod', 'product']] });
       prods.querySelectorAll('.kb-prod-media img').forEach((img) => img.addEventListener('error', () => img.remove(), { once: true }));
     }).catch(() => { /* no cards: the source chips still link the products */ if (seq === prodSeq) showChips(lastShown.list, lastShown.proofUrl, false, []); });
@@ -499,9 +502,8 @@ export function openVoiceMode(host, o = {}) {
   // ------------------------------------------------------------------------------------------------ controls
   function paintMute() {
     muteBtn.setAttribute('aria-pressed', String(muted));
-    muteBtn.innerHTML = icon(muted ? 'micOff' : 'mic');
     muteLabel.textContent = muted ? 'Unmute' : 'Mute';
-    muteBtn.append(muteLabel);
+    muteBtn.replaceChildren(iconNode(muted ? 'micOff' : 'mic'), muteLabel);
     muteBtn.setAttribute('aria-label', muted ? 'Unmute the microphone' : 'Mute the microphone');
   }
   muteBtn.addEventListener('click', async () => {

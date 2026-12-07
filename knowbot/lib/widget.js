@@ -2,31 +2,58 @@
 import { KnowBot, safeHttpUrl, isSoldOut } from './knowbot.js';
 import { trackLinks } from './track.js';
 import { lookCssVars, resolveLook } from './look.js';
+import { E, frag, toHtml, toDom, setTree, svg, escapeHtml as esc } from './markup.js';
 
 const CSS_URL = new URL('./knowbot.css', import.meta.url).href;
 let uid = 0;
 
 /* ---------- tiny safe markdown ---------- */
+// Built as nodes (./markup.js), never as an HTML string the page parses: a model's answer, a source title or a product
+// name can't become markup, whatever it contains. renderMarkdown() serializes the same tree, for tests.
 
-const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-export const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
+export const escapeHtml = esc;
 
-function inline(s, cite) {
-  return escapeHtml(s)
-    .replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s()[\]]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer nofollow">$1<span class="kb-sr"> (opens in a new tab)</span></a>')
-    .replace(/\[([^\]\n]{1,200})\]\(mailto:([\w.+-]+@[\w-]+(?:\.[\w-]+)+)\)/g, '<a href="mailto:$2">$1</a>')
-    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>')
-    .replace(/\s?\[(\d{1,2})\](?!\()([.,;:!?)]*)/g, (_, n, p) => `<span class="kb-cw">${cite(+n)}${p}</span>`);
+const PH = 0xE000;   // nodes stand in a rule's text as one private-use character each
+/**
+ * Runs one formatting rule over a run of text and nodes. A node is one opaque character to the rule, so a rule matches
+ * across nodes made by an earlier rule (**bold around a [link](…)**), as the old string rules matched across their tags.
+ */
+function pass(parts, re, make) {
+  const nodes = [];
+  const s = parts.map((x) => (typeof x === 'string' ? x : String.fromCharCode(PH + nodes.push(x) - 1))).join('');
+  const back = (str) => {
+    const out = []; let buf = '';
+    for (const ch of str) {
+      const c = ch.charCodeAt(0);
+      if (c >= PH && c < PH + nodes.length) { if (buf) { out.push(buf); buf = ''; } out.push(nodes[c - PH]); } else buf += ch;
+    }
+    if (buf) out.push(buf);
+    return out;
+  };
+  const out = []; let last = 0;
+  for (const m of s.matchAll(re)) { out.push(...back(s.slice(last, m.index)), ...make(m, back)); last = m.index + m[0].length; }
+  out.push(...back(s.slice(last)));
+  return out;
 }
 
-/** Escape first, then: **bold**, *em*, `code`, [text](http(s) only), - / 1. lists, # headings, line breaks, [n] chips. */
-export function renderMarkdown(text, cite = (n) => `<sup class="kb-cite kb-cite--pending">${n}</sup>`) {
+function inline(text, cite) {
+  let p = [String(text).replace(/[-]/g, '�')];
+  p = pass(p, /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s()[\]]+)\)/g, (m, back) => [E('a', { href: m[2], target: '_blank', rel: 'noopener noreferrer nofollow' }, back(m[1]), E('span', { class: 'kb-sr' }, ' (opens in a new tab)'))]);
+  p = pass(p, /\[([^\]\n]{1,200})\]\(mailto:([\w.+-]+@[\w-]+(?:\.[\w-]+)+)\)/g, (m, back) => [E('a', { href: `mailto:${m[2]}` }, back(m[1]))]);
+  p = pass(p, /`([^`\n]+)`/g, (m, back) => [E('code', null, back(m[1]))]);
+  p = pass(p, /\*\*([^*\n]+)\*\*/g, (m, back) => [E('strong', null, back(m[1]))]);
+  p = pass(p, /(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, (m, back) => [...back(m[1]), E('em', null, back(m[2]))]);
+  p = pass(p, /\s?\[(\d{1,2})\](?!\()([.,;:!?)]*)/g, (m) => [E('span', { class: 'kb-cw' }, cite(+m[1]), m[2])]);
+  return p;
+}
+
+const pendingCite = (n) => E('sup', { class: 'kb-cite kb-cite--pending' }, String(n));
+/** Escape-safe Markdown as nodes: **bold**, *em*, `code`, [text](http(s) or mailto only), - / 1. lists, # headings, line breaks, [n] chips. */
+export function mdTree(text, cite = pendingCite) {
   const out = [];
   let list = null, para = [];
-  const flushPara = () => { if (para.length) out.push(`<p>${para.join('<br>')}</p>`); para = []; };
-  const flushList = () => { if (list) out.push(`<${list.tag}>${list.items.map((i) => `<li>${i}</li>`).join('')}</${list.tag}>`); list = null; };
+  const flushPara = () => { if (para.length) out.push(E('p', null, para.flatMap((x, i) => (i ? [E('br'), ...x] : x)))); para = []; };
+  const flushList = () => { if (list) out.push(E(list.tag, null, list.items.map((i) => E('li', null, i)))); list = null; };
   for (const line of String(text || '').split('\n')) {
     const m = /^\s*(?:([-*•])|(\d{1,3})[.)])\s+(.*)$/.exec(line);
     if (m) {
@@ -38,22 +65,24 @@ export function renderMarkdown(text, cite = (n) => `<sup class="kb-cite kb-cite-
     else {
       flushList();
       const h = /^\s*#{1,6}\s+(.*)$/.exec(line);
-      if (h) { flushPara(); out.push(`<p class="kb-h">${inline(h[1], cite)}</p>`); } else para.push(inline(line.trim(), cite));
+      if (h) { flushPara(); out.push(E('p', { class: 'kb-h' }, inline(h[1], cite))); } else para.push(inline(line.trim(), cite));
     }
   }
   flushPara(); flushList();
-  return out.join('');
+  return out;
 }
+/** The same Markdown as an HTML string (escaped), for tests and anything that needs a string. */
+export function renderMarkdown(text, cite = pendingCite) { return toHtml(mdTree(text, cite)); }
 
 /* ---------- helpers ---------- */
 
-function h(tag, attrs = {}, html) {
+function h(tag, attrs = {}, kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? '' : v);
   }
-  if (html != null) el.innerHTML = html;
+  if (kids != null) el.appendChild(toDom(kids));
   return el;
 }
 
@@ -71,6 +100,8 @@ const ICON = {
   up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11v9H4v-9zm2 9h8.3a2 2 0 0 0 2-1.6l1.2-6A2 2 0 0 0 18.5 10H14l.7-3.6A1.8 1.8 0 0 0 11.4 5L9 10.5z" fill="currentColor"/></svg>',
 };
 ICON.down = ICON.up.replace('<svg ', '<svg style="transform:scaleY(-1)" ');
+// the same icons as trees (./markup.js svg(): the code's own constants, parsed once)
+const ICO = Object.fromEntries(Object.entries(ICON).map(([k, v]) => [k, svg(v)]));
 
 const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : null);
 
@@ -86,23 +117,33 @@ export function formatPrice(v, cur) {
 }
 /** Cards in one row (a category answer lists up to 8; the row scrolls sideways). */
 export const PRODUCT_ROW_MAX = 8;
-const BAG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>';
+const BAG = svg('<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>');
 /**
  * The products an answer links or lists (answer.products, at most 8) as a row of small cards, shown above the answer's
  * text: photo, two-line title, price with the compare-at price struck through, "Out of stock" only when it is. Each card
  * is one link to its product page, named by its title. Every value is escaped; only http(s) URLs are used.
  */
-export function productCardsHtml(products) {
+export function productCardsTree(products) {
   const cards = (Array.isArray(products) ? products : []).slice(0, 12).map((p) => {
     const url = safeHttpUrl(p?.url), title = String(p?.title ?? '').trim();
-    if (!url || !title) return '';
+    if (!url || !title) return null;
     const price = formatPrice(p.price, p.currency), was = p.compareAt != null && Number(p.compareAt) > Number(p.price) ? formatPrice(p.compareAt, p.currency) : '';
-    const out = isSoldOut(p.availability), img = safeHttpUrl(p.image), t = escapeHtml(title);
-    const name = escapeHtml([title, price && (was ? `${price}, was ${was}` : price), out && 'out of stock'].filter(Boolean).join(', '));
-    const media = img ? `<img src="${escapeHtml(img)}" alt="${t}" width="144" height="108" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : BAG;
-    return `<li><a class="kb-prod${out ? ' kb-prod-out' : ''}" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" aria-label="${name} (opens in a new tab)"><span class="kb-prod-media">${media}</span><span class="kb-prod-body"><span class="kb-prod-t">${t}</span>${price ? `<span class="kb-prod-p"><b>${escapeHtml(price)}</b>${was ? `<s>${escapeHtml(was)}</s>` : ''}</span>` : ''}${out ? '<span class="kb-prod-chip">Out of stock</span>' : ''}</span></a></li>`;
+    const out = isSoldOut(p.availability), img = safeHttpUrl(p.image);
+    const name = [title, price && (was ? `${price}, was ${was}` : price), out && 'out of stock'].filter(Boolean).join(', ');
+    const media = img ? E('img', { src: img, alt: title, width: '144', height: '108', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }) : BAG;
+    return E('li', null, E('a', { class: `kb-prod${out ? ' kb-prod-out' : ''}`, href: url, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `${name} (opens in a new tab)` },
+      E('span', { class: 'kb-prod-media' }, media),
+      E('span', { class: 'kb-prod-body' }, E('span', { class: 'kb-prod-t' }, title),
+        price ? E('span', { class: 'kb-prod-p' }, E('b', null, price), was ? E('s', null, was) : null) : null,
+        out ? E('span', { class: 'kb-prod-chip' }, 'Out of stock') : null)));
   }).filter(Boolean).slice(0, PRODUCT_ROW_MAX);
-  return cards.length ? `<ul class="kb-products" aria-label="${cards.length === 1 ? 'Product' : 'Products'}">${cards.join('')}</ul>` : '';
+  return cards.length ? E('ul', { class: 'kb-products', 'aria-label': cards.length === 1 ? 'Product' : 'Products' }, cards) : null;
+}
+/** The same cards as an HTML string (escaped), for tests. */
+export const productCardsHtml = (products) => toHtml(productCardsTree(products));
+/** A card photo that fails to load: the quiet bag placeholder, never a broken image. */
+export function cardPhotoFallback(root) {
+  root.querySelectorAll('.kb-prod-media img').forEach((img) => img.addEventListener('error', () => { img.replaceWith(toDom(BAG)); }, { once: true }));
 }
 
 /* ---------- the owner's look (title, subtitle, greeting, colours, logo) ---------- */
@@ -119,10 +160,11 @@ export function applyLook(el, look) {
   return vars;
 }
 /** The header's avatar: the owner's logo (from our own server) or the title's first letter. */
-export function avatarHtml(title, logo) {
-  return logo ? `<div class="kb-avatar kb-avatar--logo" aria-hidden="true"><img src="${escapeHtml(logo)}" alt="" width="34" height="34" decoding="async" referrerpolicy="no-referrer"></div>`
-    : `<div class="kb-avatar" aria-hidden="true">${escapeHtml(String(title || 'K').slice(0, 1))}</div>`;
+export function avatarTree(title, logo) {
+  return logo ? E('div', { class: 'kb-avatar kb-avatar--logo', 'aria-hidden': 'true' }, E('img', { src: logo, alt: '', width: '34', height: '34', decoding: 'async', referrerpolicy: 'no-referrer' }))
+    : E('div', { class: 'kb-avatar', 'aria-hidden': 'true' }, String(title || 'K').slice(0, 1));
 }
+export const avatarHtml = (title, logo) => toHtml(avatarTree(title, logo));
 
 /* ---------- chat view (shared by all surfaces) ---------- */
 
@@ -152,24 +194,21 @@ class ChatView {
     const sub = o.subtitle || SHOPPER_TEXT.subtitle(persona.org);
     // the footer: the engine for developers; for everyone else only "Runs in your browser" (the in-browser model, a
     // privacy fact a visitor can use), else none
-    const foot = this.dev ? 'Grounded answers from the knowDrive · <span class="kb-engine"></span>'
+    const foot = this.dev ? ['Grounded answers from the knowDrive · ', E('span', { class: 'kb-engine' })]
       : this.bot.engine.type === 'webllm' ? 'Runs in your browser' : '';
     this.el = h('section', { class: `kb-panel kb-panel--${kind}`, role: kind === 'widget' ? 'dialog' : 'region', 'aria-label': `${title} chat`, id: `${this.id}-panel` });
-    this.el.innerHTML = `
-      <header class="kb-head">
-        ${avatarHtml(title, o.look?.logo)}
-        <div class="kb-head-text"><div class="kb-title">${escapeHtml(title)}</div><div class="kb-sub">${escapeHtml(sub)}</div></div>
-      </header>
-      <div class="kb-progress" hidden><div class="kb-bar" role="progressbar" aria-label="Model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div><div class="kb-progress-text"></div></div>
-      <div class="kb-log" role="log" aria-live="polite" aria-relevant="additions" tabindex="0" aria-label="Conversation"></div>
-      <div class="kb-starters" role="group" aria-label="Suggested questions"></div>
-      <form class="kb-form" autocomplete="off">
-        <label class="kb-sr" for="${this.id}-in">Ask ${escapeHtml(title)} a question</label>
-        <textarea id="${this.id}-in" class="kb-input" rows="1" maxlength="2000" placeholder="${escapeHtml(o.placeholder || 'Ask a question…')}"></textarea>
-        ${o.voice?.bot ? `<button class="kb-mic" type="button" aria-label="Talk instead (voice mode)" title="Voice mode">${ICON.mic}</button>` : ''}
-        <button class="kb-send" type="submit" aria-label="Send">${ICON.send}</button>
-      </form>
-      ${foot ? `<div class="kb-foot">${foot}</div>` : ''}`;
+    setTree(this.el, frag(
+      E('header', { class: 'kb-head' }, avatarTree(title, o.look?.logo),
+        E('div', { class: 'kb-head-text' }, E('div', { class: 'kb-title' }, title), E('div', { class: 'kb-sub' }, sub))),
+      E('div', { class: 'kb-progress', hidden: true }, E('div', { class: 'kb-bar', role: 'progressbar', 'aria-label': 'Model download', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, E('span')), E('div', { class: 'kb-progress-text' })),
+      E('div', { class: 'kb-log', role: 'log', 'aria-live': 'polite', 'aria-relevant': 'additions', tabindex: '0', 'aria-label': 'Conversation' }),
+      E('div', { class: 'kb-starters', role: 'group', 'aria-label': 'Suggested questions' }),
+      E('form', { class: 'kb-form', autocomplete: 'off' },
+        E('label', { class: 'kb-sr', for: `${this.id}-in` }, `Ask ${title} a question`),
+        E('textarea', { id: `${this.id}-in`, class: 'kb-input', rows: '1', maxlength: '2000', placeholder: o.placeholder || 'Ask a question…' }),
+        o.voice?.bot ? E('button', { class: 'kb-mic', type: 'button', 'aria-label': 'Talk instead (voice mode)', title: 'Voice mode' }, ICO.mic) : null,
+        E('button', { class: 'kb-send', type: 'submit', 'aria-label': 'Send' }, ICO.send)),
+      foot ? E('div', { class: 'kb-foot' }, foot) : null));
     container.appendChild(this.el);
     const $ = (s) => this.el.querySelector(s);
     Object.assign(this, { log: $('.kb-log'), input: $('.kb-input'), form: $('.kb-form'), sendBtn: $('.kb-send'),
@@ -245,7 +284,7 @@ class ChatView {
 
   addBot(text, cls = '') {
     const msg = h('article', { class: `kb-msg kb-bot ${cls}`, 'aria-label': `${this.bot.persona.name} says` });
-    msg.innerHTML = `<div class="kb-bubble"><div class="kb-md">${renderMarkdown(text)}</div></div>`;
+    setTree(msg, E('div', { class: 'kb-bubble' }, E('div', { class: 'kb-md' }, mdTree(text))));
     this.log.appendChild(msg);
     this.scroll();
     return msg;
@@ -278,15 +317,14 @@ class ChatView {
     this.sendBtn.disabled = true;
     this.starters.hidden = true;
     const u = h('article', { class: 'kb-msg kb-user', 'aria-label': 'You said' });
-    u.innerHTML = `<div class="kb-bubble"></div>`;
-    u.firstChild.textContent = question;
+    setTree(u, E('div', { class: 'kb-bubble' }, question));
     this.log.appendChild(u);
     const msg = this.addBot('', 'kb-pending');
     const md = msg.querySelector('.kb-md');
-    md.innerHTML = `<span class="kb-status">${SHOPPER_TEXT.searching}</span><span class="kb-dots" aria-hidden="true"><i></i><i></i><i></i></span>`;
+    setTree(md, [E('span', { class: 'kb-status' }, SHOPPER_TEXT.searching), E('span', { class: 'kb-dots', 'aria-hidden': 'true' }, E('i'), E('i'), E('i'))]);
     this.log.setAttribute('aria-busy', 'true');
     let raf = 0, latest = '';
-    const paint = () => { raf = 0; md.innerHTML = renderMarkdown(latest) + '<span class="kb-caret" aria-hidden="true"></span>'; this.scroll(); };
+    const paint = () => { raf = 0; setTree(md, [...mdTree(latest), E('span', { class: 'kb-caret', 'aria-hidden': 'true' })]); this.scroll(); };
     try {
       if (this.bot.engine.type === 'webllm' && !this.bot.engine.loaded) await this.loadModel();
       const answer = await this.bot.ask(question, {
@@ -301,7 +339,7 @@ class ChatView {
       cancelAnimationFrame(raf);
       // a bot that is not open to visitors yet: a plain, neutral line (not an error)
       msg.className = `kb-msg kb-bot ${err?.code === 'bot_private' ? 'kb-private' : 'kb-error'}`;
-      md.innerHTML = renderMarkdown(err?.code === 'bot_private' ? SHOPPER_TEXT.private : `Sorry, something went wrong: ${err?.message || err}`);
+      setTree(md, mdTree(err?.code === 'bot_private' ? SHOPPER_TEXT.private : `Sorry, something went wrong: ${err?.message || err}`));
       this.o.onError?.(err);
     } finally {
       this.busy = false;
@@ -321,34 +359,41 @@ class ChatView {
     const byN = new Map(a.citations.map((c) => [c.n, c]));
     const cite = (n) => {
       const c = byN.get(n);
-      return c ? `<sup><a class="kb-cite" href="#${mid}-s${n}" data-n="${n}" aria-label="Source ${n}: ${escapeHtml(c.title)}">${n}</a></sup>` : '';
+      return c ? E('sup', null, E('a', { class: 'kb-cite', href: `#${mid}-s${n}`, 'data-n': String(n), 'aria-label': `Source ${n}: ${c.title}` }, String(n))) : null;
     };
     // a refusal says so in its own words ("Looks like we don't have that in our files."): the badge naming where the
     // bot looked, and how its sources were matched, are for developers only
-    const badge = a.refused ? (this.dev ? '<div class="kb-badge">Not in the knowDrive</div>' : '') : !a.grounded ? '<div class="kb-badge">No supporting source</div>'
-      : a.fallback && this.dev ? '<div class="kb-badge">Sources matched automatically</div>' : '';
+    const badgeText = a.refused ? (this.dev ? 'Not in the knowDrive' : '') : !a.grounded ? 'No supporting source'
+      : a.fallback && this.dev ? 'Sources matched automatically' : '';
     // product answers show the products first (photo, title, price: each card opens its product page), then the
     // answer's text, then its sources
-    let html = !a.refused && a.products?.length ? productCardsHtml(a.products) : '';
-    html += `<div class="kb-bubble">${badge}<div class="kb-md">${renderMarkdown(a.text, cite)}</div></div>`;
+    const parts = [!a.refused && a.products?.length ? productCardsTree(a.products) : null,
+      E('div', { class: 'kb-bubble' }, badgeText ? E('div', { class: 'kb-badge' }, badgeText) : null, E('div', { class: 'kb-md' }, mdTree(a.text, cite)))];
     if (a.citations.length) {
-      html += `<div class="kb-sources"><div class="kb-sources-h" id="${mid}-sh">Sources</div><ol aria-labelledby="${mid}-sh">${a.citations.map((c) => {
-        const url = safeUrl(c.url), t = escapeHtml(c.title);
-        // where in the document: "p. 17 · Oil filter" (only what the citation really carries, never guessed)
-        const page = Number.isInteger(Number(c.page)) && Number(c.page) > 0 ? Number(c.page) : null;
-        const loc = [page && `p. ${page}`, typeof c.section === 'string' && c.section.trim()].filter(Boolean).map(escapeHtml).join(' · ');
-        const pdf = url && /\.pdf(?:[?#]|$)/i.test(url);
-        const head = `${url ? `<a class="kb-src-title" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${t}<span class="kb-sr"> (opens in a new tab)</span></a>` : `<span class="kb-src-title">${t}</span>`}${loc ? ` <span class="kb-src-loc" style="color:var(--kb-mute);font-size:12px">${loc}</span>` : ''}`;
-        // a PDF is offered as a download; the link's name starts with its visible text (WCAG 2.5.3)
-        const dl = pdf ? ` <a class="kb-src-dl" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" aria-label="Download ${t} (PDF, opens in a new tab)" style="font-size:12px;font-weight:600;color:var(--kb-accent-text)">Download</a>` : '';
-        return `<li id="${mid}-s${c.n}" tabindex="-1"><span class="kb-src-n">${c.n}</span><div class="kb-src-body"><span>${head}${dl}</span>${this.dev ? `<code class="kb-src-file">${escapeHtml(c.filename)}</code>` : ''}${c.snippet ? `<p class="kb-src-snip">${escapeHtml(c.snippet)}</p>` : ''}</div></li>`;
-      }).join('')}</ol></div>`;
+      parts.push(E('div', { class: 'kb-sources' }, E('div', { class: 'kb-sources-h', id: `${mid}-sh` }, 'Sources'),
+        E('ol', { 'aria-labelledby': `${mid}-sh` }, a.citations.map((c) => {
+          const url = safeUrl(c.url), t = String(c.title ?? '');
+          // where in the document: "p. 17 · Oil filter" (only what the citation really carries, never guessed)
+          const page = Number.isInteger(Number(c.page)) && Number(c.page) > 0 ? Number(c.page) : null;
+          const loc = [page && `p. ${page}`, typeof c.section === 'string' && c.section.trim()].filter(Boolean).join(' · ');
+          const pdf = url && /\.pdf(?:[?#]|$)/i.test(url);
+          const head = [url ? E('a', { class: 'kb-src-title', href: url, target: '_blank', rel: 'noopener noreferrer' }, t, E('span', { class: 'kb-sr' }, ' (opens in a new tab)')) : E('span', { class: 'kb-src-title' }, t),
+            loc ? [' ', E('span', { class: 'kb-src-loc', style: 'color:var(--kb-mute);font-size:12px' }, loc)] : null];
+          // a PDF is offered as a download; the link's name starts with its visible text (WCAG 2.5.3)
+          const dl = pdf ? [' ', E('a', { class: 'kb-src-dl', href: url, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `Download ${t} (PDF, opens in a new tab)`, style: 'font-size:12px;font-weight:600;color:var(--kb-accent-text)' }, 'Download')] : null;
+          return E('li', { id: `${mid}-s${c.n}`, tabindex: '-1' }, E('span', { class: 'kb-src-n' }, String(c.n)),
+            E('div', { class: 'kb-src-body' }, E('span', null, head, dl), this.dev ? E('code', { class: 'kb-src-file' }, String(c.filename ?? '')) : null,
+              c.snippet ? E('p', { class: 'kb-src-snip' }, String(c.snippet)) : null));
+        }))));
     }
     // how long the answer took is a developer detail (dev: true); a visitor sees how many sources it has
     const nSrc = `${a.citations.length} source${a.citations.length === 1 ? '' : 's'}`;
     const meta = this.dev ? `${(Number(a.latencyMs?.total || 0) / 1000).toFixed(1)}s · ${nSrc}` : a.citations.length ? nSrc : '';
-    html += `<div class="kb-actions"><button type="button" class="kb-fb" data-r="up" aria-pressed="false" aria-label="Helpful">${ICON.up}</button><button type="button" class="kb-fb" data-r="down" aria-pressed="false" aria-label="Not helpful">${ICON.down}</button>${meta ? `<span class="kb-meta">${meta}</span>` : ''}</div>`;
-    msg.innerHTML = html;
+    parts.push(E('div', { class: 'kb-actions' },
+      E('button', { type: 'button', class: 'kb-fb', 'data-r': 'up', 'aria-pressed': 'false', 'aria-label': 'Helpful' }, ICO.up),
+      E('button', { type: 'button', class: 'kb-fb', 'data-r': 'down', 'aria-pressed': 'false', 'aria-label': 'Not helpful' }, ICO.down),
+      meta ? E('span', { class: 'kb-meta' }, meta) : null));
+    setTree(msg, parts);
     // links out of the chat (product cards, source links, links in the answer) carry the owner's campaign tags and report
     // their click (lib/track.js); the answer carries `track` only when the owner's "Track links" switch is on
     if (a.track && this.bot.botId) {
@@ -356,7 +401,7 @@ class ChatView {
         kinds: [['a.kb-prod', 'product'], ['.kb-sources a.kb-src-title, .kb-sources a.kb-src-dl', 'source'], ['.kb-md a[href]', 'link']] });
     }
     // a photo that fails to load leaves the card's quiet placeholder, never a broken image
-    msg.querySelectorAll('.kb-prod-media img').forEach((img) => img.addEventListener('error', () => { img.outerHTML = BAG; }, { once: true }));
+    cardPhotoFallback(msg);
     msg.querySelectorAll('.kb-fb').forEach((b) => b.addEventListener('click', () => {
       msg.querySelectorAll('.kb-fb').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       this.bot.feedback(a, b.dataset.r);
@@ -399,11 +444,11 @@ export function mountWidget(o = {}) {
   const r = root('widget', o.position === 'left' ? 'kb-left' : '');
   const view = new ChatView(r, 'widget', o);
   // the owner's logo inside the launcher when they asked for it (it falls back to the chat icon if it fails to load)
-  const logoIn = o.look?.launcherLogo && o.look.logo ? `<span class="kb-launcher-logo"><img src="${escapeHtml(o.look.logo)}" alt="" width="36" height="36" decoding="async" referrerpolicy="no-referrer"></span>` : '';
+  const logoIn = o.look?.launcherLogo && o.look.logo ? E('span', { class: 'kb-launcher-logo' }, E('img', { src: o.look.logo, alt: '', width: '36', height: '36', decoding: 'async', referrerpolicy: 'no-referrer' })) : null;
   const launch = h('button', { type: 'button', class: `kb-launcher${logoIn ? ' kb-launcher--logo' : ''}`, 'aria-expanded': 'false', 'aria-controls': view.el.id,
-    'aria-label': `Open ${o.title || view.bot.persona.name} chat` }, (logoIn || ICON.chat) + ICON.close);
-  launch.querySelector('.kb-launcher-logo img')?.addEventListener('error', (e) => { e.target.parentElement.outerHTML = ICON.chat; launch.classList.remove('kb-launcher--logo'); }, { once: true });
-  const close = h('button', { type: 'button', class: 'kb-close', 'aria-label': 'Close chat' }, ICON.close);
+    'aria-label': `Open ${o.title || view.bot.persona.name} chat` }, [logoIn || ICO.chat, ICO.close]);
+  launch.querySelector('.kb-launcher-logo img')?.addEventListener('error', (e) => { e.target.parentElement.replaceWith(toDom(ICO.chat)); launch.classList.remove('kb-launcher--logo'); }, { once: true });
+  const close = h('button', { type: 'button', class: 'kb-close', 'aria-label': 'Close chat' }, ICO.close);
   view.head.appendChild(close);
   view.el.hidden = true;
   r.insertBefore(launch, view.el);
