@@ -1,0 +1,2 @@
+# the owner's own CLI config (real client_id), made from shopify.app.toml; deploy with --config knowbot
+shopify.app.*.toml
